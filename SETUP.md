@@ -194,6 +194,12 @@ auto-submit thresholds per exam in **Settings → Violation policy**.
 ## Operations
 
 ```bash
+# wipe every exam, candidate, attempt and audit record (admins survive)
+./scripts/reset_data.sh --yes
+
+# same, but keep the question bank and environments
+./scripts/reset_data.sh --yes --keep-bank
+
 # backup
 docker compose exec -T db pg_dump -U assessment assessment > backup.sql
 
@@ -208,6 +214,11 @@ docker ps --filter label=assessment=sandbox --format '{{.Names}}' | wc -l
 ```
 
 Sandboxes are reaped automatically once their attempt is no longer in progress.
+
+`reset_data.sh` refuses to run without `--yes`, and removes the sandbox
+containers before the rows that point at them. **Take a backup first** — there is
+no undo. Running the test suites fills the database with throwaway exams and
+candidates, so this is the way back to a clean slate before a real exam.
 
 ### Sizing
 
