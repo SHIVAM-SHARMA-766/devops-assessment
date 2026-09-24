@@ -75,27 +75,35 @@ def main():
     cookie2 = other.http.cookies.get("assessment_session")
     sid1, sid2 = state["session_id"], state2["session_id"]
 
-    out = terminal.run(sid1, cookie1, ["grep -rl production-secret / 2>/dev/null"])
+    out = terminal.run(sid1, cookie1, ["grep -rl production-secret / 2>/dev/null"],
+                       expect="/srv/app/releases")
     check("the terminal proxy carries a real shell", "$" in out or "#" in out, True)
     check("the target file is discoverable with grep", "/srv/app/releases" in out, True)
     check("the lab build script is not readable by the candidate", "/opt/lab" in out, False)
 
-    out = terminal.run(sid1, cookie1, ["grep -rh ^APP_TOKEN= /srv/app/releases/2026-09/config/.env.bak"])
     expected1 = derive(att1, qid)
+    out = terminal.run(sid1, cookie1,
+                       ["grep -rh ^APP_TOKEN= /srv/app/releases/2026-09/config/.env.bak"],
+                       expect=expected1)
     check("the flag is readable once found", expected1 in out, True)
 
     section("per-candidate flags")
-    out2 = terminal.run(sid2, cookie2, ["grep -rh ^APP_TOKEN= /srv/app/releases/2026-09/config/.env.bak"])
     expected2 = derive(att2, qid)
+    out2 = terminal.run(sid2, cookie2,
+                        ["grep -rh ^APP_TOKEN= /srv/app/releases/2026-09/config/.env.bak"],
+                        expect=expected2)
     check("the second candidate has a different flag", expected2 != expected1, True)
     check("each candidate sees only their own flag", expected2 in out2 and expected1 not in out2, True)
     solved, solved2 = expected1, expected2
 
     section("containment")
     check("the shell is unprivileged", sh(c1, "id -u"), "1000")
+    # No `expect` here: the shell echoes the command back, so any marker that
+    # appears in the command text would match before the output exists. The
+    # completion sentinel is the correct signal.
     leak = terminal.run(sid1, cookie1, ["echo MARK-$(env | grep -c EXAM_FLAG)-END"])
     check("the flag is not in the candidate shell environment", "MARK-0-END" in leak, True)
-    whoami = terminal.run(sid1, cookie1, ["id -u"])
+    whoami = terminal.run(sid1, cookie1, ["id -u"], expect="1000")
     check("the terminal session itself is unprivileged", "1000" in whoami, True)
     net = subprocess.run(["docker", "exec", c1, "timeout", "4", "bash", "-c",
                           "cat < /dev/null > /dev/tcp/1.1.1.1/53"], capture_output=True)
