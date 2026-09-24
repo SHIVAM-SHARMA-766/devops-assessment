@@ -214,7 +214,44 @@ The candidate's only channel back is a rating and comment on the attempt, shown
 to whoever reviews the submission. It exists because a candidate who sees no
 score has no other way to tell you a question was broken.
 
-## 6a. Registration
+## 6a. Registration and first sign-in
+
+Registration is unauthenticated by design: a candidate should not need an account
+in order to get an account. `POST /public/register` takes name, email and exam
+code, and returns a candidate id, a generated password and the exam's details.
+
+Details that matter:
+
+- **One message for every failure.** A wrong code, a closed exam and an
+  unpublished one all return the same 404. Otherwise the form is an oracle for
+  which codes exist.
+- **Codes are unique among open exams.** Enforced when registration is opened,
+  because the lookup would otherwise pick whichever exam it found first and the
+  candidate would only discover the mistake when the paper appeared.
+- **An existing email is never reissued a password.** A known candidate
+  registering for a second exam is enrolled and told to use their existing
+  password. Handing out a new one would be an unauthenticated password reset for
+  anyone who knows an email address and a public code.
+- **Candidate ids avoid 0/O and 1/I**, because they get read aloud and copied by
+  hand in an exam hall.
+- **The password is returned exactly once.** It is argon2-hashed on write and
+  cannot be read back.
+
+Login accepts either the candidate id or the email, so whichever the candidate
+kept works.
+
+## 6b. The instructions gate
+
+`ExamCandidate.acknowledged_at` records that the rules were read. `start` refuses
+to create an attempt while it is null, so the checkbox is a precondition rather
+than a courtesy — driving the API directly does not skip it.
+
+The instructions endpoint also returns `seconds_until_start` and the server's own
+clock. The page ticks locally for smoothness and re-reads every twenty seconds,
+the same pattern as the exam timer and for the same reason: the client's clock is
+not evidence.
+
+## 6c. Registration
 
 An exam carries `registration_open` and an optional `registration_code`. Opening
 it is refused when the exam has no questions, because a candidate would enrol

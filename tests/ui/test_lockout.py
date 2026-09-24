@@ -72,6 +72,11 @@ def main():
     try:
         drv.login(d, email, "CandPass12345")
         drv.wait_text(d, "Your assessments")
+        drv.click_text(d, "View instructions")
+        drv.wait_text(d, "Instructions and rules", timeout=25)
+        d.find_element(By.XPATH,
+            "//label[contains(., 'I have read and understood')]//input").click()
+        time.sleep(0.4)
         drv.click_text(d, "Start exam")
         drv.wait_text(d, "Question 1", timeout=30)
         time.sleep(1.5)

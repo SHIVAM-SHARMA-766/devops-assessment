@@ -145,6 +145,19 @@ def assign(a: Api, exam_id: int, user_ids: list[int]) -> None:
     assert r.status_code == 201, r.text
 
 
+def start(cand: Api, exam_id: int) -> int:
+    """Start an exam the way a candidate does: acknowledge the rules, then start.
+
+    The API refuses to create an attempt without the acknowledgement, so a
+    helper keeps every suite honest about that precondition instead of each one
+    quietly working around it.
+    """
+    cand.post(f"/candidate/exams/{exam_id}/acknowledge")
+    r = cand.post(f"/candidate/exams/{exam_id}/start")
+    assert r.status_code == 200, r.text
+    return r.json()["attempt_id"]
+
+
 def publish(a: Api, exam_id: int) -> None:
     r = a.post(f"/admin/exams/{exam_id}/status", params={"status_value": "live"})
     assert r.status_code == 200, r.text

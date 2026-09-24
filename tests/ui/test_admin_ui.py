@@ -25,7 +25,7 @@ def main():
     exam_id = fx.make_exam(a, [ids["mcq"], ids["short"], ids["programming"]])
     cand, uid, email = fx.make_candidate(a)
     fx.assign(a, exam_id, [uid]); fx.publish(a, exam_id)
-    att = cand.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    att = fx.start(cand, exam_id)
     cand.put(f"/candidate/attempts/{att}/answers/{ids['mcq']}",
              json={"payload": {"option_id": ids["mcq_options"]["ls"]}})
     cand.put(f"/candidate/attempts/{att}/answers/{ids['short']}",

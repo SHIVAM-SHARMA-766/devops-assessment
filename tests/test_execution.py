@@ -53,7 +53,7 @@ def main():
     cand, user_id, _ = fx.make_candidate(a)
     fx.assign(a, exam_id, [user_id])
     fx.publish(a, exam_id)
-    attempt_id = cand.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    attempt_id = fx.start(cand, exam_id)
     qid = ids["programming"]
 
     section("running candidate code")
@@ -105,7 +105,7 @@ def main():
     exam2 = fx.make_exam(a, [bash_q])
     cand2, uid2, _ = fx.make_candidate(a)
     fx.assign(a, exam2, [uid2]); fx.publish(a, exam2)
-    att2 = cand2.post(f"/candidate/exams/{exam2}/start").json()["attempt_id"]
+    att2 = fx.start(cand2, exam2)
     job = cand2.post(f"/execution/attempts/{att2}/run/{bash_q}",
                      json={"code": "read a b\necho $((a + b))\n", "language": "bash"}).json()["job_id"]
     res = wait_job(cand2, job).get("result", {})

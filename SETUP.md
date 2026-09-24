@@ -138,9 +138,14 @@ before they reached anyone.
 4. **Publish** the exam.
 5. **Registration** → set a code and open it. The exam now appears on every
    candidate's dashboard under "Open for registration".
-6. Send candidates the link and the code. They create an account at `/register`,
-   enter the code and enrol themselves. You can still assign people directly from
-   **Assign candidates** if you prefer.
+6. Send candidates the link and the code. They go to `/register`, enter the code
+   with their name and email, and are shown a **candidate id and password on the
+   spot** — the password appears once and cannot be recovered, so tell them to
+   save it. No account is needed beforehand. You can still assign people directly
+   from **Assign candidates** if you prefer.
+
+   Codes must be unique among exams whose registration is open; opening a second
+   exam on a code already in use is refused, naming the exam that has it.
 7. **Close registration** once everyone is in.
 8. **Monitor** during the exam: who has started, progress, time left, flags.
 9. **Review queue** afterwards: only free-text answers that did not match appear
@@ -149,6 +154,19 @@ before they reached anyone.
    objectively and never queue.
 10. **Results**: filter, open any submission, override any score with a reason,
     export CSV.
+
+### What the candidate sees when they sign in
+
+An instructions page: the exam's duration, question count, marks and window, then
+the rules — server-side timer, autosave, the lockout on leaving the window, what
+practical and coding questions involve, and that no score will be shown. They tick
+a box to confirm they have read it, and only then does **Start exam** become
+available.
+
+If the exam has not opened yet they see a live countdown instead, with the opening
+time spelled out. The page refreshes itself, so Start appears without reloading.
+The acknowledgement is enforced by the API as well: an attempt cannot be created
+without it.
 
 ### What the candidate sees when they submit
 

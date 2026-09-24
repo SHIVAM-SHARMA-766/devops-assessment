@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.api import admin_bank, admin_exams, admin_results, auth, candidate, execution
+from app.api import (admin_bank, admin_exams, admin_results, auth, candidate,
+                     execution, public)
 from app.config import settings
 from app.core.security import decode_access_token, hash_password
 from app.db import Base, SessionLocal, engine
@@ -38,6 +39,9 @@ COLUMN_PATCHES = [
     "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_rating INTEGER",
     "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_comment TEXT",
     "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_at TIMESTAMPTZ",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS candidate_id VARCHAR(32)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_candidate_id ON users (candidate_id)",
+    "ALTER TABLE exam_candidates ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ",
 ]
 
 
@@ -117,6 +121,7 @@ async def security_headers(request: Request, call_next):
 
 API = "/api/v1"
 app.include_router(auth.router, prefix=API)
+app.include_router(public.router, prefix=API)
 app.include_router(admin_bank.router, prefix=API)
 app.include_router(admin_exams.router, prefix=API)
 app.include_router(admin_results.router, prefix=API)

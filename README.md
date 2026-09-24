@@ -16,10 +16,11 @@ compose exams from it with sections and scheduling, assign candidates, watch the
 exam live, review every submitted answer, override any score with a recorded
 reason, and export results.
 
-**Candidates** create an account, **register themselves for an exam** using the
-code they were given, start it inside its window, answer five kinds of question,
-get a real Linux shell for practical tasks, run code against sample tests, and
-submit — with everything autosaving as they work.
+**Candidates** never create an account. They open the registration page, enter
+the **exam code** they were sent along with their name and email, and are handed
+a candidate id and a password on the spot. Signing in with those lands them on an
+instructions page they must acknowledge; the Start button then appears, or a
+countdown if the exam has not opened yet.
 
 ## Question types
 
@@ -89,10 +90,16 @@ answered, how long it took, what happens next — and an optional feedback form.
 Marks exist only on the admin side unless an exam explicitly publishes them,
 which is off by default.
 
-**Registration is per exam.** An admin opens registration on a specific exam and
-sets a code. Candidates see it on their dashboard, enter the code and enrol
-themselves, which beats assigning two hundred people by hand. Registration cannot
-be opened on an exam with no questions.
+**Registration happens before there is a login.** `POST /public/register` takes a
+name, an email and an exam code, and returns a candidate id, a one-time password
+and the exam's details. A wrong code, a closed exam and an unpublished one all
+return the same message, so the form cannot be used to discover which codes
+exist. A code must be unique among exams with registration open — otherwise a
+candidate silently lands in whichever exam the lookup happened to find first.
+
+**The rules are a precondition, not a page.** Starting an attempt is refused by
+the API until the candidate has acknowledged the instructions, so the checkbox
+means something even if someone drives the API directly.
 
 **Overrides are append-only.** Changing a score writes a new review row holding
 the previous score, the new score, the reviewer and the reason. The automatic
@@ -100,7 +107,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-353 checks across twelve suites, run against the live stack:
+415 checks across fourteen suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -112,9 +119,11 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
 | `test_registration` | 33 | opening registration, codes, enrolment, hints |
+| `test_public_flow` | 41 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 10 | clock authority, window capping, auto-expiry |
 | `tests/ui/test_ui` | 40 | registration, the coding workspace and the whole exam, in a real Chromium |
 | `tests/ui/test_admin_ui` | 27 | the guided question builder and the review queue |
+| `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 19 | the lockout overlay, de-duplication, flagging |
 
 ```bash

@@ -325,6 +325,25 @@ def set_registration(
     if open and not exam.exam_questions:
         raise HTTPException(422, "Add questions before opening registration")
 
+    # A code is how a candidate names the exam they want. If two open exams
+    # share one, whoever registers lands in whichever the lookup happens to
+    # find first — silently, and only noticed once they sit the wrong paper.
+    wanted = (code if code is not None else exam.registration_code or "").strip()
+    if open and wanted:
+        clash = db.scalar(
+            select(Exam).where(
+                Exam.id != exam_id,
+                Exam.registration_open.is_(True),
+                func.lower(Exam.registration_code) == wanted.lower(),
+            )
+        )
+        if clash:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Exam #{clash.id} '{clash.title}' already uses that code while its "
+                "registration is open. Close that one, or choose a different code.",
+            )
+
     exam.registration_open = open
     if code is not None:
         exam.registration_code = code.strip() or None

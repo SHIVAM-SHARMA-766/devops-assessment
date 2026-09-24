@@ -5,7 +5,7 @@ interface AuthState {
   user: User | null;
   ready: boolean;
   login: (email: string, password: string) => Promise<User>;
-  register: (email: string, fullName: string, password: string) => Promise<User>;
+  refresh: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -29,10 +29,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return u;
   }, []);
 
-  const register = useCallback(async (email: string, full_name: string, password: string) => {
-    const u = await api.post<User>("/auth/register", { email, full_name, password });
-    setUser(u);
-    return u;
+  const refresh = useCallback(async () => {
+    try { setUser(await api.get<User>("/auth/me")); } catch { setUser(null); }
   }, []);
 
   const logout = useCallback(async () => {
@@ -41,5 +39,5 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, []);
 
-  return <Ctx.Provider value={{ user, ready, login, register, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, ready, login, refresh, logout }}>{children}</Ctx.Provider>;
 }

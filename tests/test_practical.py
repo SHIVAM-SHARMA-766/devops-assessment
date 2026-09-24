@@ -52,8 +52,8 @@ def main():
     fx.assign(a, exam_id, [uid, uid2])
     fx.publish(a, exam_id)
 
-    att1 = cand.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
-    att2 = other.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    att1 = fx.start(cand, exam_id)
+    att2 = fx.start(other, exam_id)
 
     section("provisioning")
     r = cand.post(f"/execution/attempts/{att1}/sandbox/{qid}")

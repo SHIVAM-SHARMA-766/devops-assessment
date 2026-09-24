@@ -19,8 +19,16 @@ class RegisterIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    email: EmailStr
+    # Either the email they registered with or the candidate id they were given.
+    email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=128)
+
+
+class PublicRegisterIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    phone: str | None = Field(default=None, max_length=32)
+    exam_code: str = Field(min_length=1, max_length=64)
 
 
 class UserOut(ORMModel):
@@ -30,6 +38,7 @@ class UserOut(ORMModel):
     role: str
     is_active: bool
     phone: str | None = None
+    candidate_id: str | None = None
     created_at: datetime
 
 

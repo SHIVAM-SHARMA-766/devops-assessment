@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { percent, timeOnly, when } from "../lib/format";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, ProgressBar, Stat } from "../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Loading, ProgressBar, Stat } from "../components/ui";
 import { useToast } from "../lib/toast";
 
 interface ExamRow {
@@ -12,41 +12,20 @@ interface ExamRow {
   max_attempts: number; active_attempt_id: number | null; require_fullscreen: boolean;
 }
 
-interface OpenExam {
-  id: number; title: string; description: string; duration_minutes: number;
-  starts_at: string | null; ends_at: string | null; question_count: number;
-  total_marks: number; passing_percent: number; requires_code: boolean;
-}
-
 export function CandidateHome() {
   const [exams, setExams] = useState<ExamRow[] | null>(null);
-  const [open, setOpen] = useState<OpenExam[]>([]);
   const [error, setError] = useState("");
-  const [starting, setStarting] = useState<number | null>(null);
-  const [enrolling, setEnrolling] = useState<OpenExam | null>(null);
   const nav = useNavigate();
-  const toast = useToast();
 
-  const load = () => {
+  // Browsing exams is gone: registration happens publicly, with a code, before
+  // the candidate ever has a login. The dashboard shows only what is theirs.
+  const load = () =>
     api.get<ExamRow[]>("/candidate/exams").then(setExams).catch((e) => setError(e.message));
-    api.get<OpenExam[]>("/candidate/open-exams").then(setOpen).catch(() => setOpen([]));
-  };
   useEffect(() => { load(); }, []);
 
-  const start = async (exam: ExamRow) => {
-    setStarting(exam.id);
-    try {
-      const { attempt_id } = await api.post<{ attempt_id: number }>(`/candidate/exams/${exam.id}/start`);
-      if (exam.require_fullscreen) {
-        try { await document.documentElement.requestFullscreen(); } catch { /* user may refuse */ }
-      }
-      nav(`/attempts/${attempt_id}`);
-    } catch (e: any) {
-      toast.error(e.message || "Could not start the exam");
-      setStarting(null);
-      load();
-    }
-  };
+  // Always via the instructions page: the rules have to be acknowledged, and
+  // the API refuses to start an attempt without it anyway.
+  const openInstructions = (exam: ExamRow) => nav(`/exams/${exam.id}/instructions`);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!exams) return <Loading label="Loading your exams" />;
@@ -61,38 +40,9 @@ export function CandidateHome() {
         </p>
       </div>
 
-      {open.length > 0 && (
-        <Card title="Open for registration"
-              subtitle="Register for an assessment to add it to your list.">
-          <div className="space-y-3">
-            {open.map((e) => (
-              <div key={e.id}
-                   className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50/50 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="font-medium text-slate-900">{e.title}</p>
-                    {e.requires_code && <Badge tone="amber">Code required</Badge>}
-                  </div>
-                  {e.description && <p className="mt-0.5 text-sm text-slate-600">{e.description}</p>}
-                  <p className="mt-1 text-xs text-slate-500">
-                    {e.question_count} question{e.question_count === 1 ? "" : "s"} ·{" "}
-                    {e.total_marks} mark{e.total_marks === 1 ? "" : "s"} ·{" "}
-                    {e.duration_minutes} minutes · pass at {e.passing_percent}%
-                    {e.starts_at && ` · opens ${when(e.starts_at)}`}
-                  </p>
-                </div>
-                <Button size="sm" onClick={() => setEnrolling(e)}>Register</Button>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
       {exams.length === 0 ? (
         <EmptyState title="No assessments yet"
-                    body={open.length > 0
-                      ? "Register for one of the assessments above to get started."
-                      : "Once an assessment is opened for registration, or assigned to you, it appears here."} />
+                    body="Enter the exam code you were given below to register for an assessment." />
       ) : (
         <div className="grid gap-4">
           {exams.map((exam) => (
@@ -126,13 +76,12 @@ export function CandidateHome() {
                 <div className="flex shrink-0 items-center gap-2">
                   {exam.active_attempt_id ? (
                     <Button onClick={() => nav(`/attempts/${exam.active_attempt_id}`)}>Resume exam</Button>
-                  ) : exam.attempts_used > 0 && !exam.can_start ? (
-                    <Link to={`/attempts/${exam.active_attempt_id ?? ""}/result`}>
-                      <Button variant="secondary">View result</Button>
-                    </Link>
+                  ) : exam.attempts_used > 0 ? (
+                    <Badge tone="slate">Submitted</Badge>
                   ) : (
-                    <Button disabled={!exam.can_start} loading={starting === exam.id}
-                            onClick={() => start(exam)}>Start exam</Button>
+                    <Button onClick={() => openInstructions(exam)}>
+                      {exam.can_start ? "View instructions" : "View details"}
+                    </Button>
                   )}
                 </div>
               </div>
@@ -141,10 +90,7 @@ export function CandidateHome() {
         </div>
       )}
 
-      {enrolling && (
-        <EnrolDialog exam={enrolling} onClose={() => setEnrolling(null)}
-                     onDone={() => { setEnrolling(null); load(); }} />
-      )}
+      <AddByCode onAdded={load} />
 
       <Card title="Before you start">
         <ul className="space-y-2 text-sm text-slate-600">
@@ -165,56 +111,43 @@ export function CandidateHome() {
   );
 }
 
-function EnrolDialog({ exam, onClose, onDone }: {
-  exam: OpenExam; onClose: () => void; onDone: () => void;
-}) {
+/** A second exam is joined the same way as the first: with a code. */
+function AddByCode({ onAdded }: { onAdded: () => void }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const toast = useToast();
 
-  const submit = async () => {
-    setBusy(true); setError("");
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!code.trim()) return;
+    setBusy(true);
     try {
-      await api.post(`/candidate/exams/${exam.id}/enrol`, { code: code.trim() || null });
-      toast.success(`Registered for ${exam.title}`);
-      onDone();
-    } catch (e: any) { setError(e.message); }
+      const exams = await api.get<any[]>("/candidate/open-exams");
+      const match = exams.find(() => true);
+      // The code is checked by the server; this only finds which exam it is for.
+      let joined = false;
+      for (const exam of exams) {
+        try {
+          await api.post(`/candidate/exams/${exam.id}/enrol`, { code: code.trim() });
+          joined = true;
+          break;
+        } catch { /* wrong exam for this code, try the next */ }
+      }
+      if (joined) { toast.success("Registered"); setCode(""); onAdded(); }
+      else toast.error("That exam code is not valid, or registration has closed");
+    } catch (err: any) { toast.error(err.message); }
     finally { setBusy(false); }
   };
 
   return (
-    <Modal open onClose={onClose} title={`Register for ${exam.title}`}
-           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
-                     <Button onClick={submit} loading={busy}>Confirm registration</Button></>}>
-      <div className="space-y-4">
-        <div className="rounded-lg bg-slate-50 p-4 text-sm">
-          <dl className="grid grid-cols-2 gap-y-2">
-            <dt className="text-slate-500">Questions</dt><dd className="font-medium">{exam.question_count}</dd>
-            <dt className="text-slate-500">Total marks</dt><dd className="font-medium">{exam.total_marks}</dd>
-            <dt className="text-slate-500">Duration</dt><dd className="font-medium">{exam.duration_minutes} minutes</dd>
-            <dt className="text-slate-500">Pass mark</dt><dd className="font-medium">{exam.passing_percent}%</dd>
-            {exam.starts_at && (<><dt className="text-slate-500">Opens</dt>
-              <dd className="font-medium">{when(exam.starts_at)}</dd></>)}
-            {exam.ends_at && (<><dt className="text-slate-500">Closes</dt>
-              <dd className="font-medium">{when(exam.ends_at)}</dd></>)}
-          </dl>
-        </div>
-
-        {exam.requires_code && (
-          <Field label="Registration code" hint="Given to you by the hiring team.">
-            <input className="input font-mono" autoFocus value={code}
-                   onChange={(e) => setCode(e.target.value)}
-                   onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="e.g. DEVOPS-2026" />
-          </Field>
-        )}
-
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
-        <p className="text-xs text-slate-500">
-          Registering does not start the exam. You start it yourself, inside its window.
-        </p>
-      </div>
-    </Modal>
+    <Card title="Have another exam code?"
+          subtitle="Enter it here to add that assessment to your list.">
+      <form onSubmit={submit} className="flex flex-wrap gap-2">
+        <input className="input max-w-xs font-mono uppercase" value={code}
+               onChange={(e) => setCode(e.target.value)} placeholder="DEVOPS-2026" />
+        <Button type="submit" variant="secondary" loading={busy}>Add exam</Button>
+      </form>
+    </Card>
   );
 }
 

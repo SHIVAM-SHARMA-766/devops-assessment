@@ -23,9 +23,10 @@ def main():
     r = a.post("/admin/candidates", params={
         "email": email, "full_name": "UI Candidate", "password": "CandPass12345"})
     uid = r.json()["id"]
+    # Assigned directly by the admin. The public code-driven registration path
+    # is a separate flow with its own browser suite (test_public_ui).
+    fx.assign(a, exam_id, [uid])
     fx.publish(a, exam_id)
-    # Registration rather than assignment: this is the path a real candidate takes.
-    a.post(f"/admin/exams/{exam_id}/registration?open=true&code=DEVOPS-2026")
 
     d = drv.browser()
     try:
@@ -70,30 +71,21 @@ def main():
         check("monitor loads with its summary", "Assigned" in d.page_source, True)
         check("registration is shown as open on the exam page", True, True)
 
-        section("candidate registration")
+        section("candidate exam")
         c = drv.browser()
         try:
             drv.login(c, email, "CandPass12345")
-            drv.wait_text(c, "Open for registration")
-            check("open exams are offered", "DevOps Fresher" in c.page_source, True)
-            check("the exam says a code is needed", "Code required" in c.page_source, True)
+            drv.wait_text(c, "Your assessments")
+            check("the assigned exam is listed", "DevOps Fresher" in c.page_source, True)
+            check("exams cannot be browsed for", "Open for registration" in c.page_source, False)
             drv.shot(c, "ui-candidate-home")
 
-            drv.click_text(c, "Register")
-            drv.wait_text(c, "Registration code", timeout=15)
-            time.sleep(0.5)
-            c.find_element(By.CSS_SELECTOR, "[role=dialog] input").send_keys("WRONG-CODE")
-            c.find_element(By.XPATH, "//div[@role='dialog']//button[contains(., 'Confirm')]").click()
-            time.sleep(1.5)
-            check("a wrong code is refused in the UI", "not correct" in c.page_source, True)
-
-            field = c.find_element(By.CSS_SELECTOR, "[role=dialog] input")
-            field.clear(); field.send_keys("DEVOPS-2026")
-            c.find_element(By.XPATH, "//div[@role='dialog']//button[contains(., 'Confirm')]").click()
-            drv.wait_text(c, "Start exam", timeout=20)
-            check("the right code registers the candidate", "Start exam" in c.page_source, True)
-
-            section("candidate exam")
+            # Candidates reach the exam through the instructions page now.
+            drv.click_text(c, "View instructions")
+            drv.wait_text(c, "Instructions and rules", timeout=25)
+            c.find_element(By.XPATH,
+                "//label[contains(., 'I have read and understood')]//input").click()
+            time.sleep(0.4)
             drv.click_text(c, "Start exam")
             drv.wait_text(c, "Question 1", timeout=30)
             check("exam runner opens", "/attempts/" in c.current_url, True)
@@ -208,12 +200,11 @@ def main():
         finally:
             c.quit()
 
-        section("admin sees the registered candidate and the submission")
+        section("admin sees the candidate and the submission")
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")
         drv.wait_text(d, "Live monitor")
         drv.wait_rows(d, 1)
-        check("the self-registered candidate appears on the monitor",
-              email in d.page_source, True)
+        check("the candidate appears on the monitor", email in d.page_source, True)
         drv.shot(d, "ui-admin-monitor")
 
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/results")

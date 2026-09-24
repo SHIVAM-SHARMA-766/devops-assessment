@@ -19,7 +19,7 @@ def main():
     fx.publish(a, exam_id)
 
     # one candidate answers everything correctly
-    att_r = right.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    att_r = fx.start(right, exam_id)
     right.put(f"/candidate/attempts/{att_r}/answers/{ids['mcq']}",
               json={"payload": {"option_id": ids["mcq_options"]["pwd"]}})
     right.put(f"/candidate/attempts/{att_r}/answers/{ids['short']}",
@@ -27,7 +27,7 @@ def main():
     right.post(f"/candidate/attempts/{att_r}/submit")
 
     # one makes a typo in the free-text answer and picks a wrong option
-    att_t = typo.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    att_t = fx.start(typo, exam_id)
     typo.put(f"/candidate/attempts/{att_t}/answers/{ids['mcq']}",
              json={"payload": {"option_id": ids["mcq_options"]["ls"]}})
     typo.put(f"/candidate/attempts/{att_t}/answers/{ids['short']}",
@@ -35,7 +35,7 @@ def main():
     typo.post(f"/candidate/attempts/{att_t}/submit")
 
     # one leaves everything blank
-    att_b = blank.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    att_b = fx.start(blank, exam_id)
     blank.post(f"/candidate/attempts/{att_b}/submit")
 
     section("what gets flagged on a single attempt")
@@ -83,7 +83,7 @@ def main():
         c, uid, email = fx.make_candidate(a)
         emails.append(email)
         a.post(f"/admin/exams/{exam_id}/candidates", json=[uid])
-        att = c.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+        att = fx.start(c, exam_id)
         c.put(f"/candidate/attempts/{att}/answers/{ids['short']}",
               json={"payload": {"text": "git chekout -b"}})
         c.post(f"/candidate/attempts/{att}/submit")

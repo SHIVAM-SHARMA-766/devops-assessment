@@ -83,7 +83,12 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if not rate_limit.hit(f"login-ip:{ip}", settings.rate_limit_login_ip):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts")
 
-    user = db.scalar(select(User).where(func.lower(User.email) == email))
+    # Candidates are given a candidate id, not an email, so accept either.
+    user = db.scalar(
+        select(User).where(
+            (func.lower(User.email) == email) | (func.upper(User.candidate_id) == email.upper())
+        )
+    )
     # Same message and same work either way: do not leak which emails exist.
     if user is None or not verify_password(body.password, user.password_hash):
         audit.record(db, actor_id=None, action="auth.login_failed", entity="user",

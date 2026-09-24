@@ -48,10 +48,15 @@ def fill(d, selector, value, index=0):
     return el
 
 
-def login(d, email, password):
+def login(d, identifier, password):
+    """Sign in with a candidate id or an email.
+
+    Targets the username field by autocomplete rather than by input type: the
+    field is type=text because it accepts a candidate id, not only an email.
+    """
     d.get(f"{BASE}/login")
-    wait(d, "input[type=email]")
-    fill(d, "input[type=email]", email)
+    wait(d, "input[autocomplete=username]")
+    fill(d, "input[autocomplete=username]", identifier)
     fill(d, "input[type=password]", password)
     click_text(d, "Sign in")
     WebDriverWait(d, 25).until(lambda x: "/login" not in x.current_url)

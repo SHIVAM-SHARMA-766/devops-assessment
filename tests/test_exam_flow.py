@@ -68,7 +68,7 @@ def main():
     mixed = fx.make_exam(a, [ids["programming"], ids["mcq"], ids["short"], ids["msq"]])
     mc, muid, _ = fx.make_candidate(a)
     fx.assign(a, mixed, [muid]); fx.publish(a, mixed)
-    matt = mc.post(f"/candidate/exams/{mixed}/start").json()["attempt_id"]
+    matt = fx.start(mc, mixed)
     groups = [q["group"] for q in mc.get(f"/candidate/attempts/{matt}").json()["questions"]]
     check("every question is labelled with its part", set(groups) <= {"theory", "practical"}, True)
     check("theory comes first, practical last",
@@ -77,8 +77,11 @@ def main():
     mc.close()
 
     section("attempt and the server clock")
+    blocked = cand.post(f"/candidate/exams/{exam_id}/start")
+    check("starting without accepting the rules is refused", blocked.status_code, 403)
+    cand.post(f"/candidate/exams/{exam_id}/acknowledge")
     r = cand.post(f"/candidate/exams/{exam_id}/start")
-    check("candidate can start", r.status_code, 200)
+    check("candidate can start once the rules are accepted", r.status_code, 200)
     attempt_id = r.json()["attempt_id"]
 
     again = cand.post(f"/candidate/exams/{exam_id}/start")
@@ -190,7 +193,7 @@ def main():
     pub = fx.make_exam(a, [ids["mcq"]], show_results_to_candidate=True)
     pc, puid, _ = fx.make_candidate(a)
     fx.assign(a, pub, [puid]); fx.publish(a, pub)
-    patt = pc.post(f"/candidate/exams/{pub}/start").json()["attempt_id"]
+    patt = fx.start(pc, pub)
     pc.put(f"/candidate/attempts/{patt}/answers/{ids['mcq']}",
            json={"payload": {"option_id": correct_mcq}})
     pc.post(f"/candidate/attempts/{patt}/submit")

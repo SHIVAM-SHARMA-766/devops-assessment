@@ -120,6 +120,9 @@ class User(Base, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     phone: Mapped[str | None] = mapped_column(String(32))
     external_ref: Mapped[str | None] = mapped_column(String(64))
+    # Handed out at registration. Candidates sit an exam in a room where reading
+    # an email address off a projector is awkward; a short code is not.
+    candidate_id: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     attempts: Mapped[list[ExamAttempt]] = relationship(back_populates="user")
@@ -318,6 +321,9 @@ class ExamCandidate(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(primary_key=True)
     exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # The candidate confirmed they read the rules. Recorded before an attempt
+    # exists, so it lives here rather than on the attempt.
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     exam: Mapped[Exam] = relationship(back_populates="candidates")
     user: Mapped[User] = relationship()

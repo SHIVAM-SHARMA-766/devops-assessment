@@ -16,6 +16,7 @@ import { QuestionBank } from "./admin/QuestionBank";
 import { AttemptReview } from "./admin/Review";
 import { ReviewQueue } from "./admin/ReviewQueue";
 import { CandidateHome, CandidateResult } from "./candidate/CandidatePages";
+import { Instructions } from "./candidate/Instructions";
 import { ExamRunner } from "./candidate/ExamRunner";
 
 function Guard({ role, children }: { role?: "admin" | "candidate"; children: React.ReactNode }) {
@@ -49,6 +50,8 @@ function App() {
 
       <Route element={<Guard><Layout /></Guard>}>
         <Route path="/exams" element={<Guard role="candidate"><CandidateHome /></Guard>} />
+        <Route path="/exams/:examId/instructions"
+               element={<Guard role="candidate"><Instructions /></Guard>} />
         <Route path="/attempts/:attemptId/result"
                element={<Guard role="candidate"><CandidateResult /></Guard>} />
 

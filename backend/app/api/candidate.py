@@ -101,10 +101,9 @@ def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: Can
 
 @router.get("/exams")
 def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candidate)):
-    exam_ids = [
-        row.exam_id
-        for row in db.scalars(select(ExamCandidate).where(ExamCandidate.user_id == user.id)).all()
-    ]
+    links = db.scalars(select(ExamCandidate).where(ExamCandidate.user_id == user.id)).all()
+    by_exam = {link.exam_id: link for link in links}
+    exam_ids = list(by_exam)
     if not exam_ids:
         return []
 
@@ -118,6 +117,11 @@ def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candida
         ).all()
         live = next((a for a in rows if a.status is AttemptStatus.IN_PROGRESS), None)
         open_now, reason = svc.exam_is_open(exam)
+        link = by_exam.get(exam.id)
+        starts = svc._aware(exam.starts_at)
+        seconds_until_start = (
+            max(0, int((starts - svc.now()).total_seconds())) if starts else 0
+        )
         out.append({
             "id": exam.id,
             "title": exam.title,
@@ -132,8 +136,67 @@ def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candida
             "max_attempts": exam.max_attempts,
             "active_attempt_id": live.id if live else None,
             "require_fullscreen": exam.require_fullscreen,
+            "acknowledged": link.acknowledged_at is not None if link else False,
+            "seconds_until_start": seconds_until_start,
+            "question_count": len(exam.exam_questions),
+            "total_marks": sum(q.effective_marks for q in exam.exam_questions),
+            "passing_percent": exam.passing_percent,
+            "violation_flag_at": exam.violation_flag_at,
         })
     return out
+
+
+@router.get("/exams/{exam_id}/instructions")
+def instructions(exam_id: int, db: Session = Depends(get_db),
+                 user: User = Depends(require_candidate)):
+    """The rules page a candidate must acknowledge before the exam opens."""
+    exam = db.get(Exam, exam_id)
+    link = db.scalar(select(ExamCandidate).where(
+        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user.id))
+    if not exam or not link:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+
+    open_now, reason = svc.exam_is_open(exam)
+    starts = svc._aware(exam.starts_at)
+    attempts = db.scalars(select(ExamAttempt).where(
+        ExamAttempt.exam_id == exam_id, ExamAttempt.user_id == user.id)).all()
+    live = next((a for a in attempts if a.status is AttemptStatus.IN_PROGRESS), None)
+
+    return {
+        "exam": {
+            "id": exam.id, "title": exam.title, "description": exam.description,
+            "duration_minutes": exam.duration_minutes,
+            "starts_at": exam.starts_at, "ends_at": exam.ends_at,
+            "question_count": len(exam.exam_questions),
+            "total_marks": sum(q.effective_marks for q in exam.exam_questions),
+            "passing_percent": exam.passing_percent,
+            "require_fullscreen": exam.require_fullscreen,
+            "violation_flag_at": exam.violation_flag_at,
+            "allow_navigation": exam.allow_navigation,
+            "max_attempts": exam.max_attempts,
+        },
+        "candidate": {"name": user.full_name, "candidate_id": user.candidate_id},
+        "acknowledged": link.acknowledged_at is not None,
+        "attempts_used": len(attempts),
+        "active_attempt_id": live.id if live else None,
+        "can_start": open_now and (live is not None or len(attempts) < exam.max_attempts),
+        "blocked_reason": "" if open_now else reason,
+        "seconds_until_start": max(0, int((starts - svc.now()).total_seconds())) if starts else 0,
+        "server_time": svc.now(),
+    }
+
+
+@router.post("/exams/{exam_id}/acknowledge")
+def acknowledge(exam_id: int, db: Session = Depends(get_db),
+                user: User = Depends(require_candidate)):
+    link = db.scalar(select(ExamCandidate).where(
+        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user.id))
+    if not link:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "You are not registered for this exam")
+    if link.acknowledged_at is None:
+        link.acknowledged_at = svc.now()
+        db.commit()
+    return {"acknowledged": True, "at": link.acknowledged_at}
 
 
 @router.post("/exams/{exam_id}/start")
@@ -142,10 +205,15 @@ def start(exam_id: int, request: Request, db: Session = Depends(get_db),
     exam = db.get(Exam, exam_id)
     if not exam:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
-    if not db.scalar(select(ExamCandidate).where(
-        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user.id
-    )):
+    link = db.scalar(select(ExamCandidate).where(
+        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user.id))
+    if not link:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not assigned to this exam")
+    # Enforced here, not only in the UI: "I have read the rules" has to mean
+    # something, so it is a precondition of the attempt existing.
+    if link.acknowledged_at is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Read and accept the exam instructions first")
 
     open_now, reason = svc.exam_is_open(exam)
     if not open_now:

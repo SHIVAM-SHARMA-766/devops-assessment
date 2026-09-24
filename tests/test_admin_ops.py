@@ -23,8 +23,8 @@ def main():
     check("every assigned candidate appears", m["summary"]["assigned"], 3)
     check("nobody has started yet", m["summary"]["not_started"], 3)
 
-    att1 = c1.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
-    att2 = c2.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    att1 = fx.start(c1, exam_id)
+    att2 = fx.start(c2, exam_id)
     c1.put(f"/candidate/attempts/{att1}/answers/{ids['mcq']}",
            json={"payload": {"option_id": ids["mcq_options"]["pwd"]}})
 

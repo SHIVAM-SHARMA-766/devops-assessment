@@ -16,7 +16,7 @@ def main():
     exam_id = fx.make_exam(a, [ids["mcq"]], duration_minutes=90)
     cand, uid, _ = fx.make_candidate(a)
     fx.assign(a, exam_id, [uid]); fx.publish(a, exam_id)
-    attempt = cand.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    attempt = fx.start(cand, exam_id)
 
     first = cand.get(f"/candidate/attempts/{attempt}/time").json()["remaining_seconds"]
     time.sleep(4)
@@ -24,7 +24,7 @@ def main():
     check("the clock actually counts down", second < first, True)
 
     # Restarting is what a browser refresh plus "Start" would do.
-    restart = cand.post(f"/candidate/exams/{exam_id}/start").json()["attempt_id"]
+    restart = fx.start(cand, exam_id)
     check("restarting returns the same attempt", restart, attempt)
     third = cand.get(f"/candidate/attempts/{attempt}/time").json()["remaining_seconds"]
     check("restarting does not reset the clock", third <= second, True)
@@ -43,7 +43,7 @@ def main():
                           ends_at=soon.isoformat().replace("+00:00", "Z"))
     c2, u2, _ = fx.make_candidate(a)
     fx.assign(a, capped, [u2]); fx.publish(a, capped)
-    att2 = c2.post(f"/candidate/exams/{capped}/start").json()["attempt_id"]
+    att2 = fx.start(c2, capped)
     left = c2.get(f"/candidate/attempts/{att2}/time").json()["remaining_seconds"]
     check("an attempt cannot outlive the exam window", left <= 125, True)
     check("the candidate still gets the remaining window", left > 60, True)
@@ -52,7 +52,7 @@ def main():
     short = fx.make_exam(a, [ids["mcq"]], duration_minutes=1)
     c3, u3, _ = fx.make_candidate(a)
     fx.assign(a, short, [u3]); fx.publish(a, short)
-    att3 = c3.post(f"/candidate/exams/{short}/start").json()["attempt_id"]
+    att3 = fx.start(c3, short)
     c3.put(f"/candidate/attempts/{att3}/answers/{ids['mcq']}",
            json={"payload": {"option_id": ids["mcq_options"]["pwd"]}})
 

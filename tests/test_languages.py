@@ -62,7 +62,7 @@ def main():
         exam = fx.make_exam(a, [qid])
         cand, uid, _ = fx.make_candidate(a)
         fx.assign(a, exam, [uid]); fx.publish(a, exam)
-        attempt = cand.post(f"/candidate/exams/{exam}/start").json()["attempt_id"]
+        attempt = fx.start(cand, exam)
 
         job = cand.post(f"/execution/attempts/{attempt}/run/{qid}",
                         json={"code": solution, "language": language}).json()["job_id"]
@@ -111,7 +111,7 @@ def main():
         exam = fx.make_exam(a, [qid])
         cand, uid, _ = fx.make_candidate(a)
         fx.assign(a, exam, [uid]); fx.publish(a, exam)
-        attempt = cand.post(f"/candidate/exams/{exam}/start").json()["attempt_id"]
+        attempt = fx.start(cand, exam)
         job = cand.post(f"/execution/attempts/{attempt}/run/{qid}",
                         json={"code": code, "language": language}).json()["job_id"]
         out = str(wait_job(cand, job).get("result", {}).get("tests", ""))

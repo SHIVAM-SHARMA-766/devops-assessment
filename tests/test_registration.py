@@ -28,9 +28,11 @@ def main():
 
     section("opening registration with a code")
     fx.publish(a, exam_id)
-    r = a.post(f"/admin/exams/{exam_id}/registration?open=true&code=DEVOPS-2026")
+    # Unique per run: an open exam's code must not collide with another's.
+    code = fx.unique("DEVOPS").upper()
+    r = a.post(f"/admin/exams/{exam_id}/registration?open=true&code={code}")
     check("admin can open registration", r.status_code, 200)
-    check("the code is stored", r.json()["registration_code"], "DEVOPS-2026")
+    check("the code is stored", r.json()["registration_code"], code)
 
     listing = cand.get("/candidate/open-exams").json()
     row = next((e for e in listing if e["id"] == exam_id), None)
@@ -48,7 +50,7 @@ def main():
     check("candidate is still not enrolled after failed attempts",
           len(cand.get("/candidate/exams").json()), 0)
 
-    r = cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": "devops-2026"})
+    r = cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": code.lower()})
     check("the code is accepted case-insensitively", r.status_code, 200)
     check("the candidate is enrolled", r.json()["enrolled"], True)
 
@@ -58,7 +60,7 @@ def main():
     check("and it is startable", mine[0]["can_start"], True)
     check("it disappears from the open list",
           any(e["id"] == exam_id for e in cand.get("/candidate/open-exams").json()), False)
-    r = cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": "DEVOPS-2026"})
+    r = cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": code})
     check("enrolling twice is harmless", r.json()["already"], True)
 
     check("the admin sees the enrolment",
@@ -82,7 +84,7 @@ def main():
     check("a closed exam vanishes from the open list",
           any(e["id"] == exam_id for e in third.get("/candidate/open-exams").json()), False)
     check("and cannot be joined",
-          third.post(f"/candidate/exams/{exam_id}/enrol", json={"code": "DEVOPS-2026"}).status_code, 403)
+          third.post(f"/candidate/exams/{exam_id}/enrol", json={"code": code}).status_code, 403)
     check("already-enrolled candidates keep their place",
           len(cand.get("/candidate/exams").json()), 1)
 
@@ -101,7 +103,7 @@ def main():
     hint_exam = fx.make_exam(a, [hint_q])
     hc, huid, _ = fx.make_candidate(a)
     fx.assign(a, hint_exam, [huid]); fx.publish(a, hint_exam)
-    att = hc.post(f"/candidate/exams/{hint_exam}/start").json()["attempt_id"]
+    att = fx.start(hc, hint_exam)
 
     paper = hc.get(f"/candidate/attempts/{att}").json()["questions"][0]
     check("the paper says a hint exists", paper["has_hint"], True)
