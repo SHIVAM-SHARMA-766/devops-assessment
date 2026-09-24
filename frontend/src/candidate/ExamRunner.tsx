@@ -5,7 +5,7 @@ import { clock } from "../lib/format";
 import { Badge, Button, Loading, Modal, ProgressBar, Spinner, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { LabTerminal } from "./Terminal";
-import { CodeRunner } from "./CodeRunner";
+import { CodeWorkspace } from "./CodeWorkspace";
 import { Lockout } from "./Lockout";
 import { Markdown } from "../components/Markdown";
 
@@ -15,6 +15,7 @@ interface Question {
   marks: number; negative_marks: number; section: string | null;
   answer: Record<string, any>;
   has_hint?: boolean;
+  group?: "theory" | "practical";
   options?: { id: number; text: string }[];
   language?: string; starter_code?: string;
   sample_tests?: { name: string; stdin: string; expected_stdout: string }[];
@@ -274,6 +275,40 @@ export function ExamRunner() {
         )}
       </header>
 
+      {/* A coding question takes the whole width: problem on the left, editor
+          and console on the right, with no card chrome competing for space. */}
+      {current.type === "programming" ? (
+        <div className="p-4">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold text-slate-900">Question {current.position}</span>
+            <Badge tone="amber">Part B · Practical</Badge>
+            <Badge tone="slate">{current.module}</Badge>
+            <div className="ml-auto flex gap-2">
+              <Button variant="secondary" size="sm" onClick={toggleMark}>
+                {current.state.includes("marked") ? "Unmark" : "Mark for review"}
+              </Button>
+              <Button variant="secondary" size="sm" disabled={index === 0 || !data.exam.allow_navigation}
+                      onClick={() => setIndex((i) => i - 1)}>← Previous</Button>
+              <Button variant="secondary" size="sm" disabled={index >= data.questions.length - 1}
+                      onClick={() => setIndex((i) => i + 1)}>Next →</Button>
+              {/* Always visible here, not lg:hidden: the coding layout takes the
+                  full width and has no sidebar, so this is the only way to jump
+                  between questions on any screen size. */}
+              <Button variant="secondary" size="sm"
+                      onClick={() => setShowPalette(true)}>All questions</Button>
+            </div>
+          </div>
+          <CodeWorkspace
+            attemptId={id} questionId={current.question_id}
+            title={current.title} body={current.body_md} hint={current.has_hint}
+            language={current.language || "python"} marks={current.marks}
+            value={current.answer?.code ?? current.starter_code ?? ""}
+            sampleTests={current.sample_tests ?? []}
+            hiddenCount={current.hidden_test_count ?? 0}
+            onChange={(code) => answer(current.question_id, { code, language: current.language })}
+          />
+        </div>
+      ) : (
       <div className="mx-auto flex max-w-[1400px] gap-6 p-4">
         {/* ------------------------------------------------------- main -- */}
         <main className="min-w-0 flex-1">
@@ -281,8 +316,15 @@ export function ExamRunner() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-slate-900">Question {current.position}</span>
-                {/* A section named after its module would print "Linux Linux". */}
-                {current.section && current.section !== current.module &&
+                <Badge tone={current.group === "practical" ? "amber" : "blue"}>
+                  {current.group === "practical" ? "Part B · Practical" : "Part A · Theory"}
+                </Badge>
+                {/* Sections are often named "Theory"/"Practical"/after a module,
+                    all of which are already badged. Only show a section name
+                    that actually adds information. */}
+                {current.section &&
+                  current.section !== current.module &&
+                  current.section.toLowerCase() !== (current.group ?? "") &&
                   <Badge tone="blue">{current.section}</Badge>}
                 <Badge tone="slate">{current.module}</Badge>
                 <Badge tone="indigo">{current.marks} mark{current.marks === 1 ? "" : "s"}</Badge>
@@ -340,16 +382,7 @@ export function ExamRunner() {
                   </div>
                 )}
 
-                {current.type === "programming" && (
-                  <CodeRunner
-                    attemptId={id} questionId={current.question_id}
-                    language={current.language || "python"}
-                    value={current.answer?.code ?? current.starter_code ?? ""}
-                    sampleTests={current.sample_tests ?? []}
-                    hiddenCount={current.hidden_test_count ?? 0}
-                    onChange={(code) => answer(current.question_id, { code, language: current.language })}
-                  />
-                )}
+
               </div>
             </div>
 
@@ -368,6 +401,7 @@ export function ExamRunner() {
           <Palette data={data} index={index} onPick={setIndex} />
         </aside>
       </div>
+      )}
 
       <Modal open={showPalette} onClose={() => setShowPalette(false)} title="Questions">
         <Palette data={data} index={index} onPick={(i) => { setIndex(i); setShowPalette(false); }} />
@@ -381,21 +415,40 @@ function Palette({ data, index, onPick }: { data: AttemptPayload; index: number;
     ["answered", "Answered"], ["answered_marked", "Answered & marked"],
     ["marked", "Marked"], ["visited", "Seen"], ["not_visited", "Not seen"],
   ] as const;
+
+  // Theory and practical are never interleaved, so the palette says so plainly
+  // rather than presenting one undifferentiated run of numbers.
+  const parts: { key: string; label: string; items: { q: Question; i: number }[] }[] = [
+    { key: "theory", label: "Part A · Theory", items: [] },
+    { key: "practical", label: "Part B · Practical", items: [] },
+  ];
+  data.questions.forEach((q, i) => {
+    const bucket = parts.find((p) => p.key === (q.group ?? "theory"))!;
+    bucket.items.push({ q, i });
+  });
+
   return (
     <div className="card sticky top-24 p-4">
       <h3 className="text-sm font-semibold text-slate-900">Questions</h3>
-      <div className="mt-3 grid grid-cols-5 gap-2">
-        {data.questions.map((q, i) => (
-          <button key={q.question_id} onClick={() => onPick(i)}
-                  aria-current={i === index}
-                  title={`Question ${q.position}: ${q.title}`}
-                  className={`h-9 rounded-md border text-sm font-medium transition
-                              ${STATE_STYLE[q.state] ?? STATE_STYLE.not_visited}
-                              ${i === index ? "ring-2 ring-brand-500 ring-offset-1" : ""}`}>
-            {q.position}
-          </button>
-        ))}
-      </div>
+      {parts.filter((p) => p.items.length > 0).map((part) => (
+        <div key={part.key} className="mt-3">
+          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            {part.label} · {part.items.length}
+          </p>
+          <div className="grid grid-cols-5 gap-2">
+            {part.items.map(({ q, i }) => (
+              <button key={q.question_id} onClick={() => onPick(i)}
+                      aria-current={i === index}
+                      title={`Question ${q.position}: ${q.title}`}
+                      className={`h-9 rounded-md border text-sm font-medium transition
+                                  ${STATE_STYLE[q.state] ?? STATE_STYLE.not_visited}
+                                  ${i === index ? "ring-2 ring-brand-500 ring-offset-1" : ""}`}>
+                {q.position}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
       <dl className="mt-4 space-y-1.5 border-t border-slate-200 pt-3">
         {legend.map(([key, label]) => (
           <div key={key} className="flex items-center gap-2 text-xs text-slate-600">

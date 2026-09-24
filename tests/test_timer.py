@@ -69,8 +69,8 @@ def main():
     check("an expired attempt refuses new answers",
           c3.put(f"/candidate/attempts/{att3}/answers/{ids['mcq']}",
                  json={"payload": {"option_id": ids["mcq_options"]["pwd"]}}).status_code, 409)
-    result = c3.get(f"/candidate/attempts/{att3}/result").json()
-    check("work done before expiry is still graded", result["score"], 2.0)
+    check("work done before expiry is still graded",
+          a.get(f"/admin/attempts/{att3}").json()["attempt"]["final_score"], 2.0)
 
     monitor = a.get(f"/admin/exams/{short}/monitor").json()
     check("the invigilator sees it as completed", monitor["summary"]["completed"], 1)

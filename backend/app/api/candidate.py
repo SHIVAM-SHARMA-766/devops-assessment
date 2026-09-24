@@ -27,7 +27,7 @@ from app.models import (
     QuestionType,
     User,
 )
-from app.schemas import AnswerIn, EnrolIn, EventIn
+from app.schemas import AnswerIn, EnrolIn, EventIn, FeedbackIn
 from app.services import attempts as svc
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
@@ -73,6 +73,7 @@ def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: Can
         "marks": item.exam_question.effective_marks,
         "negative_marks": question.negative_marks,
         "section": item.exam_question.section.name if item.exam_question.section else None,
+        "group": svc.question_group(question),
         # The hint text itself is fetched on demand, so it is not sitting in the
         # page source for every question from the moment the exam loads.
         "has_hint": bool(question.hint),
@@ -337,20 +338,51 @@ def submit(attempt_id: int, request: Request, db: Session = Depends(get_db),
                  entity_id=attempt.id, ip=client_ip(request))
     db.commit()
 
-    exam = db.get(Exam, attempt.exam_id)
-    if not exam.show_results_to_candidate:
-        return {"submitted": True, "results_visible": False}
+    # Deliberately no score here, and none at all unless the exam publishes it.
+    # A hiring assessment confirms receipt; it does not hand out marks.
+    return _submission_summary(db, attempt, db.get(Exam, attempt.exam_id))
+
+
+def _submission_summary(db: Session, attempt: ExamAttempt, exam: Exam) -> dict:
+    """What the candidate is allowed to know: that it arrived, and what they did."""
+    items = db.scalars(
+        select(AttemptQuestion).where(AttemptQuestion.attempt_id == attempt.id)
+    ).all()
+    answered = sum(
+        1 for i in items
+        if i.state in (QuestionState.ANSWERED, QuestionState.ANSWERED_MARKED)
+    )
+    started = svc._aware(attempt.started_at)
+    submitted = svc._aware(attempt.submitted_at) or svc.now()
+
     return {
         "submitted": True,
-        "results_visible": True,
-        # Code answers finish grading in the background, so a score read the
-        # instant Submit returns can still be moving.
-        "grading_pending": svc.grading_pending(db, attempt.id),
-        "score": attempt.final_score,
-        "max_score": attempt.max_score,
-        "percentage": attempt.percentage,
-        "passed": attempt.passed,
+        "status": attempt.status.value,
+        "exam_title": exam.title,
+        "answered": answered,
+        "total": len(items),
+        "submitted_at": attempt.submitted_at,
+        "time_taken_minutes": round((submitted - started).total_seconds() / 60, 1),
+        "results_visible": exam.show_results_to_candidate,
+        "feedback_given": attempt.feedback_at is not None,
     }
+
+
+@router.post("/attempts/{attempt_id}/feedback")
+def leave_feedback(
+    attempt_id: int, body: FeedbackIn,
+    db: Session = Depends(get_db), user: User = Depends(require_candidate),
+):
+    """Candidates see no marks, so this is the only signal they can send back."""
+    attempt = _get_attempt(db, attempt_id, user)
+    if attempt.status is AttemptStatus.IN_PROGRESS:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Submit the exam first")
+
+    attempt.feedback_rating = body.rating
+    attempt.feedback_comment = body.comment.strip() or None
+    attempt.feedback_at = svc.now()
+    db.commit()
+    return {"recorded": True}
 
 
 @router.get("/attempts/{attempt_id}/result")
@@ -359,8 +391,10 @@ def my_result(attempt_id: int, db: Session = Depends(get_db), user: User = Depen
     if attempt.status is AttemptStatus.IN_PROGRESS:
         raise HTTPException(status.HTTP_409_CONFLICT, "Submit the exam first")
     exam = db.get(Exam, attempt.exam_id)
+
+    summary = _submission_summary(db, attempt, exam)
     if not exam.show_results_to_candidate:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Results are not published for this exam")
+        return summary
 
     rows = db.scalars(
         select(CandidateAnswer)
@@ -376,6 +410,7 @@ def my_result(attempt_id: int, db: Session = Depends(get_db), user: User = Depen
         bucket["max_score"] += row.max_score
 
     out = {
+        **summary,
         "grading_pending": svc.grading_pending(db, attempt.id),
         "score": attempt.final_score,
         "max_score": attempt.max_score,

@@ -41,6 +41,19 @@ def eval_payload(answer: CandidateAnswer) -> dict:
     return payload
 
 
+# Theory is answered on the page; practical needs a machine or an editor.
+# Interleaving them makes a candidate context-switch between reading a multiple
+# choice and driving a shell, so the paper is always ordered theory first.
+THEORY_TYPES = {QuestionType.MCQ, QuestionType.MSQ, QuestionType.SHORT}
+
+
+def question_group(question: Question) -> str:
+    return "theory" if question.type in THEORY_TYPES else "practical"
+
+
+GROUP_ORDER = {"theory": 0, "practical": 1}
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -90,13 +103,18 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
     ).all()
 
     rng = random.Random(f"{attempt.id}:{exam.id}")
-    grouped: dict[int | None, list[ExamQuestion]] = {}
+
+    # Bucket by (group, section) so shuffling can never pull a practical
+    # question into the middle of the theory paper.
+    grouped: dict[tuple[str, int, int | None], list[ExamQuestion]] = {}
     for link in links:
-        grouped.setdefault(link.section_id, []).append(link)
+        group = question_group(link.question)
+        position = link.section.position if link.section else 0
+        grouped.setdefault((group, position, link.section_id), []).append(link)
 
     ordered: list[ExamQuestion] = []
-    for section_id in sorted(grouped, key=lambda s: (s is None, s or 0)):
-        bucket = grouped[section_id]
+    for key in sorted(grouped, key=lambda k: (GROUP_ORDER[k[0]], k[1], k[2] or 0)):
+        bucket = grouped[key]
         if exam.shuffle_questions:
             rng.shuffle(bucket)
         ordered.extend(bucket)

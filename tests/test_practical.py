@@ -128,13 +128,14 @@ def main():
     section("answer grading")
     cand.put(f"/candidate/attempts/{att1}/answers/{qid}",
              json={"payload": {"text": solved2}})
-    r = cand.post(f"/candidate/attempts/{att1}/submit")
-    check("another candidate's flag scores nothing", r.json()["score"], 0.0)
+    cand.post(f"/candidate/attempts/{att1}/submit")
+    check("another candidate's flag scores nothing",
+          a.get(f"/admin/attempts/{att1}").json()["attempt"]["final_score"], 0.0)
 
-    att3 = None
     other.put(f"/candidate/attempts/{att2}/answers/{qid}", json={"payload": {"text": solved2}})
-    r2 = other.post(f"/candidate/attempts/{att2}/submit")
-    check("your own flag scores full marks", r2.json()["score"], 10.0)
+    other.post(f"/candidate/attempts/{att2}/submit")
+    check("your own flag scores full marks",
+          a.get(f"/admin/attempts/{att2}").json()["attempt"]["final_score"], 10.0)
 
     section("cleanup")
     time.sleep(14)  # let the worker sweep

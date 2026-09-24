@@ -96,12 +96,20 @@ def main():
                   len(c.find_elements(By.CSS_SELECTOR, "aside button")) >= 5, True)
             check("question text renders as formatted markdown, not raw",
                   "```" not in c.page_source, True)
+            check("the palette separates theory from practical",
+                  "Part A" in c.page_source and "Part B" in c.page_source, True)
             drv.shot(c, "ui-candidate-exam")
 
             # The paper is shuffled per candidate, so walk it by the palette
-            # rather than assuming any particular order.
+            # rather than assuming any particular order. A coding question has
+            # no sidebar — it uses the full width — so fall back to the modal.
             def goto(i):
                 buttons = c.find_elements(By.CSS_SELECTOR, "aside button")
+                if len(buttons) <= i:
+                    drv.click_text(c, "All questions")
+                    time.sleep(0.8)
+                    buttons = c.find_elements(By.CSS_SELECTOR, "[role=dialog] button")
+                    buttons = [b for b in buttons if b.text.strip().isdigit()]
                 c.execute_script("arguments[0].click()", buttons[i])
                 time.sleep(1.0)
 
@@ -139,13 +147,19 @@ def main():
             found_code = False
             for i in range(total):
                 goto(i)
-                if "Run sample tests" in c.page_source:
+                if "Run examples" in c.page_source:
                     found_code = True
                     break
             check("the programming question shows an editor", found_code, True)
             if found_code:
                 editor = c.find_elements(By.CSS_SELECTOR, ".cm-content")
                 check("the code editor is interactive", len(editor) > 0, True)
+                check("the problem and editor are side by side",
+                      len(c.find_elements(By.CSS_SELECTOR, "[role=separator]")) > 0, True)
+                check("example test cases are shown for self-checking",
+                      "Test cases" in c.page_source and "Case 1" in c.page_source, True)
+                check("navigation is still reachable without a sidebar",
+                      "All questions" in c.page_source, True)
                 if editor:
                     editor[0].click()
                     editor[0].send_keys("print(4)")
@@ -159,9 +173,32 @@ def main():
             # Scope to the dialog: the header has a button with the same label.
             c.find_element(By.XPATH,
                 "//div[@role='dialog']//button[contains(., 'Submit exam')]").click()
-            drv.wait_text(c, "Exam submitted", timeout=40)
-            check("the result page appears", "Percentage" in c.page_source, True)
+            drv.wait_text(c, "has been submitted", timeout=40)
+            check("the candidate gets a submission confirmation",
+                  "has been submitted" in c.page_source, True)
+            check("it says how many were answered",
+                  "Questions answered" in c.page_source, True)
+            # Match rendered values, not words: the page legitimately explains
+            # that "Scores are not shown here", which a substring check trips on.
+            import re as _re
+            body = c.find_element(By.CSS_SELECTOR, "main").text
+            check("no percentage is rendered", bool(_re.search(r"\d+(\.\d+)?\s*%", body)), False)
+            check("no pass/fail verdict is rendered",
+                  bool(_re.search(r"\b(Passed|Not passed)\b", body)), False)
+            check("no score out of total is rendered",
+                  bool(_re.search(r"\bScore\b\s*\n?\s*\d", body)), False)
+            check("it explains what happens next",
+                  "What happens next" in c.page_source, True)
+            check("feedback is invited", "How was the assessment" in c.page_source, True)
             drv.shot(c, "ui-candidate-result")
+
+            # leave feedback
+            c.find_element(By.XPATH, "//button[@aria-label='4 out of 5']").click()
+            c.find_element(By.CSS_SELECTOR, "textarea").send_keys("Terminal was fast.")
+            drv.click_text(c, "Send feedback")
+            time.sleep(2)
+            check("feedback is acknowledged",
+                  "Thank you for your feedback" in c.page_source, True)
         finally:
             c.quit()
 

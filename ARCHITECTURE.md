@@ -160,6 +160,28 @@ NAT address and locking that out mid-exam would be an outage of our own making.
 Audit entries are written for logins, failed logins, question and exam changes,
 candidate management, submissions and every score override.
 
+## 5a. Paper ordering
+
+`build_paper` buckets questions by `(group, section position, section)` where
+group is theory (mcq, msq, short) or practical (practical, programming), and
+shuffles only inside a bucket. Ordering is therefore a property of the builder,
+not of how carefully an admin arranged sections — an admin who drops a coding
+question into the theory section still gets a correctly ordered paper.
+
+Each question carries its group to the client, which labels the header and splits
+the palette into Part A and Part B.
+
+## 5b. Results and feedback
+
+`show_results_to_candidate` defaults to **false**. Submitting returns a receipt:
+exam title, answered count, total, time taken. No score, percentage or verdict
+appears in the payload at all, so there is nothing to find in devtools either.
+Marks are reachable only through the admin API.
+
+The candidate's only channel back is a rating and comment on the attempt, shown
+to whoever reviews the submission. It exists because a candidate who sees no
+score has no other way to tell you a question was broken.
+
 ## 6a. Registration
 
 An exam carries `registration_open` and an optional `registration_code`. Opening

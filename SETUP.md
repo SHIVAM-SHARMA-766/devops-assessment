@@ -135,6 +135,22 @@ before they reached anyone.
 9. **Results** afterwards: filter, review individual submissions, override scores
    with a reason, export CSV.
 
+### What the candidate sees when they submit
+
+A confirmation: which exam, how many questions they answered, how long they took,
+and what happens next. **No score, no percentage, no pass or fail.** They are also
+invited to leave optional feedback, which appears on the admin's review page.
+
+To publish marks to candidates instead, turn on **Show result to candidate** in
+the exam's Settings. It is off by default on purpose.
+
+### How the paper is ordered
+
+Theory questions (multiple choice, multi-select, short answer) always come before
+practical ones (terminal tasks and coding). Shuffling operates inside each part,
+never across them, so a coding question can never land in the middle of the
+written section. The candidate's palette is labelled Part A and Part B.
+
 ### What the candidate sees if they leave the exam
 
 Switching tab, clicking another window, or leaving fullscreen blanks the screen

@@ -60,6 +60,23 @@ is a deterrent, not a pause. One alt-tab fires two browser events milliseconds
 apart, so they are de-duplicated; counting both would flag an honest candidate at
 half the configured threshold.
 
+**Theory and practical never interleave.** The paper is always ordered theory
+first, then practical, whatever order the questions were added in and however
+they shuffle. The question palette is split into Part A and Part B so a candidate
+can see at a glance what is left of each.
+
+**Coding questions get their own workspace.** Problem on the left, editor and
+console on the right, with a draggable split — the layout every
+competitive-programming site uses, because reading a spec while writing code
+should not mean scrolling. Each coding question ships with visible example tests
+the candidate can run themselves before submitting, plus hidden tests that only
+run on submit.
+
+**Candidates are never shown a score.** Submitting produces a receipt — what was
+answered, how long it took, what happens next — and an optional feedback form.
+Marks exist only on the admin side unless an exam explicitly publishes them,
+which is off by default.
+
 **Registration is per exam.** An admin opens registration on a specific exam and
 sets a code. Candidates see it on their dashboard, enter the code and enrol
 themselves, which beats assigning two hundred people by hand. Registration cannot
@@ -71,19 +88,19 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-236 checks across nine suites, run against the live stack:
+272 checks across nine suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
 | `test_auth_rbac` | 19 | registration, login, RBAC, CSRF, privilege escalation, session revocation |
-| `test_exam_flow` | 41 | authoring validation, scheduling, attempts, navigation states, autosave, evaluation |
+| `test_exam_flow` | 65 | authoring validation, scheduling, attempts, navigation states, autosave, evaluation, withheld results, feedback |
 | `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
 | `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
 | `test_registration` | 33 | opening registration, codes, enrolment, hints |
 | `test_timer` | 10 | clock authority, window capping, auto-expiry |
-| `tests/ui/test_ui` | 28 | registration and the whole exam, driven in a real Chromium |
-| `tests/ui/test_lockout` | 18 | the lockout overlay, de-duplication, flagging |
+| `tests/ui/test_ui` | 39 | registration, the coding workspace and the whole exam, in a real Chromium |
+| `tests/ui/test_lockout` | 19 | the lockout overlay, de-duplication, flagging |
 
 ```bash
 ./tests/run_all.sh          # everything, including the browser suite

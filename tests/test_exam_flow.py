@@ -64,6 +64,18 @@ def main():
     listing = cand.get("/candidate/exams").json()[0]
     check("published exam is startable", listing["can_start"], True)
 
+    section("theory and practical never interleave")
+    mixed = fx.make_exam(a, [ids["programming"], ids["mcq"], ids["short"], ids["msq"]])
+    mc, muid, _ = fx.make_candidate(a)
+    fx.assign(a, mixed, [muid]); fx.publish(a, mixed)
+    matt = mc.post(f"/candidate/exams/{mixed}/start").json()["attempt_id"]
+    groups = [q["group"] for q in mc.get(f"/candidate/attempts/{matt}").json()["questions"]]
+    check("every question is labelled with its part", set(groups) <= {"theory", "practical"}, True)
+    check("theory comes first, practical last",
+          groups == sorted(groups, key=lambda g: 0 if g == "theory" else 1), True)
+    check("the practical question is at the end", groups[-1], "practical")
+    mc.close()
+
     section("attempt and the server clock")
     r = cand.post(f"/candidate/exams/{exam_id}/start")
     check("candidate can start", r.status_code, 200)
@@ -127,15 +139,24 @@ def main():
     r = cand.post(f"/candidate/attempts/{attempt_id}/events", json={"type": "PAGE_REFRESH"})
     check("a benign event does not count as a violation", r.json()["violation_count"], 3)
 
-    section("submission and automatic evaluation")
+    section("submission tells the candidate nothing about their score")
     r = cand.post(f"/candidate/attempts/{attempt_id}/submit")
     check("submit succeeds", r.status_code, 200)
     body = r.json()
+    check("submission is confirmed", body["submitted"], True)
+    check("it reports what was answered", body["answered"], 3)
+    check("out of how many", body["total"], 3)
+    check("and how long it took", "time_taken_minutes" in body, True)
+    for leaked in ("score", "max_score", "percentage", "passed"):
+        check(f"submit does not leak {leaked}", leaked in body, False)
+
+    section("automatic evaluation still happened, admin-side")
+    detail = a.get(f"/admin/attempts/{attempt_id}").json()["attempt"]
     # mcq 2/2 correct, msq partial 2 of 3 correct chosen -> 2/3 of 3 = 2, short 2/2
-    check("score is computed automatically", body["score"], 6.0)
-    check("maximum is the sum of marks", body["max_score"], 7.0)
-    check("percentage computed", body["percentage"], 85.71)
-    check("pass/fail decided", body["passed"], True)
+    check("score is computed automatically", detail["final_score"], 6.0)
+    check("maximum is the sum of marks", detail["max_score"], 7.0)
+    check("percentage computed", detail["percentage"], 85.71)
+    check("pass/fail decided", detail["passed"], True)
 
     check("a submitted attempt cannot be answered again",
           cand.put(f"/candidate/attempts/{attempt_id}/answers/{ids['mcq']}",
@@ -143,11 +164,40 @@ def main():
     check("a submitted attempt cannot be submitted again",
           cand.post(f"/candidate/attempts/{attempt_id}/submit").status_code, 409)
 
-    section("candidate result")
+    section("candidate result page withholds marks")
     res = cand.get(f"/candidate/attempts/{attempt_id}/result").json()
-    check("candidate sees their score", res["score"], 6.0)
-    check("candidate sees module breakdown", len(res["sections"]) >= 2)
-    check("correct answers stay hidden by default", "questions" in res, False)
+    check("the candidate gets a receipt", res["submitted"], True)
+    check("naming the exam", "exam_title" in res, True)
+    for leaked in ("score", "max_score", "percentage", "passed", "sections"):
+        check(f"result page does not leak {leaked}", leaked in res, False)
+    check("it says results are not published", res["results_visible"], False)
+
+    section("feedback")
+    check("no feedback recorded yet", res["feedback_given"], False)
+    r = cand.post(f"/candidate/attempts/{attempt_id}/feedback",
+                  json={"rating": 4, "comment": "Clear questions, terminal was quick."})
+    check("feedback can be left", r.json()["recorded"], True)
+    check("the result page remembers it",
+          cand.get(f"/candidate/attempts/{attempt_id}/result").json()["feedback_given"], True)
+    check("an out-of-range rating is refused",
+          cand.post(f"/candidate/attempts/{attempt_id}/feedback",
+                    json={"rating": 9}).status_code, 422)
+    fb = a.get(f"/admin/attempts/{attempt_id}").json()["attempt"]["feedback"]
+    check("the admin sees the rating", fb["rating"], 4)
+    check("and the comment", "terminal was quick" in fb["comment"], True)
+
+    section("an exam that does publish results")
+    pub = fx.make_exam(a, [ids["mcq"]], show_results_to_candidate=True)
+    pc, puid, _ = fx.make_candidate(a)
+    fx.assign(a, pub, [puid]); fx.publish(a, pub)
+    patt = pc.post(f"/candidate/exams/{pub}/start").json()["attempt_id"]
+    pc.put(f"/candidate/attempts/{patt}/answers/{ids['mcq']}",
+           json={"payload": {"option_id": correct_mcq}})
+    pc.post(f"/candidate/attempts/{patt}/submit")
+    pres = pc.get(f"/candidate/attempts/{patt}/result").json()
+    check("results appear when the exam publishes them", pres["score"], 2.0)
+    check("with a module breakdown", len(pres["sections"]) >= 1, True)
+    pc.close()
 
     for c in (a, cand, other):
         c.close()

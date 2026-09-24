@@ -168,6 +168,11 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
             "max_score": attempt.max_score, "percentage": attempt.percentage,
             "passed": attempt.passed, "violation_count": attempt.violation_count,
             "flagged": attempt.flagged, "ip": attempt.ip,
+            "feedback": {
+                "rating": attempt.feedback_rating,
+                "comment": attempt.feedback_comment,
+                "at": attempt.feedback_at,
+            } if attempt.feedback_at else None,
         },
         "answers": sorted(
             [

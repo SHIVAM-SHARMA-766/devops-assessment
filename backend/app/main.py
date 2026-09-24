@@ -35,6 +35,9 @@ COLUMN_PATCHES = [
     "ALTER TABLE exams ADD COLUMN IF NOT EXISTS registration_open BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE exams ADD COLUMN IF NOT EXISTS registration_code VARCHAR(64)",
     "ALTER TABLE questions ADD COLUMN IF NOT EXISTS hint TEXT",
+    "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_rating INTEGER",
+    "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_comment TEXT",
+    "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_at TIMESTAMPTZ",
 ]
 
 

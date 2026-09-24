@@ -15,6 +15,15 @@ export function when(iso: string | null | undefined): string {
   });
 }
 
+/** Time of day only. Splitting the output of `when()` on commas breaks the
+ *  moment the locale puts the year after a comma, which it usually does. */
+export function timeOnly(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleTimeString(undefined, {
+    hour: "2-digit", minute: "2-digit",
+  });
+}
+
 export function percent(value: number | null | undefined): string {
   return value == null ? "—" : `${value.toFixed(1)}%`;
 }

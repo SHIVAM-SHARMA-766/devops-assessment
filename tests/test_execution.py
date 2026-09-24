@@ -124,18 +124,18 @@ def main():
              json={"payload": {"code": GOOD, "language": "python"}})
     r = cand.post(f"/candidate/attempts/{attempt_id}/submit")
     check("submission succeeds", r.status_code, 200)
-    check("code grading is reported as pending, not silently zero",
-          r.json().get("grading_pending"), True)
+    check("the candidate is told nothing about marks", "score" in r.json(), False)
 
-    deadline = time.time() + 120
-    result = {}
+    # Grading happens asynchronously and is visible only to the admin.
+    deadline = time.time() + 150
+    detail = {}
     while time.time() < deadline:
-        result = cand.get(f"/candidate/attempts/{attempt_id}/result").json()
-        if not result.get("grading_pending"):
+        detail = a.get(f"/admin/attempts/{attempt_id}").json()["attempt"]
+        if detail["final_score"] > 0:
             break
-        time.sleep(2)
-    check("hidden tests are graded after submit", result.get("score"), 10.0)
-    check("full marks for a fully correct solution", result.get("percentage"), 100.0)
+        time.sleep(3)
+    check("hidden tests are graded after submit", detail.get("final_score"), 10.0)
+    check("full marks for a fully correct solution", detail.get("percentage"), 100.0)
 
     for c in (a, cand, cand2, intruder):
         c.close()

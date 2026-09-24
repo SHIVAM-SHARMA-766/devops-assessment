@@ -102,41 +102,54 @@ QUESTIONS = [
                   {"text": "Release"}, {"text": "Rollback"}]),
     dict(code="scr-01", type="programming", module="Scripting", difficulty="medium",
          title="Second largest number", marks=10, language="python",
-         body_md=("Read an integer **N** on the first line, then **N** integers.\n\n"
+         body_md=("Read an integer **N** on the first line, then **N** integers on "
+                  "the next line.\n\n"
                   "Print the **second largest distinct value**.\n\n"
-                  "If every value is the same, print that value.\n\n"
-                  "### Example\n\n"
-                  "```\nInput:\n5\n3 1 4 1 5\n\nOutput:\n4\n```\n\n"
-                  "The distinct values are 1, 3, 4, 5 — so the second largest is 4.\n\n"
-                  "Your solution is checked against the sample above plus hidden cases "
-                  "covering negatives, duplicates and all-equal input."),
+                  "### Rules\n\n"
+                  "- Duplicates count once: in `7 7 2 9` the distinct values are "
+                  "`2, 7, 9`, so the answer is `7`\n"
+                  "- If every value is the same, print that value\n"
+                  "- Values may be negative\n\n"
+                  "Use the examples on the right to check your solution before you "
+                  "submit. Hidden tests also run when you submit the exam."),
          hint="Put the values in a set first, then sort descending and take index 1.",
          starter_code="import sys\n\ndata = sys.stdin.read().split()\n",
          tags=["python", "algorithms"],
          test_cases=[
-             dict(name="sample", stdin="5\n3 1 4 1 5\n", expected_stdout="4",
+             # Two visible examples: enough for a candidate to check their own
+             # work before submitting, without giving away the edge cases.
+             dict(name="Example 1", stdin="5\n3 1 4 1 5\n", expected_stdout="4",
+                  is_hidden=False, weight=1),
+             dict(name="Example 2", stdin="4\n7 7 2 9\n", expected_stdout="7",
                   is_hidden=False, weight=1),
              dict(name="negatives", stdin="4\n-5 -1 -3 -2\n", expected_stdout="-2",
                   is_hidden=True, weight=1),
-             dict(name="duplicates", stdin="4\n7 7 2 9\n", expected_stdout="7",
-                  is_hidden=True, weight=1),
              dict(name="all equal", stdin="3\n5 5 5\n", expected_stdout="5",
+                  is_hidden=True, weight=1),
+             dict(name="two values", stdin="2\n8 3\n", expected_stdout="3",
                   is_hidden=True, weight=1),
          ]),
     dict(code="scr-02", type="programming", module="Scripting", difficulty="easy",
          title="Count matching lines", marks=6, language="bash",
-         body_md=("Read lines from standard input and print **how many contain the "
-                  "word `ERROR`**.\n\n"
-                  "### Example\n\n"
-                  "```\nInput:\nok\nERROR disk\nfine\nERROR net\n\nOutput:\n2\n```\n\n"
-                  "Print only the number."),
+         body_md=("Read lines from standard input and print **how many of them "
+                  "contain the word `ERROR`**.\n\n"
+                  "### Rules\n\n"
+                  "- Match is case sensitive: `error` does not count\n"
+                  "- Print only the number, nothing else\n"
+                  "- Empty input should print `0`\n\n"
+                  "Use the examples on the right to check your solution before you "
+                  "submit. Hidden tests also run when you submit the exam."),
          hint="`grep -c` counts matching lines and is happy reading from stdin.",
          starter_code="#!/bin/bash\n",
          tags=["bash"],
          test_cases=[
-             dict(name="sample", stdin="ok\nERROR disk\nfine\nERROR net\n",
+             dict(name="Example 1", stdin="ok\nERROR disk\nfine\nERROR net\n",
                   expected_stdout="2", is_hidden=False, weight=1),
-             dict(name="none", stdin="all\nis\nwell\n", expected_stdout="0",
+             dict(name="Example 2", stdin="ERROR one\nERROR two\nERROR three\n",
+                  expected_stdout="3", is_hidden=False, weight=1),
+             dict(name="none match", stdin="all\nis\nwell\n", expected_stdout="0",
+                  is_hidden=True, weight=1),
+             dict(name="empty input", stdin="", expected_stdout="0",
                   is_hidden=True, weight=1),
          ]),
 ]
@@ -203,11 +216,22 @@ def main() -> int:
         "title": "DevOps Fresher Assessment", "duration_minutes": 90,
         "description": "Linux, networking, Git, scripting, Docker, cloud and security.",
         "max_attempts": 1, "passing_percent": 50.0, "require_fullscreen": True,
+        "show_results_to_candidate": False,
     })
     exam_id = exam.json()["id"]
-    section = api.post(f"/admin/exams/{exam_id}/sections",
-                       json={"name": "Assessment", "position": 1}).json()["id"]
-    for position, qid in enumerate(ids, start=1):
+
+    # Theory and practical live in their own sections. The paper builder also
+    # enforces the ordering, so this is for the admin's benefit, not the
+    # candidate's safety.
+    theory = api.post(f"/admin/exams/{exam_id}/sections",
+                      json={"name": "Theory", "position": 1}).json()["id"]
+    practical = api.post(f"/admin/exams/{exam_id}/sections",
+                         json={"name": "Practical", "position": 2}).json()["id"]
+
+    theory_types = {"mcq", "msq", "short"}
+    for position, (qid, spec) in enumerate(
+            zip(ids, QUESTIONS + [PRACTICAL]), start=1):
+        section = theory if spec["type"] in theory_types else practical
         api.post(f"/admin/exams/{exam_id}/questions",
                  json={"question_id": qid, "section_id": section, "position": position})
 
@@ -227,10 +251,12 @@ def main() -> int:
 
     api.post(f"/admin/exams/{exam_id}/candidates", json=candidates)
     api.post(f"/admin/exams/{exam_id}/status?status_value=live")
+    api.post(f"/admin/exams/{exam_id}/registration?open=true&code=DEVOPS-2026")
 
     print(f"\nSeeded exam #{exam_id} with {len(ids)} questions, published and assigned.")
     print(f"  Admin      {args.admin_email}")
     print(f"  Candidates asha@example.com / rahul@example.com  (CandPass12345)")
+    print(f"  Reg code   DEVOPS-2026  (registration is open)")
     print(f"  Open       {args.base}")
     api.close()
     return 0

@@ -56,8 +56,12 @@ def main():
     """Lockout overlay on tab switch and fullscreen exit"""
     a = admin()
     ids = fx.make_questions(a)
+    # No shuffling: this suite needs question 1 to be the multiple choice so the
+    # "answer survives" check has a radio to click. Shuffling made it pass or
+    # fail on luck.
     exam_id = fx.make_exam(a, [ids["mcq"], ids["short"]],
-                           require_fullscreen=False, violation_flag_at=3)
+                           require_fullscreen=False, violation_flag_at=3,
+                           shuffle_questions=False)
     email = f"{fx.unique('lock')}@example.com"
     uid = a.post("/admin/candidates", params={
         "email": email, "full_name": "Lockout Candidate",
@@ -133,6 +137,7 @@ def main():
 
         section("the answer survives the interruption")
         radios = d.find_elements(By.CSS_SELECTOR, "input[type=radio]")
+        check("there is an option to select", len(radios) > 0, True)
         if radios:
             d.execute_script("arguments[0].click()", radios[0])
             time.sleep(2)

@@ -101,7 +101,7 @@ def make_exam(a: Api, question_ids: list[int], **overrides) -> int:
         "description": "Automated test exam",
         "duration_minutes": 90, "max_attempts": 1, "passing_percent": 50.0,
         "shuffle_questions": True, "shuffle_options": True, "allow_navigation": True,
-        "show_results_to_candidate": True, "require_fullscreen": True,
+        "show_results_to_candidate": False, "require_fullscreen": True,
         "violation_warn_at": 1, "violation_flag_at": 3, "violation_autosubmit_at": 0,
     }
     body.update(overrides)

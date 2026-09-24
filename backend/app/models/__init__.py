@@ -248,7 +248,9 @@ class Exam(Base, TimestampMixin):
     shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     allow_navigation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    show_results_to_candidate: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Off by default: a hiring assessment tells the candidate it was received,
+    # not how they scored. Turning this on is a deliberate act.
+    show_results_to_candidate: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     reveal_correct_answers: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Candidates enrol themselves into a specific exam, rather than an admin
@@ -352,6 +354,11 @@ class ExamAttempt(Base, TimestampMixin):
 
     ip: Mapped[str | None] = mapped_column(String(64))
     user_agent: Mapped[str | None] = mapped_column(String(400))
+
+    # Candidates never see a score, so this is the only thing they can tell us.
+    feedback_rating: Mapped[int | None] = mapped_column(Integer)
+    feedback_comment: Mapped[str | None] = mapped_column(Text)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     exam: Mapped[Exam] = relationship()
     user: Mapped[User] = relationship(back_populates="attempts")

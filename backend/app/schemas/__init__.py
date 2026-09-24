@@ -151,7 +151,7 @@ class ExamIn(BaseModel):
     shuffle_questions: bool = True
     shuffle_options: bool = True
     allow_navigation: bool = True
-    show_results_to_candidate: bool = True
+    show_results_to_candidate: bool = False
     reveal_correct_answers: bool = False
     require_fullscreen: bool = True
     violation_warn_at: int = 1
@@ -233,6 +233,11 @@ class EnvironmentOut(ORMModel):
 
 class EnrolIn(BaseModel):
     code: str | None = None
+
+
+class FeedbackIn(BaseModel):
+    rating: int | None = Field(default=None, ge=1, le=5)
+    comment: str = Field(default="", max_length=4000)
 
 
 class RunCodeIn(BaseModel):

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
-import { percent, when } from "../lib/format";
+import { percent, timeOnly, when } from "../lib/format";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, ProgressBar, Stat } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -220,7 +220,7 @@ function EnrolDialog({ exam, onClose, onDone }: {
 
 export function CandidateResult() {
   const { attemptId } = useParams();
-  const [result, setResult] = useState<any>(null);
+  const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -229,9 +229,9 @@ export function CandidateResult() {
       try {
         const r = await api.get<any>(`/candidate/attempts/${attemptId}/result`);
         if (!alive) return;
-        setResult(r);
-        // Programming answers finish grading in the background.
-        if (r.grading_pending) setTimeout(poll, 3000);
+        setData(r);
+        // Only a results-published exam has anything left to wait for.
+        if (r.results_visible && r.grading_pending) setTimeout(poll, 3000);
       } catch (e: any) { if (alive) setError(e.message); }
     };
     poll();
@@ -241,37 +241,87 @@ export function CandidateResult() {
   if (error) return (
     <div className="mx-auto max-w-2xl">
       <ErrorState message={error} />
-      <div className="mt-4 text-center"><Link to="/exams"><Button variant="secondary">Back to my exams</Button></Link></div>
+      <div className="mt-4 text-center">
+        <Link to="/exams"><Button variant="secondary">Back to my exams</Button></Link>
+      </div>
     </div>
   );
-  if (!result) return <Loading label="Loading your result" />;
+  if (!data) return <Loading label="Confirming your submission" />;
+
+  const expired = data.status === "expired";
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div className="text-center">
-        <div className={`mx-auto grid h-16 w-16 place-items-center rounded-full text-2xl
-              ${result.passed ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-          {result.passed ? "✓" : "—"}
+        <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-emerald-100 text-3xl text-emerald-700">
+          ✓
         </div>
-        <h1 className="mt-4 text-2xl font-semibold">Exam submitted</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          {result.grading_pending
-            ? "Some answers are still being graded; this page updates itself."
-            : result.passed ? "You met the passing score." : "Thank you for completing the assessment."}
+        <h1 className="mt-4 text-2xl font-semibold">
+          {expired ? "Time is up — your exam was submitted" : "Your exam has been submitted"}
+        </h1>
+        <p className="mt-2 text-sm text-slate-500">
+          {data.exam_title}
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Stat label="Score" value={`${result.score} / ${result.max_score}`} />
-        <Stat label="Percentage" value={percent(result.percentage)}
-              tone={result.passed ? "green" : "red"} />
-        <Stat label="Outcome" value={result.passed ? "Passed" : "Not passed"}
-              tone={result.passed ? "green" : "red"} />
-      </div>
+      <Card>
+        <dl className="grid gap-4 sm:grid-cols-3 text-center">
+          <div>
+            <dt className="text-sm text-slate-500">Questions answered</dt>
+            <dd className="mt-1 text-2xl font-semibold tabular-nums">
+              {data.answered}<span className="text-base text-slate-400"> / {data.total}</span>
+            </dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-500">Time taken</dt>
+            <dd className="mt-1 text-2xl font-semibold tabular-nums">{data.time_taken_minutes} min</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-500">Submitted</dt>
+            <dd className="mt-1 text-2xl font-semibold">{timeOnly(data.submitted_at)}</dd>
+          </div>
+        </dl>
+      </Card>
 
+      {data.results_visible ? (
+        <ResultBreakdown data={data} />
+      ) : (
+        <Card title="What happens next">
+          <ul className="space-y-2 text-sm text-slate-600">
+            {[
+              "Your answers have been recorded. Nothing further is needed from you.",
+              "Scores are not shown here — the hiring team reviews every submission before results are shared.",
+              "You will hear from the team by email about the next step.",
+            ].map((line) => (
+              <li key={line} className="flex gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" />{line}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <FeedbackCard attemptId={Number(attemptId)} already={data.feedback_given} />
+
+      <div className="text-center">
+        <Link to="/exams"><Button variant="secondary">Back to my exams</Button></Link>
+      </div>
+    </div>
+  );
+}
+
+function ResultBreakdown({ data }: { data: any }) {
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Stat label="Score" value={`${data.score} / ${data.max_score}`} />
+        <Stat label="Percentage" value={percent(data.percentage)} tone={data.passed ? "green" : "red"} />
+        <Stat label="Outcome" value={data.passed ? "Passed" : "Not passed"}
+              tone={data.passed ? "green" : "red"} />
+      </div>
       <Card title="By module">
         <div className="space-y-4">
-          {result.sections.map((s: any) => {
+          {(data.sections ?? []).map((s: any) => {
             const pct = s.max_score ? (s.score / s.max_score) * 100 : 0;
             return (
               <div key={s.module}>
@@ -285,10 +335,68 @@ export function CandidateResult() {
           })}
         </div>
       </Card>
+    </>
+  );
+}
 
-      <div className="text-center">
-        <Link to="/exams"><Button variant="secondary">Back to my exams</Button></Link>
+function FeedbackCard({ attemptId, already }: { attemptId: number; already: boolean }) {
+  const [rating, setRating] = useState<number | null>(null);
+  const [comment, setComment] = useState("");
+  const [sent, setSent] = useState(already);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  if (sent) {
+    return (
+      <Card>
+        <p className="text-center text-sm text-slate-600">
+          Thank you for your feedback.
+        </p>
+      </Card>
+    );
+  }
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/candidate/attempts/${attemptId}/feedback`,
+                     { rating, comment: comment.trim() });
+      setSent(true);
+      toast.success("Thank you — your feedback was sent");
+    } catch (e: any) { toast.error(e.message || "Could not send feedback"); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card title="How was the assessment?"
+          subtitle="Optional, and it has no bearing on your evaluation.">
+      <div className="space-y-4">
+        <div>
+          <p className="label">Overall experience</p>
+          <div className="flex gap-2">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button key={n} onClick={() => setRating(n)}
+                      aria-label={`${n} out of 5`}
+                      className={`h-10 w-10 rounded-lg border text-sm font-medium transition ${
+                        rating === n
+                          ? "border-brand-500 bg-brand-600 text-white"
+                          : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                {n}
+              </button>
+            ))}
+          </div>
+          <p className="hint">1 = poor, 5 = excellent</p>
+        </div>
+        <div>
+          <label className="label">Anything you want to tell us?</label>
+          <textarea className="input min-h-[80px]" value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="Unclear wording, a question that did not work, anything at all." />
+        </div>
+        <Button onClick={send} loading={busy} disabled={!rating && !comment.trim()}>
+          Send feedback
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }
