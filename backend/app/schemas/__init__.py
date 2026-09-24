@@ -73,6 +73,7 @@ class QuestionIn(BaseModel):
     difficulty: Literal["easy", "medium", "hard"] = "easy"
     title: str = Field(min_length=3, max_length=255)
     body_md: str = ""
+    hint: str | None = None
     marks: float = Field(default=1.0, gt=0)
     negative_marks: float = Field(default=0.0, ge=0)
     tags: list[str] = Field(default_factory=list)
@@ -107,6 +108,7 @@ class QuestionAdminOut(ORMModel):
     difficulty: str
     title: str
     body_md: str
+    hint: str | None
     marks: float
     negative_marks: float
     tags: list
@@ -155,6 +157,8 @@ class ExamIn(BaseModel):
     violation_warn_at: int = 1
     violation_flag_at: int = 3
     violation_autosubmit_at: int = 0
+    registration_open: bool = False
+    registration_code: str | None = None
 
 
 class ExamOut(ORMModel):
@@ -176,6 +180,8 @@ class ExamOut(ORMModel):
     violation_warn_at: int
     violation_flag_at: int
     violation_autosubmit_at: int
+    registration_open: bool
+    registration_code: str | None
     created_at: datetime
     sections: list[SectionOut] = []
 
@@ -223,6 +229,10 @@ class EnvironmentOut(ORMModel):
     cpu_limit: float
     memory_mb: int
     pids_limit: int
+
+
+class EnrolIn(BaseModel):
+    code: str | None = None
 
 
 class RunCodeIn(BaseModel):

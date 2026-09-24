@@ -17,35 +17,55 @@ from client import Api  # noqa: E402
 QUESTIONS = [
     dict(code="lin-01", type="mcq", module="Linux", difficulty="easy",
          title="Current working directory", marks=2, negative_marks=0.5,
-         body_md="Which command displays the current working directory?",
+         body_md=("You have just opened a shell on an unfamiliar server and you are "
+                  "not sure where you are in the filesystem.\n\n"
+                  "**Which command prints the directory you are currently in?**\n\n"
+                  "```\n$ ???\n/home/deploy/releases/2026-09\n```"),
+         hint="It is three letters and stands for *print working directory*.",
          tags=["linux", "commands"],
          options=[{"text": "ls"}, {"text": "pwd", "is_correct": True},
                   {"text": "cd"}, {"text": "whoami"}]),
     dict(code="lin-02", type="msq", module="Linux", difficulty="medium",
          title="Permission classes", marks=3, msq_scoring="partial",
-         body_md="Which of these are valid Linux file permission classes?",
+         body_md=("Linux file permissions are expressed for three separate classes "
+                  "of user.\n\n"
+                  "```\n-rw-r----- 1 deploy ops 4096 Sep 24 10:12 app.env\n```\n\n"
+                  "**Select every class that Linux applies permissions to.**\n\n"
+                  "Partial credit applies: each correct choice earns marks, each "
+                  "wrong choice cancels one out."),
          tags=["linux", "permissions"],
          options=[{"text": "Owner", "is_correct": True}, {"text": "Group", "is_correct": True},
                   {"text": "Others", "is_correct": True}, {"text": "Root"}]),
     dict(code="net-01", type="mcq", module="Networking", difficulty="easy",
          title="HTTPS port", marks=2,
-         body_md="Which port does HTTPS use by default?",
+         body_md=("A service is refusing connections and you are checking whether it "
+                  "is listening on the expected port.\n\n"
+                  "```\n$ ss -tlnp | grep nginx\nLISTEN 0 511 0.0.0.0:????\n```\n\n"
+                  "**Which port does HTTPS use by default?**"),
          tags=["networking", "ports"],
          options=[{"text": "80"}, {"text": "22"}, {"text": "443", "is_correct": True},
                   {"text": "8080"}]),
     dict(code="net-02", type="mcq", module="Networking", difficulty="medium",
          title="Transport protocols", marks=2,
-         body_md="Which protocol guarantees ordered, reliable delivery?",
+         body_md=("You are choosing a transport protocol for a service that must not "
+                  "lose or reorder messages.\n\n"
+                  "**Which protocol guarantees ordered, reliable delivery?**"),
          tags=["networking", "tcp"],
          options=[{"text": "UDP"}, {"text": "TCP", "is_correct": True},
                   {"text": "ICMP"}, {"text": "ARP"}]),
     dict(code="git-01", type="short", module="Git", difficulty="easy",
          title="Create and switch branch", marks=2,
-         body_md="Which single git command creates a new branch and switches to it?",
+         body_md=("You are on `main` and want to start work on a fix, on a new branch "
+                  "called `hotfix/login`, without running two separate commands.\n\n"
+                  "**Type the git command that creates the branch and switches to it.**\n\n"
+                  "Write only the command and its flag, not the branch name."),
+         hint="There are two accepted answers: one uses `checkout`, the newer one uses `switch`.",
          accepted_answers=["git checkout -b", "git switch -c"], tags=["git"]),
     dict(code="dok-01", type="mcq", module="Docker", difficulty="easy",
          title="Image versus container", marks=2,
-         body_md="What is the relationship between a Docker image and a container?",
+         body_md=("```\n$ docker run -d --name web nginx:1.27\n```\n\n"
+                  "**In the command above, what is the relationship between "
+                  "`nginx:1.27` and `web`?**"),
          tags=["docker"],
          options=[{"text": "A container is a running instance of an image", "is_correct": True},
                   {"text": "An image is a running instance of a container"},
@@ -53,13 +73,19 @@ QUESTIONS = [
                   {"text": "An image can only run one container ever"}]),
     dict(code="cld-01", type="mcq", module="Cloud", difficulty="easy",
          title="Service models", marks=2,
-         body_md="EC2 is an example of which cloud service model?",
+         body_md=("Your team provisions virtual machines and is responsible for the "
+                  "operating system, patching and everything above it. The provider is "
+                  "responsible for the hardware and the hypervisor.\n\n"
+                  "**EC2 is an example of which cloud service model?**"),
          tags=["cloud", "aws"],
          options=[{"text": "SaaS"}, {"text": "PaaS"},
                   {"text": "IaaS", "is_correct": True}, {"text": "FaaS"}]),
     dict(code="sec-01", type="msq", module="Security", difficulty="medium",
          title="Handling secrets", marks=3, msq_scoring="partial",
-         body_md="Which of these are acceptable ways to handle production secrets?",
+         body_md=("A reviewer has asked how the service will receive its database "
+                  "password in production.\n\n"
+                  "**Select every approach that is acceptable.**\n\n"
+                  "Partial credit applies, so a wrong selection cancels a right one."),
          tags=["security", "secrets"],
          options=[{"text": "A managed secrets manager", "is_correct": True},
                   {"text": "Environment variables injected at deploy time", "is_correct": True},
@@ -67,15 +93,24 @@ QUESTIONS = [
                   {"text": "Hardcoded in the Dockerfile"}]),
     dict(code="cicd-01", type="mcq", module="CI/CD", difficulty="easy",
          title="Pipeline order", marks=2,
-         body_md="In a typical CI pipeline, which stage runs first?",
+         body_md=("A pipeline runs on every push to `main`:\n\n"
+                  "```yaml\njobs:\n  ???:\n    runs-on: ubuntu-latest\n"
+                  "    steps:\n      - run: make\n```\n\n"
+                  "**Which stage runs first in a typical CI pipeline?**"),
          tags=["cicd"],
          options=[{"text": "Deploy"}, {"text": "Build", "is_correct": True},
                   {"text": "Release"}, {"text": "Rollback"}]),
     dict(code="scr-01", type="programming", module="Scripting", difficulty="medium",
          title="Second largest number", marks=10, language="python",
-         body_md=("Read N on the first line, then N integers.\n"
-                  "Print the second largest distinct value.\n\n"
-                  "If every value is the same, print that value."),
+         body_md=("Read an integer **N** on the first line, then **N** integers.\n\n"
+                  "Print the **second largest distinct value**.\n\n"
+                  "If every value is the same, print that value.\n\n"
+                  "### Example\n\n"
+                  "```\nInput:\n5\n3 1 4 1 5\n\nOutput:\n4\n```\n\n"
+                  "The distinct values are 1, 3, 4, 5 — so the second largest is 4.\n\n"
+                  "Your solution is checked against the sample above plus hidden cases "
+                  "covering negatives, duplicates and all-equal input."),
+         hint="Put the values in a set first, then sort descending and take index 1.",
          starter_code="import sys\n\ndata = sys.stdin.read().split()\n",
          tags=["python", "algorithms"],
          test_cases=[
@@ -90,7 +125,12 @@ QUESTIONS = [
          ]),
     dict(code="scr-02", type="programming", module="Scripting", difficulty="easy",
          title="Count matching lines", marks=6, language="bash",
-         body_md="Read lines from stdin and print how many contain the word ERROR.",
+         body_md=("Read lines from standard input and print **how many contain the "
+                  "word `ERROR`**.\n\n"
+                  "### Example\n\n"
+                  "```\nInput:\nok\nERROR disk\nfine\nERROR net\n\nOutput:\n2\n```\n\n"
+                  "Print only the number."),
+         hint="`grep -c` counts matching lines and is happy reading from stdin.",
          starter_code="#!/bin/bash\n",
          tags=["bash"],
          test_cases=[
@@ -104,10 +144,19 @@ QUESTIONS = [
 PRACTICAL = dict(
     code="prac-01", type="practical", module="Linux", difficulty="medium",
     title="Find the production secret", marks=10, per_candidate_flag=True,
-    body_md=("You have a shell on a Linux machine.\n\n"
-             "Somewhere on it a file contains the string `production-secret`. "
-             "That file also holds your flag on the APP_TOKEN line.\n\n"
-             "Find it and paste the flag below. Your flag is unique to you."),
+    body_md=("You have a shell on a Linux machine. It has **no internet access**.\n\n"
+             "Somewhere on the filesystem a file contains the string "
+             "`production-secret`. That same file holds your flag on the "
+             "`APP_TOKEN` line.\n\n"
+             "### What to do\n\n"
+             "1. Find the file that contains `production-secret`\n"
+             "2. Read the `APP_TOKEN` value out of it\n"
+             "3. Paste that value into the answer box\n\n"
+             "```\nAPP_TOKEN=FLAG{...}\n```\n\n"
+             "There are decoy files containing the wrong flag, so check you have "
+             "the right one. **Your flag is unique to you** — a flag copied from "
+             "another candidate will not score."),
+    hint="`grep -r` searches file contents recursively. Send stderr to /dev/null to quieten it.",
     tags=["linux", "find", "grep"],
 )
 

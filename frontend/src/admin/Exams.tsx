@@ -301,7 +301,9 @@ export function ExamBuilder() {
         )}
       </Card>
 
-      <Card title="Candidates" subtitle="Only assigned candidates can see or start this exam."
+      <RegistrationCard exam={exam} onChanged={load} />
+
+      <Card title="Candidates" subtitle="Registered or assigned. Only these people can start the exam."
             actions={<Button size="sm" variant="secondary" onClick={() => setAssigning(true)}>Assign candidates</Button>}
             padded={false}>
         {candidates.length === 0 ? (
@@ -335,6 +337,69 @@ export function ExamBuilder() {
       {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
                              onSaved={() => { setSettings(false); load(); }} />}
     </div>
+  );
+}
+
+function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => void }) {
+  const [code, setCode] = useState(exam.registration_code ?? "");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const confirm = useConfirm();
+
+  const apply = async (open: boolean) => {
+    if (open) {
+      const ok = await confirm({
+        title: "Open registration?",
+        body: code.trim()
+          ? `Candidates who have the code "${code.trim()}" will be able to register themselves.`
+          : "Anyone with an account will be able to register for this exam. Set a code to restrict it.",
+        confirmLabel: "Open registration",
+      });
+      if (!ok) return;
+    }
+    setBusy(true);
+    try {
+      const params = new URLSearchParams({ open: String(open) });
+      params.set("code", code.trim());
+      await api.post(`/admin/exams/${exam.id}/registration?${params}`);
+      toast.success(open ? "Registration is open" : "Registration is closed");
+      onChanged();
+    } catch (e: any) { toast.error(e.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card title="Registration"
+          subtitle="Let candidates register themselves instead of assigning them one by one."
+          actions={<Badge tone={exam.registration_open ? "green" : "slate"}>
+            {exam.registration_open ? "Open" : "Closed"}
+          </Badge>}>
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="min-w-[240px] flex-1">
+          <label className="label">Registration code</label>
+          <input className="input font-mono" value={code} placeholder="Leave blank for no code"
+                 onChange={(e) => setCode(e.target.value)} />
+          <p className="hint">
+            Candidates must type this to register. Share it with the people you invited.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {exam.registration_open ? (
+            <>
+              <Button variant="secondary" loading={busy} onClick={() => apply(true)}>Save code</Button>
+              <Button variant="danger" loading={busy} onClick={() => apply(false)}>Close registration</Button>
+            </>
+          ) : (
+            <Button variant="success" loading={busy} onClick={() => apply(true)}>Open registration</Button>
+          )}
+        </div>
+      </div>
+      {exam.registration_open && (
+        <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          This exam is listed on every candidate's dashboard under “Open for registration”.
+        </p>
+      )}
+    </Card>
   );
 }
 

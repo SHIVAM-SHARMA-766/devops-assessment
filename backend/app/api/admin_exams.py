@@ -309,3 +309,50 @@ def unassign_candidate(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Candidate is not assigned to this exam")
     db.delete(row)
     db.commit()
+
+
+@router.post("/exams/{exam_id}/registration", response_model=ExamOut)
+def set_registration(
+    exam_id: int, open: bool, code: str | None = None, request: Request = None,
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """Open or close self-registration, and set the access code.
+
+    Opening registration is refused on an exam with no questions: candidates
+    would enrol into an empty paper and only find out when they pressed Start.
+    """
+    exam = _get_exam(db, exam_id)
+    if open and not exam.exam_questions:
+        raise HTTPException(422, "Add questions before opening registration")
+
+    exam.registration_open = open
+    if code is not None:
+        exam.registration_code = code.strip() or None
+    db.commit()
+    db.refresh(exam)
+
+    audit.record(db, actor_id=admin.id, action="exam.registration", entity="exam",
+                 entity_id=exam.id,
+                 payload={"open": open, "code_set": bool(exam.registration_code)},
+                 ip=client_ip(request) if request else None)
+    db.commit()
+    return exam
+
+
+@router.get("/exams/{exam_id}/enrolments")
+def enrolment_summary(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    exam = _get_exam(db, exam_id)
+    rows = db.scalars(
+        select(ExamCandidate).where(ExamCandidate.exam_id == exam_id)
+        .options(selectinload(ExamCandidate.user)).order_by(ExamCandidate.id.desc())
+    ).all()
+    return {
+        "registration_open": exam.registration_open,
+        "registration_code": exam.registration_code,
+        "count": len(rows),
+        "candidates": [
+            {"id": r.user.id, "name": r.user.full_name, "email": r.user.email,
+             "enrolled_at": r.created_at}
+            for r in rows
+        ],
+    }

@@ -26,6 +26,23 @@ TERMINAL_PORT = 7681
 BOOTSTRAP_LOCK = 8_140_233
 
 
+# Additive schema patches. create_all() creates missing TABLES but never alters
+# an existing one, so a new column on a deployed table would silently not exist.
+# This is a stopgap and says so: Alembic is the real answer, and is the first
+# thing to add before this is deployed a second time. Every statement here is
+# additive and idempotent, so it can never destroy data.
+COLUMN_PATCHES = [
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS registration_open BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS registration_code VARCHAR(64)",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS hint TEXT",
+]
+
+
+def patch_schema(conn) -> None:
+    for statement in COLUMN_PATCHES:
+        conn.execute(text(statement))
+
+
 def bootstrap() -> None:
     """Create tables and ensure exactly one bootstrap administrator exists.
 
@@ -36,6 +53,7 @@ def bootstrap() -> None:
         conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": BOOTSTRAP_LOCK})
         try:
             Base.metadata.create_all(bind=conn)
+            patch_schema(conn)
             conn.commit()
         finally:
             conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": BOOTSTRAP_LOCK})

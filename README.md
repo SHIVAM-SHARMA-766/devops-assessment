@@ -16,9 +16,10 @@ compose exams from it with sections and scheduling, assign candidates, watch the
 exam live, review every submitted answer, override any score with a recorded
 reason, and export results.
 
-**Candidates** register, see their assigned exams, start one inside its window,
-answer five kinds of question, get a real Linux shell for practical tasks, run
-code against sample tests, and submit — with everything autosaving as they work.
+**Candidates** create an account, **register themselves for an exam** using the
+code they were given, start it inside its window, answer five kinds of question,
+get a real Linux shell for practical tasks, run code against sample tests, and
+submit — with everything autosaving as they work.
 
 ## Question types
 
@@ -28,6 +29,7 @@ code against sample tests, and submit — with everything autosaving as they wor
 | MSQ | Set comparison, all-or-nothing or partial credit |
 | Short answer | Normalised comparison against accepted answers |
 | Practical | A per-candidate flag planted in an isolated Linux container |
+| — | Question text is Markdown: headings, fenced code, lists, bold, inline code. Each question can carry an optional hint, revealed on request and recorded. |
 | Programming | Python or Bash run against visible and hidden test cases |
 
 ## The parts that matter
@@ -51,13 +53,25 @@ and wall-clock limits.
 The only route in is an authenticated WebSocket through the API, which checks
 that the attempt belongs to the person asking and is still running.
 
+**Leaving the exam blanks it.** Switching tab, losing window focus or exiting
+fullscreen covers the whole screen with a lockout carrying a single button back.
+The paper is not readable behind it, and the clock keeps running underneath — it
+is a deterrent, not a pause. One alt-tab fires two browser events milliseconds
+apart, so they are de-duplicated; counting both would flag an honest candidate at
+half the configured threshold.
+
+**Registration is per exam.** An admin opens registration on a specific exam and
+sets a code. Candidates see it on their dashboard, enter the code and enrol
+themselves, which beats assigning two hundred people by hand. Registration cannot
+be opened on an exam with no questions.
+
 **Overrides are append-only.** Changing a score writes a new review row holding
 the previous score, the new score, the reviewer and the reason. The automatic
 score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-179 checks across seven suites, run against the live stack:
+236 checks across nine suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -66,8 +80,10 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
 | `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
+| `test_registration` | 33 | opening registration, codes, enrolment, hints |
 | `test_timer` | 10 | clock authority, window capping, auto-expiry |
-| `tests/ui/test_ui` | 22 | the whole thing driven in a real Chromium |
+| `tests/ui/test_ui` | 28 | registration and the whole exam, driven in a real Chromium |
+| `tests/ui/test_lockout` | 18 | the lockout overlay, de-duplication, flagging |
 
 ```bash
 ./tests/run_all.sh          # everything, including the browser suite
@@ -76,7 +92,8 @@ SKIP_UI=1 ./tests/run_all.sh
 
 The containment checks are adversarial: they run code that tries to read
 `/etc/shadow`, open a socket to the internet, write to the root filesystem and
-reach the database, and assert that each one fails.
+reach the database, and assert that each one fails. The lockout suite asserts the
+question is not reachable behind the overlay, not merely that an overlay exists.
 
 ## Stack
 

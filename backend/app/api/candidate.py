@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_candidate
-from app.core import audit
+from app.core import audit, rate_limit
 from app.core.security import derive_flag
 from app.db import get_db
 from app.models import (
@@ -19,12 +21,13 @@ from app.models import (
     ExamCandidate,
     ExamEvent,
     ExamQuestion,
+    ExamStatus,
     Question,
     QuestionState,
     QuestionType,
     User,
 )
-from app.schemas import AnswerIn, EventIn
+from app.schemas import AnswerIn, EnrolIn, EventIn
 from app.services import attempts as svc
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
@@ -70,6 +73,10 @@ def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: Can
         "marks": item.exam_question.effective_marks,
         "negative_marks": question.negative_marks,
         "section": item.exam_question.section.name if item.exam_question.section else None,
+        # The hint text itself is fetched on demand, so it is not sitting in the
+        # page source for every question from the moment the exam loads.
+        "has_hint": bool(question.hint),
+        "time_limit_seconds": question.time_limit_seconds,
         "answer": (answer.payload if answer else {}) or {},
     }
 
@@ -388,3 +395,106 @@ def my_result(attempt_id: int, db: Session = Depends(get_db), user: User = Depen
             for r in rows
         ]
     return out
+
+
+# --------------------------------------------------------------------------- #
+# self-enrolment
+# --------------------------------------------------------------------------- #
+@router.get("/open-exams")
+def open_exams(db: Session = Depends(get_db), user: User = Depends(require_candidate)):
+    """Exams a candidate may join right now.
+
+    Only published exams with registration open are listed, and an exam the
+    candidate already joined is excluded rather than shown as unavailable.
+    """
+    joined = {
+        row.exam_id
+        for row in db.scalars(select(ExamCandidate).where(ExamCandidate.user_id == user.id)).all()
+    }
+    exams = db.scalars(
+        select(Exam).where(
+            Exam.registration_open.is_(True),
+            Exam.status.in_([ExamStatus.SCHEDULED, ExamStatus.LIVE]),
+        ).order_by(Exam.id.desc())
+    ).all()
+
+    return [
+        {
+            "id": e.id,
+            "title": e.title,
+            "description": e.description,
+            "duration_minutes": e.duration_minutes,
+            "starts_at": e.starts_at,
+            "ends_at": e.ends_at,
+            "question_count": len(e.exam_questions),
+            "total_marks": sum(q.effective_marks for q in e.exam_questions),
+            "passing_percent": e.passing_percent,
+            "requires_code": bool(e.registration_code),
+        }
+        for e in exams if e.id not in joined
+    ]
+
+
+@router.post("/exams/{exam_id}/enrol")
+def enrol(
+    exam_id: int, body: EnrolIn, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require_candidate),
+):
+    exam = db.get(Exam, exam_id)
+    if not exam:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+    if not exam.registration_open:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration for this exam is closed")
+    if exam.status not in (ExamStatus.SCHEDULED, ExamStatus.LIVE):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This exam is not open for registration")
+
+    if not rate_limit.hit(f"enrol:{user.id}", "20/300"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, wait a moment")
+
+    if exam.registration_code:
+        given = (body.code or "").strip()
+        if not hmac.compare_digest(given.lower(), exam.registration_code.strip().lower()):
+            audit.record(db, actor_id=user.id, action="exam.enrol_rejected", entity="exam",
+                         entity_id=exam_id, ip=client_ip(request))
+            db.commit()
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "That registration code is not correct")
+
+    existing = db.scalar(select(ExamCandidate).where(
+        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user.id))
+    if existing:
+        return {"enrolled": True, "already": True}
+
+    db.add(ExamCandidate(exam_id=exam_id, user_id=user.id))
+    audit.record(db, actor_id=user.id, action="exam.enrol", entity="exam",
+                 entity_id=exam_id, ip=client_ip(request))
+    db.commit()
+    return {"enrolled": True, "already": False}
+
+
+@router.post("/attempts/{attempt_id}/hint/{question_id}")
+def reveal_hint(
+    attempt_id: int, question_id: int,
+    db: Session = Depends(get_db), user: User = Depends(require_candidate),
+):
+    """Hints are served on request and the request is recorded, so a reviewer
+    can see who needed one."""
+    attempt = _get_attempt(db, attempt_id, user)
+    _enforce_live(db, attempt)
+
+    item = db.scalar(
+        select(AttemptQuestion)
+        .join(ExamQuestion, AttemptQuestion.exam_question_id == ExamQuestion.id)
+        .where(AttemptQuestion.attempt_id == attempt.id, ExamQuestion.question_id == question_id)
+        .options(selectinload(AttemptQuestion.exam_question).selectinload(ExamQuestion.question))
+    )
+    if not item:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That question is not on your paper")
+
+    hint = item.exam_question.question.hint
+    if not hint:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No hint for this question")
+
+    db.add(ExamEvent(attempt_id=attempt.id, type="HINT_VIEWED",
+                     payload={"question_id": question_id}))
+    db.commit()
+    return {"hint": hint}

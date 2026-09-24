@@ -6,12 +6,15 @@ import { Badge, Button, Loading, Modal, ProgressBar, Spinner, useConfirm } from 
 import { useToast } from "../lib/toast";
 import { LabTerminal } from "./Terminal";
 import { CodeRunner } from "./CodeRunner";
+import { Lockout } from "./Lockout";
+import { Markdown } from "../components/Markdown";
 
 interface Question {
   position: number; state: string; question_id: number; type: string;
   module: string; difficulty: string; title: string; body_md: string;
   marks: number; negative_marks: number; section: string | null;
   answer: Record<string, any>;
+  has_hint?: boolean;
   options?: { id: number; text: string }[];
   language?: string; starter_code?: string;
   sample_tests?: { name: string; stdin: string; expected_stdout: string }[];
@@ -47,7 +50,9 @@ export function ExamRunner() {
   const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
   const [submitting, setSubmitting] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-  const [warning, setWarning] = useState<string | null>(null);
+  const [lockout, setLockout] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const lastEvent = useRef<{ type: string; at: number }>({ type: "", at: 0 });
 
   const answers = useRef<Record<number, any>>({});
   const saveTimer = useRef<Record<number, number>>({});
@@ -85,20 +90,45 @@ export function ExamRunner() {
   }, [id, nav, toast]);
 
   // ------------------------------------------------------ anti-cheat -------
-  const report = useCallback(async (type: string) => {
+  const violations = data?.attempt.violation_count ?? 0;
+  const flagged = data?.attempt.flagged ?? false;
+
+  const report = useCallback(async (type: string, message: string) => {
+    // One alt-tab fires visibilitychange AND blur, milliseconds apart. Without
+    // this guard a single switch away is counted twice and flags an honest
+    // candidate at half the configured threshold. Kept short so two genuine
+    // departures a second apart are still counted separately.
+    const now = Date.now();
+    if (now - lastEvent.current.at < 800) return;
+    lastEvent.current = { type, at: now };
+
+    setLockout(message);
     try {
-      const r = await api.post<{ action: string; violation_count: number }>(
+      const r = await api.post<{ action: string; violation_count: number; flagged: boolean }>(
         `/candidate/attempts/${id}/events`, { type, payload: {} });
-      if (r.action === "warn") setWarning(`Leaving the exam window is recorded. Warning ${r.violation_count}.`);
-      if (r.action === "flagged") setWarning("Your attempt has been flagged for review by the invigilator.");
-      if (r.action === "terminated") { toast.error("Your attempt was ended automatically."); nav(`/attempts/${id}/result`); }
+      setData((d) => d && {
+        ...d,
+        attempt: { ...d.attempt, violation_count: r.violation_count, flagged: r.flagged },
+      });
+      if (r.action === "terminated") {
+        toast.error("Your attempt was ended automatically.");
+        nav(`/attempts/${id}/result`, { replace: true });
+      }
     } catch { /* never block the candidate on event reporting */ }
   }, [id, nav, toast]);
 
   useEffect(() => {
-    const onVisibility = () => document.hidden && report("TAB_SWITCH");
-    const onBlur = () => report("WINDOW_BLUR");
-    const onFullscreen = () => { if (!document.fullscreenElement) report("FULLSCREEN_EXIT"); };
+    if (!data || data.attempt.status !== "in_progress") return;
+
+    const onVisibility = () => {
+      if (document.hidden) report("TAB_SWITCH", "You switched to another tab or application.");
+    };
+    const onBlur = () => report("WINDOW_BLUR", "The exam window lost focus.");
+    const onFullscreen = () => {
+      if (!document.fullscreenElement && data.exam.require_fullscreen) {
+        report("FULLSCREEN_EXIT", "You left fullscreen mode.");
+      }
+    };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", onBlur);
     document.addEventListener("fullscreenchange", onFullscreen);
@@ -107,7 +137,17 @@ export function ExamRunner() {
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("fullscreenchange", onFullscreen);
     };
-  }, [report]);
+  }, [report, data?.attempt.status, data?.exam.require_fullscreen]);
+
+  const returnToExam = useCallback(async () => {
+    setLockout(null);
+    if (data?.exam.require_fullscreen && !document.fullscreenElement) {
+      try { await document.documentElement.requestFullscreen(); }
+      catch { /* the browser may refuse without a fresh gesture; not fatal */ }
+    }
+    // Re-entering fullscreen fires fullscreenchange; do not let that re-lock.
+    lastEvent.current = { type: "return", at: Date.now() };
+  }, [data?.exam.require_fullscreen]);
 
   // ------------------------------------------------------------- saving ----
   const persist = useCallback(async (questionId: number, payload: any, state?: string) => {
@@ -140,6 +180,8 @@ export function ExamRunner() {
   }, [persist]);
 
   const current = data?.questions[index];
+
+  useEffect(() => { setHint(null); }, [current?.question_id]);
 
   useEffect(() => {
     if (!current) return;
@@ -196,6 +238,11 @@ export function ExamRunner() {
 
   return (
     <div className="min-h-screen bg-slate-100">
+      {lockout && (
+        <Lockout reason={lockout} violations={violations} flagged={flagged}
+                 onReturn={returnToExam} />
+      )}
+
       {/* ----------------------------------------------------------- top -- */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-[1400px] items-center gap-4 px-4 py-3">
@@ -220,10 +267,9 @@ export function ExamRunner() {
           </Button>
           <Button variant="success" onClick={submit} loading={submitting}>Submit exam</Button>
         </div>
-        {warning && (
+        {flagged && (
           <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900">
-            {warning}
-            <button className="ml-3 font-medium underline" onClick={() => setWarning(null)}>dismiss</button>
+            This attempt is flagged for review. Stay in the exam window.
           </div>
         )}
       </header>
@@ -248,11 +294,26 @@ export function ExamRunner() {
             </div>
 
             <div className="px-6 py-6">
-              <h2 className="text-lg font-semibold text-slate-900">{current.title}</h2>
-              {current.body_md && (
-                <p className="mt-2 whitespace-pre-wrap text-[15px] leading-relaxed text-slate-700">
-                  {current.body_md}
-                </p>
+              <h2 className="text-xl font-semibold leading-snug text-slate-900">{current.title}</h2>
+              {current.body_md && <Markdown source={current.body_md} className="mt-3" />}
+
+              {current.has_hint && (
+                <div className="mt-4">
+                  {hint ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Hint</p>
+                      <Markdown source={hint} className="mt-1 text-amber-900" />
+                    </div>
+                  ) : (
+                    <Button variant="secondary" size="sm" onClick={async () => {
+                      try {
+                        const r = await api.post<{ hint: string }>(
+                          `/candidate/attempts/${id}/hint/${current.question_id}`);
+                        setHint(r.hint);
+                      } catch { toast.error("No hint available"); }
+                    }}>Show hint</Button>
+                  )}
+                </div>
               )}
 
               <div className="mt-6">

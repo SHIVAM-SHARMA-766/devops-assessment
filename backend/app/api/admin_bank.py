@@ -69,6 +69,7 @@ def _apply(question: Question, body: QuestionIn) -> None:
     question.difficulty = Difficulty(body.difficulty)
     question.title = body.title.strip()
     question.body_md = body.body_md
+    question.hint = body.hint
     question.marks = body.marks
     question.negative_marks = body.negative_marks
     question.tags = body.tags

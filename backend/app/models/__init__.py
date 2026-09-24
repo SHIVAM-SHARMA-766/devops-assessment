@@ -156,6 +156,8 @@ class Question(Base, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     body_md: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Shown only if the candidate asks for it, and the request is recorded.
+    hint: Mapped[str | None] = mapped_column(Text)
     marks: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     negative_marks: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
@@ -248,6 +250,11 @@ class Exam(Base, TimestampMixin):
     allow_navigation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     show_results_to_candidate: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     reveal_correct_answers: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # Candidates enrol themselves into a specific exam, rather than an admin
+    # assigning every one of two hundred people by hand.
+    registration_open: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    registration_code: Mapped[str | None] = mapped_column(String(64))
 
     require_fullscreen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     violation_warn_at: Mapped[int] = mapped_column(Integer, default=1, nullable=False)

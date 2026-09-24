@@ -116,19 +116,31 @@ before they reached anyone.
 
 ## 7. Running a real exam
 
-1. **Question bank** → add questions. The form refuses an MCQ with no correct
-   option, a programming question with no tests, and a practical with no
-   environment, so an ungradeable question cannot reach an exam.
+1. **Question bank** → add questions. Question text is Markdown, so use fenced
+   code blocks for commands and output, headings for an Example section, and a
+   hint where one helps. The form refuses an MCQ with no correct option, a
+   programming question with no tests, and a practical with no environment, so an
+   ungradeable question cannot reach an exam.
 2. **Exams → New exam** → set duration, window, passing score and the violation
    policy.
-3. **Add from bank**, then **Assign candidates**.
-4. **Publish.** Candidates see the exam but can only start inside the window.
-5. **Monitor** during the exam: who has started, progress, time left, flags.
-6. **Results** afterwards: filter, review individual submissions, override scores
+3. **Add from bank** to build the paper.
+4. **Publish** the exam.
+5. **Registration** → set a code and open it. The exam now appears on every
+   candidate's dashboard under "Open for registration".
+6. Send candidates the link and the code. They create an account at `/register`,
+   enter the code and enrol themselves. You can still assign people directly from
+   **Assign candidates** if you prefer.
+7. **Close registration** once everyone is in.
+8. **Monitor** during the exam: who has started, progress, time left, flags.
+9. **Results** afterwards: filter, review individual submissions, override scores
    with a reason, export CSV.
 
-Candidates register themselves at `/register`, or you create them from
-**Candidates**.
+### What the candidate sees if they leave the exam
+
+Switching tab, clicking another window, or leaving fullscreen blanks the screen
+with a single "Return to exam" button. The event is recorded and counted against
+the violation policy, and the clock keeps running. Set the warn / flag /
+auto-submit thresholds per exam in **Settings → Violation policy**.
 
 ## Operations
 
@@ -172,5 +184,8 @@ the job queue and need no other changes.
 | `Too many attempts for this account` | Per-email login limit, 10/minute. Per-IP is deliberately loose so a shared NAT cannot lock out a whole room. |
 | Code runs return `timed_out` immediately | The worker cannot reach the Docker socket; check the `/var/run/docker.sock` mount |
 | Everyone logged out after a deploy | `SECRET_KEY` changed |
+| An exam will not open registration | It has no questions yet; add some first |
+| Candidates cannot see an exam that is open for registration | It is still in draft — publish it as well as opening registration |
+| 502 from nginx after redeploying only the api | Fixed: nginx re-resolves the upstream every 10s. If you see it on an older image, restart `web`. |
 | Practical answers stopped scoring | `FLAG_SECRET` changed after flags were planted |
 | Cache container restart-loops after switching engines | Old RDB. `docker compose down && docker volume rm devops-assessment_cache-data` |

@@ -16,7 +16,7 @@ const TONE: Record<string, any> = {
 };
 
 const BLANK = {
-  code: "", type: "mcq", module: "Linux", difficulty: "easy", title: "", body_md: "",
+  code: "", type: "mcq", module: "Linux", difficulty: "easy", title: "", body_md: "", hint: "",
   marks: 1, negative_marks: 0, tags: [] as string[], accepted_answers: [] as string[],
   case_sensitive: false, msq_scoring: "all_or_nothing", environment_id: null as number | null,
   per_candidate_flag: true, static_answer: null as string | null,
@@ -183,9 +183,17 @@ function QuestionEditor({ question, envs, onClose, onSaved }: {
         <Field label="Title"><input className="input" value={form.title}
                onChange={(e) => set({ title: e.target.value })} placeholder="Short, readable question name" /></Field>
 
-        <Field label="Question text" hint="Shown to the candidate.">
-          <textarea className="input min-h-[110px] font-sans" value={form.body_md}
-                    onChange={(e) => set({ body_md: e.target.value })} />
+        <Field label="Question text"
+               hint="Markdown: **bold**, `code`, ``` fenced blocks ```, - lists, 1. numbered, # headings.">
+          <textarea className="input min-h-[150px] font-mono text-[13px]" value={form.body_md}
+                    onChange={(e) => set({ body_md: e.target.value })}
+                    placeholder={"Describe the task in full.\n\nUse a fenced block for commands:\n\n```\nfind / -name '*.conf'\n```"} />
+        </Field>
+
+        <Field label="Hint (optional)"
+               hint="Hidden until the candidate asks for it, and the request is recorded against their attempt.">
+          <textarea className="input min-h-[60px]" value={form.hint ?? ""}
+                    onChange={(e) => set({ hint: e.target.value })} />
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-4">

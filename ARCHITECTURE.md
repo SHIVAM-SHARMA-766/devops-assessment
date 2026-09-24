@@ -160,10 +160,50 @@ NAT address and locking that out mid-exam would be an outage of our own making.
 Audit entries are written for logins, failed logins, question and exam changes,
 candidate management, submissions and every score override.
 
+## 6a. Registration
+
+An exam carries `registration_open` and an optional `registration_code`. Opening
+it is refused when the exam has no questions, because a candidate would enrol
+into an empty paper and only discover it at Start.
+
+`GET /candidate/open-exams` lists published exams with registration open, minus
+the ones the candidate already joined, and reports whether a code is needed —
+never the code itself. Enrolment compares the code in constant time, is rate
+limited per candidate, and records both successes and rejections in the audit log.
+
+Closing registration stops new enrolments but never removes existing ones.
+
+## 6b. Question content
+
+Question bodies are Markdown, rendered by a small purpose-written renderer
+(`components/Markdown.tsx`) that escapes all input first and then supports only
+headings, fenced and inline code, lists, bold, italic and http(s) links.
+
+A full parser plus a sanitiser would also work, but this is the smaller attack
+surface for the thing being rendered: admin-authored text is *semi*-trusted, and
+"the author is an admin" stops being reassuring the moment an admin account is
+taken over. No authored string can become markup here, so there is no sanitiser
+to misconfigure.
+
+Hints are held back from the paper payload and fetched only when asked for, so
+they are not sitting in the page source from the moment the exam loads. Each
+request writes a `HINT_VIEWED` event against the attempt.
+
 ## 7. Anti-cheat, honestly
 
 Fullscreen exits, tab switches and focus loss are recorded, counted, and drive a
 configurable warn / flag / auto-submit policy.
+
+When one fires, the exam is covered by a fixed, full-viewport lockout with a
+single button back. This is about shoulder-surfing and screen recording as much
+as the candidate: the paper should not stay legible on a monitor the candidate
+has walked away from. The clock is not paused, and the overlay cannot be
+dismissed by scrolling or by the browser restoring focus — only by the button.
+
+A single alt-tab fires `visibilitychange` and `blur` milliseconds apart. Events
+are de-duplicated inside an 800ms window, short enough that two genuine
+departures a second apart still count separately. Without it, a three-strike
+policy would flag an honest candidate on their second slip.
 
 A browser cannot prevent alt-tab, a second device or a person in the room. These
 are signals for whoever reviews the results, not a security boundary, and the
