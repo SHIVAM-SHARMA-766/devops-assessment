@@ -45,8 +45,14 @@ The worker will not start a lab it cannot find an image for.
 ```bash
 docker build -t assessment/runner-python:1 sandbox/images/runner-python/
 docker build -t assessment/runner-bash:1   sandbox/images/runner-bash/
+docker build -t assessment/runner-node:1   sandbox/images/runner-node/
+docker build -t assessment/runner-java:1   sandbox/images/runner-java/
 docker build -t assessment/lab-linux:1     sandbox/images/lab-linux/
 ```
+
+One image per language. A question in a language whose image is missing fails at
+run time with a clear message rather than scoring the candidate zero, but build
+them all before an exam. The JDK image is the large one, around 350 MB.
 
 The lab image picks the right `ttyd` binary for your CPU, so this also works on
 arm64 hosts such as OCI Ampere.
@@ -116,11 +122,16 @@ before they reached anyone.
 
 ## 7. Running a real exam
 
-1. **Question bank** → add questions. Question text is Markdown, so use fenced
-   code blocks for commands and output, headings for an Example section, and a
-   hint where one helps. The form refuses an MCQ with no correct option, a
-   programming question with no tests, and a practical with no environment, so an
-   ungradeable question cannot reach an exam.
+1. **Question bank → New question.** Pick the type first; the form then shows
+   only the fields that type needs, with sensible defaults already filled in.
+   Question text is Markdown — use fenced code blocks for commands and output —
+   and there is a live preview of what the candidate will see. Anything still
+   missing is listed at the bottom and Save stays disabled until it is fixed, so
+   an ungradeable question cannot reach an exam.
+
+   Programming questions support **Python, JavaScript, Java and Bash**. Leave at
+   least one test case visible: those become the worked examples a candidate can
+   run against their own code before submitting.
 2. **Exams → New exam** → set duration, window, passing score and the violation
    policy.
 3. **Add from bank** to build the paper.
@@ -132,8 +143,12 @@ before they reached anyone.
    **Assign candidates** if you prefer.
 7. **Close registration** once everyone is in.
 8. **Monitor** during the exam: who has started, progress, time left, flags.
-9. **Results** afterwards: filter, review individual submissions, override scores
-   with a reason, export CSV.
+9. **Review queue** afterwards: only free-text answers that did not match appear
+   there, grouped by question so one decision can be applied to every candidate
+   who made the same slip. Multiple choice, multi-select and code are graded
+   objectively and never queue.
+10. **Results**: filter, open any submission, override any score with a reason,
+    export CSV.
 
 ### What the candidate sees when they submit
 

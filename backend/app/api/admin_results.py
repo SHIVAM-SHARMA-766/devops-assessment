@@ -34,6 +34,23 @@ from app.services import attempts as svc
 
 router = APIRouter(prefix="/admin", tags=["admin:results"])
 
+# Only free-text answers are genuinely ambiguous. An MCQ either matched the
+# correct option or it did not; a programming answer either passed the test
+# cases or it did not. Putting those in a review queue trains the reviewer to
+# click through everything, which is how the one answer that mattered gets
+# missed. Any answer can still be overridden on request — it just is not queued.
+REVIEWABLE_TYPES = {QuestionType.SHORT}
+
+
+def _needs_review(answer: CandidateAnswer) -> bool:
+    if answer.question.type not in REVIEWABLE_TYPES:
+        return False
+    if answer.reviews:
+        return False          # a human has already looked at it
+    if answer.is_correct:
+        return False          # matched an accepted answer exactly
+    return bool((answer.payload or {}).get("text", "").strip())
+
 
 @router.get("/exams/{exam_id}/monitor")
 def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
@@ -185,6 +202,8 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
                     "auto_score": a.auto_score, "final_score": a.final_score,
                     "max_score": a.max_score, "is_correct": a.is_correct,
                     "detail": a.detail,
+                    "needs_review": _needs_review(a),
+                    "reviewable": a.question.type in REVIEWABLE_TYPES,
                     "reviews": [
                         {"original_score": r.original_score, "updated_score": r.updated_score,
                          "comment": r.comment, "reviewer": r.reviewer.full_name if r.reviewer else None,
@@ -196,6 +215,7 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
             ],
             key=lambda r: r["position"],
         ),
+        "review_pending": sum(1 for a in answers if _needs_review(a)),
         "events": [
             {"type": e.type, "payload": e.payload, "created_at": e.created_at}
             for e in db.scalars(
@@ -242,6 +262,100 @@ def review_answer(
         "attempt_score": attempt.final_score, "attempt_percentage": attempt.percentage,
         "passed": attempt.passed,
     }
+
+
+@router.get("/exams/{exam_id}/review-queue")
+def review_queue(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Every free-text answer across the exam that a human still has to judge.
+
+    Grouped by question rather than by candidate: marking twenty answers to the
+    same question in one pass is both faster and more consistent than jumping
+    between questions candidate by candidate.
+    """
+    exam = db.get(Exam, exam_id)
+    if not exam:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+
+    answers = db.scalars(
+        select(CandidateAnswer)
+        .join(ExamAttempt, CandidateAnswer.attempt_id == ExamAttempt.id)
+        .where(
+            ExamAttempt.exam_id == exam_id,
+            ExamAttempt.status != AttemptStatus.IN_PROGRESS,
+        )
+        .options(
+            selectinload(CandidateAnswer.question),
+            selectinload(CandidateAnswer.reviews),
+            selectinload(CandidateAnswer.attempt).selectinload(ExamAttempt.user),
+        )
+    ).all()
+
+    grouped: dict[int, dict] = {}
+    for answer in answers:
+        if not _needs_review(answer):
+            continue
+        bucket = grouped.setdefault(answer.question_id, {
+            "question_id": answer.question_id,
+            "title": answer.question.title,
+            "module": answer.question.module,
+            "max_score": answer.max_score,
+            "accepted": answer.question.accepted_answers or [],
+            "answers": [],
+        })
+        bucket["answers"].append({
+            "answer_id": answer.id,
+            "attempt_id": answer.attempt_id,
+            "candidate": answer.attempt.user.full_name,
+            "email": answer.attempt.user.email,
+            "given": (answer.payload or {}).get("text", ""),
+            "auto_score": answer.auto_score,
+            "max_score": answer.max_score,
+        })
+
+    questions = sorted(grouped.values(), key=lambda q: -len(q["answers"]))
+    return {
+        "exam": {"id": exam.id, "title": exam.title},
+        "pending": sum(len(q["answers"]) for q in questions),
+        "questions": questions,
+    }
+
+
+@router.post("/answers/bulk-review")
+def bulk_review(
+    answer_ids: list[int], updated_score: float, comment: str = "",
+    request: Request = None,
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """Apply one decision to several answers to the same question at once."""
+    if not comment.strip():
+        raise HTTPException(422, "A reason is required; this is an audit record")
+
+    touched, attempts = 0, set()
+    for answer_id in answer_ids:
+        answer = db.get(CandidateAnswer, answer_id)
+        if answer is None or updated_score > answer.max_score:
+            continue
+        db.add(ManualReview(
+            answer_id=answer.id, reviewer_id=admin.id,
+            original_score=answer.final_score, updated_score=updated_score,
+            comment=comment.strip(),
+        ))
+        answer.final_score = updated_score
+        attempts.add(answer.attempt_id)
+        touched += 1
+
+    db.flush()
+    for attempt_id in attempts:
+        attempt = db.get(ExamAttempt, attempt_id)
+        if attempt:
+            svc.recalculate_total(db, attempt)
+
+    audit.record(db, actor_id=admin.id, action="answer.bulk_review", entity="answer",
+                 entity_id=",".join(str(i) for i in answer_ids[:20]),
+                 payload={"count": touched, "score": updated_score, "comment": comment},
+                 ip=client_ip(request) if request else None)
+    db.commit()
+    return {"updated": touched}
 
 
 @router.get("/exams/{exam_id}/results")

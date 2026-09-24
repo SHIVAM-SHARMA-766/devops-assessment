@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { clock } from "../lib/format";
+import { PageHeader } from "../components/Layout";
 import { Badge, Button, Card, ErrorState, Loading, ProgressBar, Stat, Table } from "../components/ui";
 
 const STATUS: Record<string, { tone: any; label: string }> = {
@@ -40,22 +41,16 @@ export function Monitor() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{data.exam.title}</h1>
-          <p className="mt-1 flex items-center gap-2 text-sm text-slate-500">
-            Live monitor
-            {live && <span className="flex items-center gap-1.5 text-emerald-600">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />updating</span>}
-          </p>
-        </div>
-        <div className="flex gap-2">
+      <PageHeader title={data.exam.title}
+        breadcrumb={<>Live monitor{live && <span className="ml-2 text-emerald-600">● updating</span>}</>}
+        subtitle={`${data.exam.duration_minutes} minutes · ${data.exam.status}`}
+        actions={<>
           <Button variant="secondary" onClick={() => setLive((v) => !v)}>
             {live ? "Pause updates" : "Resume updates"}
           </Button>
+          <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>Review queue</Button>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/results`)}>Results</Button>
-        </div>
-      </div>
+        </>} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Assigned" value={s.assigned} />

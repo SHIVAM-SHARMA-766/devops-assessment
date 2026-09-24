@@ -160,6 +160,38 @@ NAT address and locking that out mid-exam would be an outage of our own making.
 Audit entries are written for logins, failed logins, question and exam changes,
 candidate management, submissions and every score override.
 
+## 4a. Language runtimes
+
+`worker.py` holds one table entry per language: image, source filename, shell
+command, and a memory ceiling. Adding a language is that entry plus a Dockerfile;
+nothing else in the platform knows which languages exist.
+
+Memory is per language because the numbers genuinely differ — a JVM will not
+start in the 256 MB that is ample for a Python script. Compiled languages also
+get an `extra_seconds` allowance added to the question's time limit, so a
+candidate is not charged for `javac` starting up.
+
+Java compiles inside the sandbox, which is why its image carries a JDK and why
+`/code` is a writable tmpfs: `javac` writes class files beside the source. The
+rest of the filesystem stays read-only, the container still has no network, and
+the containment suite runs a socket-opening probe in every runtime, not just one.
+
+## 4b. What gets queued for review
+
+`REVIEWABLE_TYPES` is `{SHORT}`. An answer is queued when it is free text, did
+not match an accepted answer, has not already been reviewed, and is not blank.
+
+Everything else is graded against something exact — an option id, a flag, a set
+of test cases — so there is no judgement to make. Queueing them anyway would mean
+a reviewer paging through dozens of unambiguous answers, which is how the one
+that needed attention gets waved through.
+
+The queue groups by question rather than by candidate, because judging twenty
+answers to the same question in one pass is both faster and more consistent than
+re-deciding the same wording twenty times. `bulk-review` applies one decision to
+a selection and writes a separate `ManualReview` row per answer, so the audit
+trail stays per answer even when the decision was made once.
+
 ## 5a. Paper ordering
 
 `build_paper` buckets questions by `(group, section position, section)` where

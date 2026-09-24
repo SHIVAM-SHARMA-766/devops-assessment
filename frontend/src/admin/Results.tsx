@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { percent, when } from "../lib/format";
+import { PageHeader } from "../components/Layout";
 import { Badge, Button, Card, EmptyState, ErrorState, Loading, Stat, Table } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -43,18 +44,16 @@ export function Results() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{data.exam.title}</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Results · passing score {data.exam.passing_percent}%
-          </p>
-        </div>
-        <div className="flex gap-2">
+      <PageHeader title={data.exam.title}
+        breadcrumb="Results"
+        subtitle={`Passing score ${data.exam.passing_percent}%`}
+        actions={<>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/monitor`)}>Live monitor</Button>
+          <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>
+            Review queue
+          </Button>
           <Button onClick={download} disabled={!rows.length}>Export CSV</Button>
-        </div>
-      </div>
+        </>} />
 
       <div className="grid gap-4 sm:grid-cols-4">
         <Stat label="Submissions" value={rows.length} />
@@ -129,10 +128,7 @@ export function AdminDashboard() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <p className="mt-1 text-sm text-slate-500">Everything running right now.</p>
-      </div>
+      <PageHeader title="Dashboard" subtitle="Everything running right now." />
 
       <div className="grid gap-4 sm:grid-cols-4">
         <Stat label="Exams" value={exams.length} />
@@ -211,10 +207,7 @@ export function Candidates() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Candidates</h1>
-        <p className="mt-1 text-sm text-slate-500">Everyone who has registered or been created.</p>
-      </div>
+      <PageHeader title="Candidates" subtitle="Everyone who has registered or been created." />
       <Card padded={false}>
         <div className="flex gap-2 border-b border-slate-200 p-4">
           <input className="input max-w-sm" placeholder="Search name or email" value={search}
@@ -255,10 +248,7 @@ export function AuditLog() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Audit log</h1>
-        <p className="mt-1 text-sm text-slate-500">Who did what, and when.</p>
-      </div>
+      <PageHeader title="Audit log" subtitle="Who did what, and when." />
       <Card padded={false}>
         {!rows ? <Loading /> : rows.length === 0 ? (
           <div className="p-6"><EmptyState title="Nothing logged yet" /></div>

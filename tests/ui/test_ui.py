@@ -42,13 +42,17 @@ def main():
               len(d.find_elements(By.CSS_SELECTOR, "tbody tr")) > 0, True)
         drv.shot(d, "ui-admin-questions")
 
+        # The question builder itself is covered in depth by test_admin_ui;
+        # here we only confirm it opens and closes from the bank.
         drv.click_text(d, "New question")
-        drv.wait_text(d, "New question")
-        check("the question editor opens as a modal",
+        drv.wait_text(d, "What kind of question?", timeout=15)
+        check("the question builder opens",
               len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 1)
         drv.shot(d, "ui-admin-question-editor")
-        drv.click_text(d, "Cancel")
-        time.sleep(0.5)
+        d.find_element(By.XPATH, "//div[@role='dialog']//button[contains(., 'Cancel')]").click()
+        time.sleep(0.8)
+        check("and closes again",
+              len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 0)
 
         d.get(f"{drv.BASE}/admin/exams/{exam_id}")
         drv.wait_text(d, "Questions")
@@ -58,7 +62,9 @@ def main():
         drv.shot(d, "ui-admin-exam-builder")
 
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")
-        drv.wait_text(d, "Live monitor")
+        # "Live monitor" is in the header and renders before the fetch resolves,
+        # so wait for something that only exists once the data has arrived.
+        drv.wait_text(d, "Assigned", timeout=25)
         # Nobody has registered yet, so the table is legitimately empty here.
         # The candidate is checked for after they register, further down.
         check("monitor loads with its summary", "Assigned" in d.page_source, True)
@@ -216,11 +222,13 @@ def main():
         check("the submission appears in results", email in d.page_source, True)
         drv.shot(d, "ui-admin-results")
 
-        review = d.find_elements(By.XPATH, "//button[contains(., 'Review')]")
-        check("a review button is offered", len(review) > 0, True)
+        # Exactly "Review", not "Review queue": the results header now offers
+        # both, and matching on a prefix opened the wrong page.
+        review = d.find_elements(By.XPATH, "//tbody//button[normalize-space(.)='Review']")
+        check("a review button is offered per submission", len(review) > 0, True)
         if review:
             review[0].click()
-            drv.wait_text(d, "Answers", timeout=25)
+            drv.wait_text(d, "All answers", timeout=25)
             check("the review page shows candidate answers", "Candidate answer" in d.page_source, True)
             check("the review page shows expected answers", "Expected" in d.page_source, True)
             drv.shot(d, "ui-admin-review")

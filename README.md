@@ -30,7 +30,7 @@ submit — with everything autosaving as they work.
 | Short answer | Normalised comparison against accepted answers |
 | Practical | A per-candidate flag planted in an isolated Linux container |
 | — | Question text is Markdown: headings, fenced code, lists, bold, inline code. Each question can carry an optional hint, revealed on request and recorded. |
-| Programming | Python or Bash run against visible and hidden test cases |
+| Programming | Python, JavaScript, Java or Bash run against visible and hidden test cases |
 
 ## The parts that matter
 
@@ -72,6 +72,18 @@ should not mean scrolling. Each coding question ships with visible example tests
 the candidate can run themselves before submitting, plus hidden tests that only
 run on submit.
 
+**Only free-text answers are queued for review.** A multiple choice either
+matched the correct option or it did not; code either passed the test cases or it
+did not. Queueing those trains a reviewer to click through everything, which is
+how the one answer that mattered gets missed. Short answers that did not match
+exactly are grouped by question so twenty of them can be judged in one consistent
+pass, and any answer can still be overridden on request.
+
+**Questions are built type-first.** The builder asks what kind of question this
+is, then shows only the fields that type needs, with defaults already set, a live
+preview of the rendered markdown, and a list of what is still missing before it
+can be saved.
+
 **Candidates are never shown a score.** Submitting produces a receipt — what was
 answered, how long it took, what happens next — and an optional feedback form.
 Marks exist only on the admin side unless an exam explicitly publishes them,
@@ -88,18 +100,21 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-272 checks across nine suites, run against the live stack:
+353 checks across twelve suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
 | `test_auth_rbac` | 19 | registration, login, RBAC, CSRF, privilege escalation, session revocation |
 | `test_exam_flow` | 65 | authoring validation, scheduling, attempts, navigation states, autosave, evaluation, withheld results, feedback |
 | `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
+| `test_languages` | 28 | all four runtimes run, grade and stay contained |
+| `test_review_queue` | 25 | only free-text answers queue; bulk decisions and audit |
 | `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
 | `test_registration` | 33 | opening registration, codes, enrolment, hints |
 | `test_timer` | 10 | clock authority, window capping, auto-expiry |
-| `tests/ui/test_ui` | 39 | registration, the coding workspace and the whole exam, in a real Chromium |
+| `tests/ui/test_ui` | 40 | registration, the coding workspace and the whole exam, in a real Chromium |
+| `tests/ui/test_admin_ui` | 27 | the guided question builder and the review queue |
 | `tests/ui/test_lockout` | 19 | the lockout overlay, de-duplication, flagging |
 
 ```bash
@@ -120,6 +135,7 @@ question is not reachable behind the overlay, not merely that an overlay exists.
 | Database | PostgreSQL 16 | PostgreSQL |
 | Cache & queue | Valkey 8 | BSD-3 |
 | Frontend | React 18, Vite, Tailwind, xterm.js, CodeMirror 6 | MIT |
+| Code runtimes | Python 3.12, Node 22, Temurin JDK 21, Debian Bash | PSF / MIT / GPL+CE |
 | Sandbox | Docker, ttyd, Debian | Apache-2.0 / MIT |
 
 Valkey rather than Redis on purpose: Redis 7.4+ ships under RSALv2/SSPLv1,

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
+import { PageHeader } from "../components/Layout";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -32,13 +33,8 @@ export function ExamList() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Exams</h1>
-          <p className="mt-1 text-sm text-slate-500">Create, schedule and monitor assessments.</p>
-        </div>
-        <Button onClick={() => setCreating(true)}>New exam</Button>
-      </div>
+      <PageHeader title="Exams" subtitle="Create, schedule and monitor assessments."
+                  actions={<Button onClick={() => setCreating(true)}>New exam</Button>} />
 
       <Card padded={false}>
         {!rows ? <Loading /> : rows.length === 0 ? (
@@ -243,25 +239,19 @@ export function ExamBuilder() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold">{exam.title}</h1>
-            <Badge tone={STATUS_TONE[exam.status]}>{exam.status}</Badge>
-          </div>
-          <p className="mt-1 text-sm text-slate-500">
-            {exam.duration_minutes} minutes · pass at {exam.passing_percent}% ·{" "}
-            {exam.starts_at ? `${when(exam.starts_at)} → ${when(exam.ends_at)}` : "no fixed window"}
-          </p>
-        </div>
-        <div className="flex gap-2">
+      <PageHeader
+        breadcrumb={<Link to="/admin/exams" className="hover:underline">Exams</Link>}
+        title={exam.title}
+        subtitle={`${exam.duration_minutes} minutes · pass at ${exam.passing_percent}% · ${
+          exam.starts_at ? `${when(exam.starts_at)} → ${when(exam.ends_at)}` : "no fixed window"}`}
+        actions={<>
+          <Badge tone={STATUS_TONE[exam.status]}>{exam.status}</Badge>
           <Button variant="secondary" onClick={() => setSettings(true)}>Settings</Button>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${id}/monitor`)}>Monitor</Button>
           <Button variant={exam.status === "live" ? "danger" : "success"} onClick={publish}>
             {exam.status === "live" ? "Close exam" : "Publish"}
           </Button>
-        </div>
-      </div>
+        </>} />
 
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="card p-4"><p className="text-sm text-slate-500">Questions</p>

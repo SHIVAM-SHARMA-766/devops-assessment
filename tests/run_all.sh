@@ -10,6 +10,7 @@ done
 # Browser suite last: it is the slowest and depends on everything above.
 if [ "${SKIP_UI:-0}" != "1" ]; then
     python3 tests/ui/test_ui.py || fail=1
+    python3 tests/ui/test_admin_ui.py || fail=1
     python3 tests/ui/test_lockout.py || fail=1
 fi
 echo

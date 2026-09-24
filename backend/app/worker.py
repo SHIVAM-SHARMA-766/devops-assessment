@@ -35,12 +35,35 @@ from app.services import queue, sandbox
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("worker")
 
+# One entry per supported language. Adding another is this table plus an image;
+# nothing else in the platform knows which languages exist.
+#
+# `memory_mb` is per language because a JVM will not start in the 256 MB that is
+# plenty for a Python script, and a compile step needs its own headroom.
 RUNTIMES = {
-    "python": {"image": "assessment/runner-python:1", "file": "main.py",
-               "cmd": "python3 /code/main.py < /code/stdin.txt"},
-    "bash": {"image": "assessment/runner-bash:1", "file": "main.sh",
-             "cmd": "bash /code/main.sh < /code/stdin.txt"},
+    "python": {
+        "image": "assessment/runner-python:1", "file": "main.py",
+        "cmd": "python3 /code/main.py < /code/stdin.txt", "memory_mb": 256,
+    },
+    "bash": {
+        "image": "assessment/runner-bash:1", "file": "main.sh",
+        "cmd": "bash /code/main.sh < /code/stdin.txt", "memory_mb": 256,
+    },
+    "javascript": {
+        "image": "assessment/runner-node:1", "file": "main.js",
+        "cmd": "node /code/main.js < /code/stdin.txt", "memory_mb": 320,
+    },
+    "java": {
+        "image": "assessment/runner-java:1", "file": "Main.java",
+        # Compile first and stop there on failure, so a compile error is
+        # reported as such rather than as a mysterious missing class.
+        "cmd": ("cd /code && javac Main.java && "
+                "java -XX:TieredStopAtLevel=1 -Xshare:auto Main < stdin.txt"),
+        "memory_mb": 640, "extra_seconds": 10,
+    },
 }
+
+SUPPORTED_LANGUAGES = sorted(RUNTIMES)
 
 _running = True
 
@@ -67,13 +90,19 @@ def run_tests(question: Question, code: str, language: str, hidden: bool) -> dic
     if not cases:
         cases = list(question.test_cases)
 
+    # Compiled languages pay a fixed startup cost that has nothing to do with
+    # how hard the question is, so it is added rather than eaten from the budget.
+    timeout = (question.time_limit_seconds or settings.run_timeout_seconds) \
+        + runtime.get("extra_seconds", 0)
+
     results, passed, last = [], 0, None
     for case in cases:
         out = sandbox.run_code(
             image=runtime["image"],
             command=runtime["cmd"],
             files={runtime["file"]: code, "stdin.txt": case.stdin},
-            timeout=question.time_limit_seconds or settings.run_timeout_seconds,
+            timeout=timeout,
+            memory_mb=runtime.get("memory_mb"),
         )
         last = out
         ok = (not out.timed_out and out.exit_code == 0

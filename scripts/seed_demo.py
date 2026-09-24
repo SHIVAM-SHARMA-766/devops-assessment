@@ -129,6 +129,43 @@ QUESTIONS = [
              dict(name="two values", stdin="2\n8 3\n", expected_stdout="3",
                   is_hidden=True, weight=1),
          ]),
+    dict(code="scr-03", type="programming", module="Scripting", difficulty="easy",
+         title="Reverse the words", marks=8, language="javascript",
+         body_md=("Read one line and print its words in **reverse order**, separated "
+                  "by single spaces.\n\n"
+                  "### Rules\n\n"
+                  "- Collapse runs of whitespace to one space\n"
+                  "- Print nothing extra\n\n"
+                  "Use the examples on the right to check your solution before you submit."),
+         hint="`readFileSync(0, 'utf8')` reads all of stdin in Node.",
+         starter_code="const input = require('fs').readFileSync(0, 'utf8').trim();\n",
+         tags=["javascript"],
+         test_cases=[
+             dict(name="Example 1", stdin="deploy the app now\n",
+                  expected_stdout="now app the deploy", is_hidden=False, weight=1),
+             dict(name="Example 2", stdin="one\n", expected_stdout="one",
+                  is_hidden=False, weight=1),
+             dict(name="extra spaces", stdin="a   b  c\n", expected_stdout="c b a",
+                  is_hidden=True, weight=1),
+         ]),
+    dict(code="scr-04", type="programming", module="Scripting", difficulty="medium",
+         title="Count distinct values", marks=8, language="java",
+         body_md=("Read an integer **N**, then **N** integers.\n\n"
+                  "Print how many **distinct** values there were.\n\n"
+                  "Use the examples on the right to check your solution before you submit."),
+         hint="A HashSet ignores duplicates for you; print its size.",
+         starter_code=("import java.util.*;\n\npublic class Main {\n"
+                       "    public static void main(String[] args) {\n"
+                       "        Scanner sc = new Scanner(System.in);\n\n    }\n}\n"),
+         tags=["java"],
+         test_cases=[
+             dict(name="Example 1", stdin="5\n1 2 2 3 3\n", expected_stdout="3",
+                  is_hidden=False, weight=1),
+             dict(name="Example 2", stdin="4\n7 7 7 7\n", expected_stdout="1",
+                  is_hidden=False, weight=1),
+             dict(name="all distinct", stdin="3\n5 9 -2\n", expected_stdout="3",
+                  is_hidden=True, weight=1),
+         ]),
     dict(code="scr-02", type="programming", module="Scripting", difficulty="easy",
          title="Count matching lines", marks=6, language="bash",
          body_md=("Read lines from standard input and print **how many of them "

@@ -87,7 +87,7 @@ class QuestionIn(BaseModel):
     per_candidate_flag: bool = True
     static_answer: str | None = None
 
-    language: Literal["python", "bash"] | None = None
+    language: Literal["python", "bash", "javascript", "java"] | None = None
     starter_code: str | None = None
     reference_solution: str | None = None
 
@@ -242,4 +242,4 @@ class FeedbackIn(BaseModel):
 
 class RunCodeIn(BaseModel):
     code: str = Field(max_length=200_000)
-    language: Literal["python", "bash"]
+    language: Literal["python", "bash", "javascript", "java"]
