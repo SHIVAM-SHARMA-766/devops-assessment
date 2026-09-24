@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------- auth ----- #
+class RegisterIn(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=8, max_length=128)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class UserOut(ORMModel):
+    id: int
+    email: str
+    full_name: str
+    role: str
+    is_active: bool
+    phone: str | None = None
+    created_at: datetime
+
+
+# ------------------------------------------------------------ questions ---- #
+class OptionIn(BaseModel):
+    text: str = Field(min_length=1)
+    is_correct: bool = False
+
+
+class OptionOut(ORMModel):
+    id: int
+    text: str
+    position: int
+
+
+class OptionAdminOut(OptionOut):
+    is_correct: bool
+
+
+class TestCaseIn(BaseModel):
+    name: str = ""
+    stdin: str = ""
+    expected_stdout: str = ""
+    is_hidden: bool = True
+    weight: float = 1.0
+
+
+class TestCaseOut(ORMModel):
+    id: int
+    name: str
+    stdin: str
+    expected_stdout: str
+    is_hidden: bool
+    weight: float
+
+
+class QuestionIn(BaseModel):
+    code: str = Field(min_length=2, max_length=64)
+    type: Literal["mcq", "msq", "short", "practical", "programming"]
+    module: str = Field(min_length=1, max_length=64)
+    difficulty: Literal["easy", "medium", "hard"] = "easy"
+    title: str = Field(min_length=3, max_length=255)
+    body_md: str = ""
+    marks: float = Field(default=1.0, gt=0)
+    negative_marks: float = Field(default=0.0, ge=0)
+    tags: list[str] = Field(default_factory=list)
+    time_limit_seconds: int | None = None
+
+    accepted_answers: list[str] = Field(default_factory=list)
+    case_sensitive: bool = False
+    msq_scoring: Literal["all_or_nothing", "partial"] = "all_or_nothing"
+
+    environment_id: int | None = None
+    per_candidate_flag: bool = True
+    static_answer: str | None = None
+
+    language: Literal["python", "bash"] | None = None
+    starter_code: str | None = None
+    reference_solution: str | None = None
+
+    options: list[OptionIn] = Field(default_factory=list)
+    test_cases: list[TestCaseIn] = Field(default_factory=list)
+
+    @field_validator("tags")
+    @classmethod
+    def clean_tags(cls, value: list[str]) -> list[str]:
+        return [t.strip().lower() for t in value if t and t.strip()]
+
+
+class QuestionAdminOut(ORMModel):
+    id: int
+    code: str
+    type: str
+    module: str
+    difficulty: str
+    title: str
+    body_md: str
+    marks: float
+    negative_marks: float
+    tags: list
+    time_limit_seconds: int | None
+    accepted_answers: list
+    case_sensitive: bool
+    msq_scoring: str
+    environment_id: int | None
+    per_candidate_flag: bool
+    static_answer: str | None
+    language: str | None
+    starter_code: str | None
+    is_active: bool
+    options: list[OptionAdminOut] = []
+    test_cases: list[TestCaseOut] = []
+
+
+# ----------------------------------------------------------------- exam ---- #
+class SectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    position: int = 0
+
+
+class SectionOut(ORMModel):
+    id: int
+    name: str
+    description: str
+    position: int
+
+
+class ExamIn(BaseModel):
+    title: str = Field(min_length=3, max_length=255)
+    description: str = ""
+    duration_minutes: int = Field(default=90, gt=0, le=600)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    max_attempts: int = Field(default=1, gt=0, le=10)
+    passing_percent: float = Field(default=50.0, ge=0, le=100)
+    shuffle_questions: bool = True
+    shuffle_options: bool = True
+    allow_navigation: bool = True
+    show_results_to_candidate: bool = True
+    reveal_correct_answers: bool = False
+    require_fullscreen: bool = True
+    violation_warn_at: int = 1
+    violation_flag_at: int = 3
+    violation_autosubmit_at: int = 0
+
+
+class ExamOut(ORMModel):
+    id: int
+    title: str
+    description: str
+    duration_minutes: int
+    starts_at: datetime | None
+    ends_at: datetime | None
+    max_attempts: int
+    passing_percent: float
+    status: str
+    shuffle_questions: bool
+    shuffle_options: bool
+    allow_navigation: bool
+    show_results_to_candidate: bool
+    reveal_correct_answers: bool
+    require_fullscreen: bool
+    violation_warn_at: int
+    violation_flag_at: int
+    violation_autosubmit_at: int
+    created_at: datetime
+    sections: list[SectionOut] = []
+
+
+class ExamQuestionIn(BaseModel):
+    question_id: int
+    section_id: int | None = None
+    position: int = 0
+    marks_override: float | None = None
+
+
+# -------------------------------------------------------------- attempt ---- #
+class AnswerIn(BaseModel):
+    payload: dict[str, Any] = Field(default_factory=dict)
+    state: Literal["visited", "answered", "marked", "answered_marked"] | None = None
+
+
+class EventIn(BaseModel):
+    type: str = Field(min_length=2, max_length=48)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReviewIn(BaseModel):
+    updated_score: float = Field(ge=-1000, le=1000)
+    comment: str = ""
+
+
+class EnvironmentIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    image: str = Field(min_length=2, max_length=200)
+    setup_script: str | None = None
+    network_enabled: bool = False
+    cpu_limit: float = 0.5
+    memory_mb: int = 256
+    pids_limit: int = 128
+    boot_timeout_seconds: int = 30
+
+
+class EnvironmentOut(ORMModel):
+    id: int
+    name: str
+    image: str
+    setup_script: str | None
+    network_enabled: bool
+    cpu_limit: float
+    memory_mb: int
+    pids_limit: int
+
+
+class RunCodeIn(BaseModel):
+    code: str = Field(max_length=200_000)
+    language: Literal["python", "bash"]

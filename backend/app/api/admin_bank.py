@@ -1,0 +1,223 @@
+"""Admin: question bank and sandbox environments."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.api.deps import client_ip, require_admin
+from app.core import audit
+from app.db import get_db
+from app.models import (
+    Difficulty,
+    MSQScoring,
+    Question,
+    QuestionEnvironment,
+    QuestionOption,
+    QuestionType,
+    TestCase,
+    User,
+)
+from app.schemas import (
+    EnvironmentIn,
+    EnvironmentOut,
+    QuestionAdminOut,
+    QuestionIn,
+)
+
+router = APIRouter(prefix="/admin", tags=["admin:bank"])
+
+
+def _validate(body: QuestionIn) -> None:
+    """Reject questions that cannot possibly be graded, at creation time.
+
+    Finding out on exam morning that an MCQ has no correct option is not an
+    acceptable failure mode.
+    """
+    qtype = QuestionType(body.type)
+
+    if qtype in (QuestionType.MCQ, QuestionType.MSQ):
+        if len(body.options) < 2:
+            raise HTTPException(422, f"{body.type} needs at least two options")
+        correct = [o for o in body.options if o.is_correct]
+        if not correct:
+            raise HTTPException(422, "At least one option must be marked correct")
+        if qtype is QuestionType.MCQ and len(correct) != 1:
+            raise HTTPException(422, "An MCQ must have exactly one correct option")
+
+    if qtype is QuestionType.SHORT and not body.accepted_answers:
+        raise HTTPException(422, "A short-answer question needs at least one accepted answer")
+
+    if qtype is QuestionType.PRACTICAL:
+        if not body.environment_id:
+            raise HTTPException(422, "A practical question needs an environment")
+        if not body.per_candidate_flag and not body.static_answer:
+            raise HTTPException(422, "Set a static answer or enable per-candidate flags")
+
+    if qtype is QuestionType.PROGRAMMING:
+        if not body.language:
+            raise HTTPException(422, "A programming question needs a language")
+        if not body.test_cases:
+            raise HTTPException(422, "A programming question needs at least one test case")
+
+
+def _apply(question: Question, body: QuestionIn) -> None:
+    question.code = body.code.strip()
+    question.type = QuestionType(body.type)
+    question.module = body.module.strip()
+    question.difficulty = Difficulty(body.difficulty)
+    question.title = body.title.strip()
+    question.body_md = body.body_md
+    question.marks = body.marks
+    question.negative_marks = body.negative_marks
+    question.tags = body.tags
+    question.time_limit_seconds = body.time_limit_seconds
+    question.accepted_answers = body.accepted_answers
+    question.case_sensitive = body.case_sensitive
+    question.msq_scoring = MSQScoring(body.msq_scoring)
+    question.environment_id = body.environment_id
+    question.per_candidate_flag = body.per_candidate_flag
+    question.static_answer = body.static_answer
+    question.language = body.language
+    question.starter_code = body.starter_code
+    question.reference_solution = body.reference_solution
+
+    question.options = [
+        QuestionOption(text=o.text, is_correct=o.is_correct, position=i)
+        for i, o in enumerate(body.options)
+    ]
+    question.test_cases = [
+        TestCase(
+            name=t.name or f"Test {i + 1}",
+            stdin=t.stdin,
+            expected_stdout=t.expected_stdout,
+            is_hidden=t.is_hidden,
+            weight=t.weight,
+            position=i,
+        )
+        for i, t in enumerate(body.test_cases)
+    ]
+
+
+@router.get("/questions", response_model=list[QuestionAdminOut])
+def list_questions(
+    module: str | None = None,
+    type: str | None = None,
+    difficulty: str | None = None,
+    search: str | None = None,
+    limit: int = Query(200, le=500),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    stmt = select(Question).options(
+        selectinload(Question.options), selectinload(Question.test_cases)
+    )
+    if module:
+        stmt = stmt.where(Question.module == module)
+    if type:
+        stmt = stmt.where(Question.type == QuestionType(type))
+    if difficulty:
+        stmt = stmt.where(Question.difficulty == Difficulty(difficulty))
+    if search:
+        stmt = stmt.where(Question.title.ilike(f"%{search}%"))
+    return db.scalars(stmt.order_by(Question.id.desc()).limit(limit)).all()
+
+
+@router.post("/questions", response_model=QuestionAdminOut, status_code=status.HTTP_201_CREATED)
+def create_question(
+    body: QuestionIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    _validate(body)
+    if db.scalar(select(Question).where(Question.code == body.code.strip())):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Question code '{body.code}' already exists")
+
+    question = Question(created_by_id=admin.id)
+    _apply(question, body)
+    db.add(question)
+    db.commit()
+    db.refresh(question)
+
+    audit.record(db, actor_id=admin.id, action="question.create", entity="question",
+                 entity_id=question.id, payload={"code": question.code}, ip=client_ip(request))
+    db.commit()
+    return question
+
+
+@router.get("/questions/{question_id}", response_model=QuestionAdminOut)
+def get_question(question_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    return question
+
+
+@router.put("/questions/{question_id}", response_model=QuestionAdminOut)
+def update_question(
+    question_id: int,
+    body: QuestionIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    _validate(body)
+
+    clash = db.scalar(select(Question).where(Question.code == body.code.strip(), Question.id != question_id))
+    if clash:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Question code '{body.code}' already exists")
+
+    _apply(question, body)
+    db.commit()
+    db.refresh(question)
+
+    audit.record(db, actor_id=admin.id, action="question.update", entity="question",
+                 entity_id=question.id, ip=client_ip(request))
+    db.commit()
+    return question
+
+
+@router.delete("/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_question(
+    question_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    audit.record(db, actor_id=admin.id, action="question.delete", entity="question",
+                 entity_id=question.id, payload={"code": question.code}, ip=client_ip(request))
+    db.delete(question)
+    db.commit()
+
+
+# ------------------------------------------------------------ environments -- #
+@router.get("/environments", response_model=list[EnvironmentOut])
+def list_environments(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    return db.scalars(select(QuestionEnvironment).order_by(QuestionEnvironment.name)).all()
+
+
+@router.post("/environments", response_model=EnvironmentOut, status_code=status.HTTP_201_CREATED)
+def create_environment(
+    body: EnvironmentIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    if db.scalar(select(QuestionEnvironment).where(QuestionEnvironment.name == body.name)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "An environment with that name exists")
+    env = QuestionEnvironment(**body.model_dump())
+    db.add(env)
+    db.commit()
+    db.refresh(env)
+    audit.record(db, actor_id=admin.id, action="environment.create", entity="environment",
+                 entity_id=env.id, ip=client_ip(request))
+    db.commit()
+    return env

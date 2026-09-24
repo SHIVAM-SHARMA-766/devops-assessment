@@ -1,0 +1,508 @@
+"""Relational model for the assessment platform.
+
+Shape follows the brief: a reusable question bank, exams that compose questions
+into sections, an attempt per candidate, and an append-only trail of answers,
+events, reviews and audit records.
+"""
+
+from __future__ import annotations
+
+import enum
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(tz=None)
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+# --------------------------------------------------------------------------- #
+# enums
+# --------------------------------------------------------------------------- #
+class Role(str, enum.Enum):
+    ADMIN = "admin"
+    CANDIDATE = "candidate"
+
+
+class QuestionType(str, enum.Enum):
+    MCQ = "mcq"
+    MSQ = "msq"
+    SHORT = "short"
+    PRACTICAL = "practical"
+    PROGRAMMING = "programming"
+
+
+class Difficulty(str, enum.Enum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class MSQScoring(str, enum.Enum):
+    ALL_OR_NOTHING = "all_or_nothing"
+    PARTIAL = "partial"
+
+
+class ExamStatus(str, enum.Enum):
+    DRAFT = "draft"
+    SCHEDULED = "scheduled"
+    LIVE = "live"
+    CLOSED = "closed"
+
+
+class AttemptStatus(str, enum.Enum):
+    IN_PROGRESS = "in_progress"
+    SUBMITTED = "submitted"
+    EXPIRED = "expired"
+    TERMINATED = "terminated"
+
+
+class QuestionState(str, enum.Enum):
+    NOT_VISITED = "not_visited"
+    VISITED = "visited"
+    ANSWERED = "answered"
+    MARKED = "marked"
+    ANSWERED_MARKED = "answered_marked"
+
+
+class JobStatus(str, enum.Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class JobKind(str, enum.Enum):
+    RUN = "run"            # candidate pressed Run: sample tests only
+    GRADE = "grade"        # scoring: every test case
+    SANDBOX_START = "sandbox_start"
+    SANDBOX_RESET = "sandbox_reset"
+
+
+# --------------------------------------------------------------------------- #
+# identity
+# --------------------------------------------------------------------------- #
+class User(Base, TimestampMixin):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[Role] = mapped_column(Enum(Role, native_enum=False), default=Role.CANDIDATE, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(32))
+    external_ref: Mapped[str | None] = mapped_column(String(64))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    attempts: Mapped[list[ExamAttempt]] = relationship(back_populates="user")
+
+
+# --------------------------------------------------------------------------- #
+# question bank
+# --------------------------------------------------------------------------- #
+class QuestionEnvironment(Base, TimestampMixin):
+    """A reusable sandbox definition: image, setup, limits."""
+
+    __tablename__ = "question_environments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    image: Mapped[str] = mapped_column(String(200), nullable=False)
+    setup_script: Mapped[str | None] = mapped_column(Text)
+    network_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cpu_limit: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
+    memory_mb: Mapped[int] = mapped_column(Integer, default=256, nullable=False)
+    pids_limit: Mapped[int] = mapped_column(Integer, default=128, nullable=False)
+    boot_timeout_seconds: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+
+
+class Question(Base, TimestampMixin):
+    __tablename__ = "questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    type: Mapped[QuestionType] = mapped_column(Enum(QuestionType, native_enum=False), nullable=False, index=True)
+    module: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    difficulty: Mapped[Difficulty] = mapped_column(
+        Enum(Difficulty, native_enum=False), default=Difficulty.EASY, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    body_md: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    marks: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    negative_marks: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    time_limit_seconds: Mapped[int | None] = mapped_column(Integer)
+
+    # short answer
+    accepted_answers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    case_sensitive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # msq
+    msq_scoring: Mapped[MSQScoring] = mapped_column(
+        Enum(MSQScoring, native_enum=False), default=MSQScoring.ALL_OR_NOTHING, nullable=False
+    )
+
+    # practical
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("question_environments.id", ondelete="SET NULL"))
+    per_candidate_flag: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    static_answer: Mapped[str | None] = mapped_column(String(255))
+
+    # programming
+    language: Mapped[str | None] = mapped_column(String(32))
+    starter_code: Mapped[str | None] = mapped_column(Text)
+    reference_solution: Mapped[str | None] = mapped_column(Text)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    environment: Mapped[QuestionEnvironment | None] = relationship()
+    options: Mapped[list[QuestionOption]] = relationship(
+        back_populates="question", cascade="all, delete-orphan", order_by="QuestionOption.position"
+    )
+    test_cases: Mapped[list[TestCase]] = relationship(
+        back_populates="question", cascade="all, delete-orphan", order_by="TestCase.position"
+    )
+
+    __table_args__ = (
+        CheckConstraint("marks > 0", name="ck_questions_marks_positive"),
+        CheckConstraint("negative_marks >= 0", name="ck_questions_negative_non_negative"),
+    )
+
+
+class QuestionOption(Base):
+    __tablename__ = "question_options"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    is_correct: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    question: Mapped[Question] = relationship(back_populates="options")
+
+
+class TestCase(Base):
+    __tablename__ = "test_cases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    stdin: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    expected_stdout: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Hidden cases are never returned to the candidate, only the pass/fail count.
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    weight: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    question: Mapped[Question] = relationship(back_populates="test_cases")
+
+
+# --------------------------------------------------------------------------- #
+# exams
+# --------------------------------------------------------------------------- #
+class Exam(Base, TimestampMixin):
+    __tablename__ = "exams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    max_attempts: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    passing_percent: Mapped[float] = mapped_column(Float, default=50.0, nullable=False)
+    status: Mapped[ExamStatus] = mapped_column(
+        Enum(ExamStatus, native_enum=False), default=ExamStatus.DRAFT, nullable=False, index=True
+    )
+
+    shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    allow_navigation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    show_results_to_candidate: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    reveal_correct_answers: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    require_fullscreen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    violation_warn_at: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    violation_flag_at: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    violation_autosubmit_at: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # 0 = never
+
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    sections: Mapped[list[ExamSection]] = relationship(
+        back_populates="exam", cascade="all, delete-orphan", order_by="ExamSection.position"
+    )
+    exam_questions: Mapped[list[ExamQuestion]] = relationship(
+        back_populates="exam", cascade="all, delete-orphan", order_by="ExamQuestion.position"
+    )
+    candidates: Mapped[list[ExamCandidate]] = relationship(back_populates="exam", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        CheckConstraint("duration_minutes > 0", name="ck_exams_duration_positive"),
+        CheckConstraint("max_attempts > 0", name="ck_exams_attempts_positive"),
+    )
+
+
+class ExamSection(Base):
+    __tablename__ = "exam_sections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    exam: Mapped[Exam] = relationship(back_populates="sections")
+
+
+class ExamQuestion(Base):
+    __tablename__ = "exam_questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("exam_sections.id", ondelete="SET NULL"))
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    marks_override: Mapped[float | None] = mapped_column(Float)
+
+    exam: Mapped[Exam] = relationship(back_populates="exam_questions")
+    question: Mapped[Question] = relationship()
+    section: Mapped[ExamSection | None] = relationship()
+
+    __table_args__ = (UniqueConstraint("exam_id", "question_id", name="uq_exam_question"),)
+
+    @property
+    def effective_marks(self) -> float:
+        return self.marks_override if self.marks_override is not None else self.question.marks
+
+
+class ExamCandidate(Base, TimestampMixin):
+    __tablename__ = "exam_candidates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+    exam: Mapped[Exam] = relationship(back_populates="candidates")
+    user: Mapped[User] = relationship()
+
+    __table_args__ = (UniqueConstraint("exam_id", "user_id", name="uq_exam_candidate"),)
+
+
+# --------------------------------------------------------------------------- #
+# attempts
+# --------------------------------------------------------------------------- #
+class ExamAttempt(Base, TimestampMixin):
+    __tablename__ = "exam_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    attempt_no: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    status: Mapped[AttemptStatus] = mapped_column(
+        Enum(AttemptStatus, native_enum=False), default=AttemptStatus.IN_PROGRESS, nullable=False, index=True
+    )
+
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Server authority for the clock. A browser refresh cannot move this.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    auto_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    final_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    max_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    violation_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    flagged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(400))
+
+    exam: Mapped[Exam] = relationship()
+    user: Mapped[User] = relationship(back_populates="attempts")
+    items: Mapped[list[AttemptQuestion]] = relationship(
+        back_populates="attempt", cascade="all, delete-orphan", order_by="AttemptQuestion.position"
+    )
+    answers: Mapped[list[CandidateAnswer]] = relationship(back_populates="attempt", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("exam_id", "user_id", "attempt_no", name="uq_attempt_no"),
+        Index("ix_attempt_status_exam", "exam_id", "status"),
+    )
+
+    @property
+    def percentage(self) -> float:
+        return round((self.final_score / self.max_score) * 100, 2) if self.max_score else 0.0
+
+
+class AttemptQuestion(Base):
+    """The frozen, per-candidate paper: order and per-question UI state."""
+
+    __tablename__ = "attempt_questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    exam_question_id: Mapped[int] = mapped_column(ForeignKey("exam_questions.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[QuestionState] = mapped_column(
+        Enum(QuestionState, native_enum=False), default=QuestionState.NOT_VISITED, nullable=False
+    )
+    # Per-candidate option order, stored so a refresh does not reshuffle.
+    option_order: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    visited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    attempt: Mapped[ExamAttempt] = relationship(back_populates="items")
+    exam_question: Mapped[ExamQuestion] = relationship()
+
+    __table_args__ = (UniqueConstraint("attempt_id", "exam_question_id", name="uq_attempt_question"),)
+
+
+class CandidateAnswer(Base, TimestampMixin):
+    __tablename__ = "candidate_answers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    auto_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    final_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    max_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    is_correct: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    attempt: Mapped[ExamAttempt] = relationship(back_populates="answers")
+    question: Mapped[Question] = relationship()
+    reviews: Mapped[list[ManualReview]] = relationship(back_populates="answer", cascade="all, delete-orphan")
+
+    __table_args__ = (UniqueConstraint("attempt_id", "question_id", name="uq_attempt_answer"),)
+
+
+# --------------------------------------------------------------------------- #
+# execution
+# --------------------------------------------------------------------------- #
+class ExecutionJob(Base, TimestampMixin):
+    __tablename__ = "execution_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int | None] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    kind: Mapped[JobKind] = mapped_column(Enum(JobKind, native_enum=False), nullable=False)
+    status: Mapped[JobStatus] = mapped_column(
+        Enum(JobStatus, native_enum=False), default=JobStatus.QUEUED, nullable=False, index=True
+    )
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
+
+    result: Mapped[ExecutionResult | None] = relationship(
+        back_populates="job", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class ExecutionResult(Base):
+    __tablename__ = "execution_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("execution_jobs.id", ondelete="CASCADE"), unique=True)
+    stdout: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    stderr: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    exit_code: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    timed_out: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    passed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    job: Mapped[ExecutionJob] = relationship(back_populates="result")
+
+
+class SandboxSession(Base, TimestampMixin):
+    __tablename__ = "sandbox_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))
+    container_id: Mapped[str | None] = mapped_column(String(80))
+    container_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    internal_host: Mapped[str | None] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    destroyed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (UniqueConstraint("attempt_id", "question_id", name="uq_sandbox_attempt_question"),)
+
+
+# --------------------------------------------------------------------------- #
+# oversight
+# --------------------------------------------------------------------------- #
+class ExamEvent(Base):
+    __tablename__ = "exam_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ManualReview(Base):
+    """Audit trail for score overrides. Append-only: never updated in place."""
+
+    __tablename__ = "manual_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    answer_id: Mapped[int] = mapped_column(ForeignKey("candidate_answers.id", ondelete="CASCADE"), index=True)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    original_score: Mapped[float] = mapped_column(Float, nullable=False)
+    updated_score: Mapped[float] = mapped_column(Float, nullable=False)
+    comment: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    answer: Mapped[CandidateAnswer] = relationship(back_populates="reviews")
+    reviewer: Mapped[User | None] = relationship()
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    action: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    entity: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    entity_id: Mapped[str | None] = mapped_column(String(64))
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

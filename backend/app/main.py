@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+import websockets
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
+
+from app.api import admin_bank, admin_exams, admin_results, auth, candidate, execution
+from app.config import settings
+from app.core.security import decode_access_token, hash_password
+from app.db import Base, SessionLocal, engine
+from app.models import ExamAttempt, Role, SandboxSession, User
+from app.services import attempts as attempt_svc
+
+log = logging.getLogger("app")
+TERMINAL_PORT = 7681
+
+
+# Any stable arbitrary number; it only has to be the same in every worker.
+BOOTSTRAP_LOCK = 8_140_233
+
+
+def bootstrap() -> None:
+    """Create tables and ensure exactly one bootstrap administrator exists.
+
+    Serialised with a Postgres advisory lock: uvicorn starts several workers
+    and they would otherwise race to CREATE TYPE, which fails noisily.
+    """
+    with engine.connect() as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": BOOTSTRAP_LOCK})
+        try:
+            Base.metadata.create_all(bind=conn)
+            conn.commit()
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": BOOTSTRAP_LOCK})
+            conn.commit()
+
+    db = SessionLocal()
+    try:
+        email = settings.admin_email.lower().strip()
+        existing = db.scalar(select(User).where(func.lower(User.email) == email))
+        if existing is None:
+            db.add(User(
+                email=email, full_name="Administrator",
+                password_hash=hash_password(settings.admin_password), role=Role.ADMIN,
+            ))
+            try:
+                db.commit()
+                log.info("created bootstrap administrator %s", email)
+            except IntegrityError:
+                db.rollback()  # another worker won the race; that is fine
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    bootstrap()
+    yield
+
+
+app = FastAPI(
+    title="DevOps Fresher Assessment Platform",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if settings.cookie_secure:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+API = "/api/v1"
+app.include_router(auth.router, prefix=API)
+app.include_router(admin_bank.router, prefix=API)
+app.include_router(admin_exams.router, prefix=API)
+app.include_router(admin_results.router, prefix=API)
+app.include_router(candidate.router, prefix=API)
+app.include_router(execution.router, prefix=API)
+
+
+@app.get(f"{API}/health")
+def health():
+    db = SessionLocal()
+    try:
+        db.execute(select(1))
+        return {"status": "ok"}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"status": "degraded", "detail": str(exc)}, status_code=503)
+    finally:
+        db.close()
+
+
+@app.websocket(f"{API}/terminal/{{session_id}}")
+async def terminal(ws: WebSocket, session_id: int):
+    """Authenticated proxy between the candidate's browser and ttyd.
+
+    The sandbox publishes no host port. The only way in is through here, and
+    only for the candidate who owns the attempt, while it is still running.
+    """
+    token = ws.cookies.get(settings.cookie_name)
+    claims = decode_access_token(token) if token else None
+    if not claims:
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    db = SessionLocal()
+    try:
+        session = db.get(SandboxSession, session_id)
+        if session is None or session.state != "ready" or not session.internal_host:
+            await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+        attempt = db.get(ExamAttempt, session.attempt_id)
+        if attempt is None or str(attempt.user_id) != claims["sub"]:
+            await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+        if attempt.status.value != "in_progress" or attempt_svc.is_expired(attempt):
+            await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+        upstream_url = f"ws://{session.internal_host}:{TERMINAL_PORT}/ws"
+    finally:
+        db.close()
+
+    await ws.accept(subprotocol="tty")
+
+    try:
+        async with websockets.connect(
+            upstream_url, subprotocols=["tty"], open_timeout=10, max_size=None
+        ) as upstream:
+
+            async def to_upstream():
+                while True:
+                    message = await ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        raise WebSocketDisconnect
+                    data = message.get("bytes")
+                    if data is None and message.get("text") is not None:
+                        data = message["text"]
+                    if data is not None:
+                        await upstream.send(data)
+
+            async def to_client():
+                async for frame in upstream:
+                    if isinstance(frame, bytes):
+                        await ws.send_bytes(frame)
+                    else:
+                        await ws.send_text(frame)
+
+            done, pending = await asyncio.wait(
+                [asyncio.create_task(to_upstream()), asyncio.create_task(to_client())],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+    except (WebSocketDisconnect, ConnectionError, OSError, asyncio.TimeoutError):
+        pass
+    except Exception:  # noqa: BLE001
+        log.exception("terminal proxy failed for session %s", session_id)
+    finally:
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass

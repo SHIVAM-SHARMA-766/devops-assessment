@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Full regression run. Every suite, every time.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+fail=0
+for suite in tests/test_*.py; do
+    python3 "$suite" || fail=1
+done
+echo
+if [ "$fail" -eq 0 ]; then echo "ALL SUITES PASS"; else echo "SOME SUITES FAILED"; fi
+exit $fail

@@ -1,0 +1,90 @@
+# Internal DevOps Fresher Assessment Platform.
+#
+# Candidate code and commands NEVER run in these services. They run in
+# throwaway sandbox containers that the worker creates on the host's Docker
+# daemon, on an isolated network that cannot reach the database or the API.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-assessment}
+      POSTGRES_USER: ${POSTGRES_USER:-assessment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-assessment}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [app-net]
+
+  cache:
+    # Valkey, not Redis: Redis 7.4+ is RSALv2/SSPLv1 and not OSI open source.
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    volumes: [cache-data:/data]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [app-net]
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    environment: &backend-env
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assessment}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-assessment}
+      REDIS_URL: redis://cache:6379/0
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      FLAG_SECRET: ${FLAG_SECRET:?set FLAG_SECRET}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SANDBOX_NETWORK: ${SANDBOX_NETWORK:-assessment_sandbox}
+      SANDBOX_SUBNET: ${SANDBOX_SUBNET:-172.31.0.0/16}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    ports: ["${API_PORT:-8001}:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+      cache: {condition: service_healthy}
+    networks:
+      app-net: {}
+      sandbox-net:
+        # Fixed address so lockdown_network.sh can allow this one source and
+        # deny every other host on the sandbox bridge.
+        ipv4_address: ${API_SANDBOX_IP:-172.31.255.10}
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: python -m app.worker
+    environment: *backend-env
+    # The worker is the ONLY service with Docker access. It creates sandboxes.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      db: {condition: service_healthy}
+      cache: {condition: service_healthy}
+    # Not on sandbox-net: the worker drives Docker through the socket and never
+    # needs to talk to a candidate container over the network.
+    networks: [app-net]
+
+volumes:
+  db-data:
+  cache-data:
+
+networks:
+  app-net:
+    driver: bridge
+  # Sandboxes attach here. internal=true means no route off the host at all.
+  sandbox-net:
+    name: ${SANDBOX_NETWORK:-assessment_sandbox}
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${SANDBOX_SUBNET:-172.31.0.0/16}

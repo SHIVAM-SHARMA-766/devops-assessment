@@ -1,0 +1,319 @@
+"""Attempt lifecycle: building the paper, the clock, scoring, submission."""
+
+from __future__ import annotations
+
+import random
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.models import (
+    AttemptQuestion,
+    AttemptStatus,
+    CandidateAnswer,
+    Exam,
+    ExamAttempt,
+    ExamQuestion,
+    ExamStatus,
+    ExecutionJob,
+    JobKind,
+    JobStatus,
+    Question,
+    QuestionState,
+    QuestionType,
+)
+from app.services import queue
+from app.services.evaluation import evaluate
+
+
+def eval_payload(answer: CandidateAnswer) -> dict:
+    """Payload as the evaluator needs to see it.
+
+    Programming test results live in answer.detail, never in the payload: the
+    payload is what the candidate wrote, and merging results into it would ship
+    hidden-test outcomes back to them on the next page load.
+    """
+    payload = dict(answer.payload or {})
+    results = (answer.detail or {}).get("test_results")
+    if results is not None:
+        payload["test_results"] = results
+    return payload
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    """Postgres may hand back naive datetimes depending on the driver path."""
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def exam_is_open(exam: Exam, at: datetime | None = None) -> tuple[bool, str]:
+    at = at or now()
+    if exam.status is ExamStatus.DRAFT:
+        return False, "This exam has not been published yet"
+    if exam.status is ExamStatus.CLOSED:
+        return False, "This exam is closed"
+    starts, ends = _aware(exam.starts_at), _aware(exam.ends_at)
+    if starts and at < starts:
+        return False, "This exam has not started yet"
+    if ends and at > ends:
+        return False, "This exam window has closed"
+    return True, ""
+
+
+def remaining_seconds(attempt: ExamAttempt, at: datetime | None = None) -> int:
+    at = at or now()
+    expires = _aware(attempt.expires_at)
+    return max(0, int((expires - at).total_seconds()))
+
+
+def is_expired(attempt: ExamAttempt, at: datetime | None = None) -> bool:
+    return remaining_seconds(attempt, at) <= 0
+
+
+def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
+    """Freeze this candidate's question order and option order.
+
+    Frozen on purpose: if the order were computed per request, a refresh would
+    reshuffle the paper under the candidate mid-exam.
+    """
+    links = db.scalars(
+        select(ExamQuestion)
+        .where(ExamQuestion.exam_id == exam.id)
+        .options(selectinload(ExamQuestion.question).selectinload(Question.options))
+        .order_by(ExamQuestion.position, ExamQuestion.id)
+    ).all()
+
+    rng = random.Random(f"{attempt.id}:{exam.id}")
+    grouped: dict[int | None, list[ExamQuestion]] = {}
+    for link in links:
+        grouped.setdefault(link.section_id, []).append(link)
+
+    ordered: list[ExamQuestion] = []
+    for section_id in sorted(grouped, key=lambda s: (s is None, s or 0)):
+        bucket = grouped[section_id]
+        if exam.shuffle_questions:
+            rng.shuffle(bucket)
+        ordered.extend(bucket)
+
+    max_score = 0.0
+    for position, link in enumerate(ordered, start=1):
+        option_ids = [o.id for o in link.question.options]
+        if exam.shuffle_options and option_ids:
+            rng.shuffle(option_ids)
+        db.add(
+            AttemptQuestion(
+                attempt_id=attempt.id,
+                exam_question_id=link.id,
+                position=position,
+                option_order=option_ids,
+            )
+        )
+        max_score += link.effective_marks
+
+    attempt.max_score = max_score
+
+
+def start_attempt(db: Session, exam: Exam, user_id: int, ip: str, ua: str) -> ExamAttempt:
+    previous = db.scalars(
+        select(ExamAttempt)
+        .where(ExamAttempt.exam_id == exam.id, ExamAttempt.user_id == user_id)
+        .order_by(ExamAttempt.attempt_no.desc())
+    ).all()
+
+    live = [a for a in previous if a.status is AttemptStatus.IN_PROGRESS]
+    if live:
+        return live[0]
+
+    if len(previous) >= exam.max_attempts:
+        raise ValueError("You have used all attempts for this exam")
+
+    started = now()
+    expires = started + timedelta(minutes=exam.duration_minutes)
+    # The exam window is a hard ceiling: an attempt started ten minutes before
+    # close gets ten minutes, not the full duration.
+    window_end = _aware(exam.ends_at)
+    if window_end and window_end < expires:
+        expires = window_end
+
+    attempt = ExamAttempt(
+        exam_id=exam.id,
+        user_id=user_id,
+        attempt_no=len(previous) + 1,
+        started_at=started,
+        expires_at=expires,
+        ip=ip,
+        user_agent=(ua or "")[:400],
+    )
+    db.add(attempt)
+    db.flush()
+    build_paper(db, attempt, exam)
+    db.commit()
+    db.refresh(attempt)
+    return attempt
+
+
+def grade_attempt(db: Session, attempt: ExamAttempt) -> None:
+    """Score every question on the paper, including unanswered ones."""
+    items = db.scalars(
+        select(AttemptQuestion)
+        .where(AttemptQuestion.attempt_id == attempt.id)
+        .options(
+            selectinload(AttemptQuestion.exam_question)
+            .selectinload(ExamQuestion.question)
+            .selectinload(Question.options)
+        )
+    ).all()
+
+    answers = {
+        a.question_id: a
+        for a in db.scalars(
+            select(CandidateAnswer).where(CandidateAnswer.attempt_id == attempt.id)
+        ).all()
+    }
+
+    total = 0.0
+    max_total = 0.0
+    for item in items:
+        question = item.exam_question.question
+        marks = item.exam_question.effective_marks
+        max_total += marks
+
+        answer = answers.get(question.id)
+        if answer is None:
+            answer = CandidateAnswer(
+                attempt_id=attempt.id, question_id=question.id, payload={}, max_score=marks
+            )
+            db.add(answer)
+
+        if question.type is QuestionType.PROGRAMMING and not (answer.detail or {}).get("test_results"):
+            # Graded asynchronously by the worker; leave the score alone so the
+            # async result is not overwritten with a zero.
+            answer.max_score = marks
+            continue
+
+        result = evaluate(question, eval_payload(answer), marks, attempt.id)
+        answer.auto_score = result.score
+        answer.max_score = marks
+        answer.is_correct = result.is_correct
+        answer.detail = {**(answer.detail or {}), **result.detail}
+        answer.evaluated_at = now()
+        # A manual review, once written, wins over re-grading.
+        if not answer.reviews:
+            answer.final_score = result.score
+        total += answer.final_score
+
+    attempt.max_score = max_total
+    db.flush()
+    recalculate_total(db, attempt)
+
+
+def recalculate_total(db: Session, attempt: ExamAttempt) -> None:
+    rows = db.scalars(
+        select(CandidateAnswer).where(CandidateAnswer.attempt_id == attempt.id)
+    ).all()
+    attempt.auto_score = round(sum(r.auto_score for r in rows), 3)
+    attempt.final_score = round(sum(r.final_score for r in rows), 3)
+    exam = db.get(Exam, attempt.exam_id)
+    attempt.passed = bool(
+        attempt.max_score and (attempt.final_score / attempt.max_score) * 100 >= exam.passing_percent
+    )
+
+
+def queue_programming_grading(db: Session, attempt: ExamAttempt) -> int:
+    """Run every test case, including hidden ones, for each code answer.
+
+    Asynchronous on purpose: a candidate pressing Submit should not wait for a
+    dozen containers to run.
+    """
+    rows = db.scalars(
+        select(CandidateAnswer)
+        .where(CandidateAnswer.attempt_id == attempt.id)
+        .options(selectinload(CandidateAnswer.question))
+    ).all()
+
+    queued = []
+    for answer in rows:
+        if answer.question.type is not QuestionType.PROGRAMMING:
+            continue
+        code = (answer.payload or {}).get("code") or ""
+        if not code.strip():
+            continue
+        job = ExecutionJob(
+            attempt_id=attempt.id,
+            question_id=answer.question_id,
+            kind=JobKind.GRADE,
+            payload={"code": code,
+                     "language": (answer.payload or {}).get("language")
+                     or answer.question.language or "python"},
+        )
+        db.add(job)
+        queued.append(job)
+
+    if not queued:
+        return 0
+    db.commit()
+    for job in queued:
+        queue.enqueue(job.id)
+    return len(queued)
+
+
+def grading_pending(db: Session, attempt_id: int) -> bool:
+    return db.scalar(
+        select(func.count(ExecutionJob.id)).where(
+            ExecutionJob.attempt_id == attempt_id,
+            ExecutionJob.kind == JobKind.GRADE,
+            ExecutionJob.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]),
+        )
+    ) > 0
+
+
+def submit_attempt(db: Session, attempt: ExamAttempt, status: AttemptStatus) -> None:
+    attempt.status = status
+    attempt.submitted_at = now()
+    grade_attempt(db, attempt)
+    db.commit()
+    queue_programming_grading(db, attempt)
+
+
+def expire_overdue(db: Session) -> int:
+    """Close attempts whose clock ran out. Called by the worker every few seconds."""
+    overdue = db.scalars(
+        select(ExamAttempt).where(
+            ExamAttempt.status == AttemptStatus.IN_PROGRESS,
+            ExamAttempt.expires_at <= now(),
+        )
+    ).all()
+    for attempt in overdue:
+        submit_attempt(db, attempt, AttemptStatus.EXPIRED)
+    return len(overdue)
+
+
+def set_state(item: AttemptQuestion, answered: bool, marked: bool | None) -> None:
+    currently_marked = item.state in (QuestionState.MARKED, QuestionState.ANSWERED_MARKED)
+    marked = currently_marked if marked is None else marked
+    if answered and marked:
+        item.state = QuestionState.ANSWERED_MARKED
+    elif answered:
+        item.state = QuestionState.ANSWERED
+    elif marked:
+        item.state = QuestionState.MARKED
+    else:
+        item.state = QuestionState.VISITED
+
+
+def has_answer(question: Question, payload: dict) -> bool:
+    if not payload:
+        return False
+    if question.type is QuestionType.MCQ:
+        return payload.get("option_id") is not None
+    if question.type is QuestionType.MSQ:
+        return bool(payload.get("option_ids"))
+    if question.type is QuestionType.PROGRAMMING:
+        return bool((payload.get("code") or "").strip())
+    return bool(str(payload.get("text") or "").strip())
