@@ -1,0 +1,441 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api } from "../lib/api";
+import { when } from "../lib/format";
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, Table, useConfirm } from "../components/ui";
+import { useToast } from "../lib/toast";
+
+const STATUS_TONE: Record<string, any> = {
+  draft: "slate", scheduled: "amber", live: "green", closed: "red",
+};
+
+function toLocalInput(iso: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function toIso(local: string) {
+  return local ? new Date(local).toISOString() : null;
+}
+
+export function ExamList() {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const nav = useNavigate();
+
+  const load = () => api.get<any[]>("/admin/exams").then(setRows).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+
+  if (error) return <ErrorState message={error} onRetry={load} />;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold">Exams</h1>
+          <p className="mt-1 text-sm text-slate-500">Create, schedule and monitor assessments.</p>
+        </div>
+        <Button onClick={() => setCreating(true)}>New exam</Button>
+      </div>
+
+      <Card padded={false}>
+        {!rows ? <Loading /> : rows.length === 0 ? (
+          <div className="p-6"><EmptyState title="No exams yet"
+            body="Create an exam, add questions from the bank, assign candidates and publish it."
+            action={<Button onClick={() => setCreating(true)}>New exam</Button>} /></div>
+        ) : (
+          <Table head={<tr><th className="th">Exam</th><th className="th">Status</th><th className="th">Duration</th>
+                          <th className="th">Window</th><th className="th">Pass mark</th><th className="th sr-only">Actions</th></tr>}>
+            {rows.map((e) => (
+              <tr key={e.id} className="hover:bg-slate-50">
+                <td className="td">
+                  <Link to={`/admin/exams/${e.id}`} className="font-medium text-brand-700 hover:underline">{e.title}</Link>
+                  {e.description && <p className="mt-0.5 text-xs text-slate-500">{e.description}</p>}
+                </td>
+                <td className="td"><Badge tone={STATUS_TONE[e.status]}>{e.status}</Badge></td>
+                <td className="td">{e.duration_minutes} min</td>
+                <td className="td text-xs">{e.starts_at ? `${when(e.starts_at)} → ${when(e.ends_at)}` : "Always open"}</td>
+                <td className="td">{e.passing_percent}%</td>
+                <td className="td text-right">
+                  <Button variant="ghost" size="sm" onClick={() => nav(`/admin/exams/${e.id}`)}>Build</Button>
+                  <Button variant="ghost" size="sm" onClick={() => nav(`/admin/exams/${e.id}/monitor`)}>Monitor</Button>
+                  <Button variant="ghost" size="sm" onClick={() => nav(`/admin/exams/${e.id}/results`)}>Results</Button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {creating && <ExamForm onClose={() => setCreating(false)}
+                             onSaved={(id) => { setCreating(false); nav(`/admin/exams/${id}`); }} />}
+    </div>
+  );
+}
+
+function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void; onSaved: (id: number) => void }) {
+  const [form, setForm] = useState<any>({
+    title: exam?.title ?? "", description: exam?.description ?? "",
+    duration_minutes: exam?.duration_minutes ?? 90,
+    starts_at: toLocalInput(exam?.starts_at ?? null), ends_at: toLocalInput(exam?.ends_at ?? null),
+    max_attempts: exam?.max_attempts ?? 1, passing_percent: exam?.passing_percent ?? 50,
+    shuffle_questions: exam?.shuffle_questions ?? true, shuffle_options: exam?.shuffle_options ?? true,
+    allow_navigation: exam?.allow_navigation ?? true,
+    show_results_to_candidate: exam?.show_results_to_candidate ?? true,
+    reveal_correct_answers: exam?.reveal_correct_answers ?? false,
+    require_fullscreen: exam?.require_fullscreen ?? true,
+    violation_warn_at: exam?.violation_warn_at ?? 1,
+    violation_flag_at: exam?.violation_flag_at ?? 3,
+    violation_autosubmit_at: exam?.violation_autosubmit_at ?? 0,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const toast = useToast();
+  const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
+
+  const save = async () => {
+    setBusy(true); setError("");
+    const body = { ...form, starts_at: toIso(form.starts_at), ends_at: toIso(form.ends_at) };
+    try {
+      const saved = exam
+        ? await api.put<any>(`/admin/exams/${exam.id}`, body)
+        : await api.post<any>("/admin/exams", body);
+      toast.success(exam ? "Exam updated" : "Exam created");
+      onSaved(saved.id);
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const toggles: [string, string, string][] = [
+    ["shuffle_questions", "Shuffle questions", "Each candidate gets a different order."],
+    ["shuffle_options", "Shuffle options", "Option order differs per candidate."],
+    ["allow_navigation", "Allow navigation", "Candidates can move between questions."],
+    ["show_results_to_candidate", "Show result to candidate", "Score is visible after submitting."],
+    ["reveal_correct_answers", "Reveal correct answers", "Only enable after hiring is done."],
+    ["require_fullscreen", "Require fullscreen", "Prompt fullscreen when the exam starts."],
+  ];
+
+  return (
+    <Modal open onClose={onClose} wide title={exam ? "Exam settings" : "New exam"}
+           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
+                     <Button onClick={save} loading={busy}>{exam ? "Save" : "Create exam"}</Button></>}>
+      <div className="space-y-5">
+        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        <Field label="Title"><input className="input" value={form.title}
+               onChange={(e) => set({ title: e.target.value })}
+               placeholder="DevOps Fresher Assessment — September 2026" /></Field>
+        <Field label="Description">
+          <textarea className="input min-h-[70px]" value={form.description}
+                    onChange={(e) => set({ description: e.target.value })} />
+        </Field>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Opens at" hint="Leave blank to open immediately once published.">
+            <input className="input" type="datetime-local" value={form.starts_at}
+                   onChange={(e) => set({ starts_at: e.target.value })} />
+          </Field>
+          <Field label="Closes at" hint="An attempt can never run past this.">
+            <input className="input" type="datetime-local" value={form.ends_at}
+                   onChange={(e) => set({ ends_at: e.target.value })} />
+          </Field>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Duration (minutes)">
+            <input className="input" type="number" min={5} max={600} value={form.duration_minutes}
+                   onChange={(e) => set({ duration_minutes: Number(e.target.value) })} />
+          </Field>
+          <Field label="Max attempts">
+            <input className="input" type="number" min={1} max={10} value={form.max_attempts}
+                   onChange={(e) => set({ max_attempts: Number(e.target.value) })} />
+          </Field>
+          <Field label="Passing score (%)">
+            <input className="input" type="number" min={0} max={100} value={form.passing_percent}
+                   onChange={(e) => set({ passing_percent: Number(e.target.value) })} />
+          </Field>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-4">
+          <h4 className="mb-3 text-sm font-semibold">Behaviour</h4>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {toggles.map(([key, label, hint]) => (
+              <label key={key} className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-slate-50">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={form[key]}
+                       onChange={(e) => set({ [key]: e.target.checked })} />
+                <span><span className="block text-sm font-medium text-slate-800">{label}</span>
+                      <span className="text-xs text-slate-500">{hint}</span></span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-4">
+          <h4 className="mb-1 text-sm font-semibold">Violation policy</h4>
+          <p className="mb-3 text-xs text-slate-500">
+            Tab switches and fullscreen exits are counted. A browser cannot reliably
+            prevent switching, so these are signals for a human, not a lock.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Warn at"><input className="input" type="number" min={0} value={form.violation_warn_at}
+                   onChange={(e) => set({ violation_warn_at: Number(e.target.value) })} /></Field>
+            <Field label="Flag at"><input className="input" type="number" min={0} value={form.violation_flag_at}
+                   onChange={(e) => set({ violation_flag_at: Number(e.target.value) })} /></Field>
+            <Field label="Auto-submit at" hint="0 disables.">
+              <input className="input" type="number" min={0} value={form.violation_autosubmit_at}
+                     onChange={(e) => set({ violation_autosubmit_at: Number(e.target.value) })} /></Field>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function ExamBuilder() {
+  const { examId } = useParams();
+  const id = Number(examId);
+  const [exam, setExam] = useState<any>(null);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [candidates, setCandidates] = useState<any[]>([]);
+  const [error, setError] = useState("");
+  const [picker, setPicker] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const toast = useToast();
+  const confirm = useConfirm();
+  const nav = useNavigate();
+
+  const load = async () => {
+    try {
+      const [e, q, c] = await Promise.all([
+        api.get<any>(`/admin/exams/${id}`),
+        api.get<any[]>(`/admin/exams/${id}/questions`),
+        api.get<any[]>(`/admin/exams/${id}/candidates`),
+      ]);
+      setExam(e); setQuestions(q); setCandidates(c);
+    } catch (e: any) { setError(e.message); }
+  };
+  useEffect(() => { load(); }, [id]);
+
+  const publish = async () => {
+    const next = exam.status === "live" ? "closed" : "live";
+    const ok = await confirm({
+      title: next === "live" ? "Publish this exam?" : "Close this exam?",
+      body: next === "live"
+        ? "Assigned candidates will be able to start it inside its window."
+        : "Nobody will be able to start or continue after closing.",
+      confirmLabel: next === "live" ? "Publish" : "Close exam",
+      danger: next === "closed",
+    });
+    if (!ok) return;
+    try {
+      await api.post(`/admin/exams/${id}/status?status_value=${next}`);
+      toast.success(next === "live" ? "Exam published" : "Exam closed");
+      load();
+    } catch (e: any) { toast.error(e.message); }
+  };
+
+  const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
+
+  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (!exam) return <Loading />;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-semibold">{exam.title}</h1>
+            <Badge tone={STATUS_TONE[exam.status]}>{exam.status}</Badge>
+          </div>
+          <p className="mt-1 text-sm text-slate-500">
+            {exam.duration_minutes} minutes · pass at {exam.passing_percent}% ·{" "}
+            {exam.starts_at ? `${when(exam.starts_at)} → ${when(exam.ends_at)}` : "no fixed window"}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => setSettings(true)}>Settings</Button>
+          <Button variant="secondary" onClick={() => nav(`/admin/exams/${id}/monitor`)}>Monitor</Button>
+          <Button variant={exam.status === "live" ? "danger" : "success"} onClick={publish}>
+            {exam.status === "live" ? "Close exam" : "Publish"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="card p-4"><p className="text-sm text-slate-500">Questions</p>
+          <p className="mt-1 text-2xl font-semibold">{questions.length}</p></div>
+        <div className="card p-4"><p className="text-sm text-slate-500">Total marks</p>
+          <p className="mt-1 text-2xl font-semibold">{totalMarks}</p></div>
+        <div className="card p-4"><p className="text-sm text-slate-500">Candidates assigned</p>
+          <p className="mt-1 text-2xl font-semibold">{candidates.length}</p></div>
+      </div>
+
+      <Card title="Questions" subtitle="Order is used as-is unless shuffling is on."
+            actions={<Button size="sm" onClick={() => setPicker(true)}>Add from bank</Button>} padded={false}>
+        {questions.length === 0 ? (
+          <div className="p-6"><EmptyState title="No questions on this exam"
+            body="Add questions from the bank. An exam cannot be published while it is empty." /></div>
+        ) : (
+          <Table head={<tr><th className="th">#</th><th className="th">Question</th><th className="th">Type</th>
+                          <th className="th">Module</th><th className="th">Marks</th><th className="th sr-only">Remove</th></tr>}>
+            {questions.map((q, i) => (
+              <tr key={q.id} className="hover:bg-slate-50">
+                <td className="td text-slate-400">{i + 1}</td>
+                <td className="td"><span className="font-medium">{q.title}</span>
+                    <span className="ml-2 font-mono text-xs text-slate-400">{q.code}</span></td>
+                <td className="td"><Badge tone="slate">{q.type}</Badge></td>
+                <td className="td">{q.module}</td>
+                <td className="td tabular-nums">{q.marks}</td>
+                <td className="td text-right">
+                  <Button variant="ghost" size="sm" className="text-rose-600"
+                          onClick={async () => {
+                            await api.del(`/admin/exams/${id}/questions/${q.id}`);
+                            toast.success("Removed"); load();
+                          }}>Remove</Button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      <Card title="Candidates" subtitle="Only assigned candidates can see or start this exam."
+            actions={<Button size="sm" variant="secondary" onClick={() => setAssigning(true)}>Assign candidates</Button>}
+            padded={false}>
+        {candidates.length === 0 ? (
+          <div className="p-6"><EmptyState title="Nobody assigned yet"
+            body="Assign candidates so the exam appears on their dashboard." /></div>
+        ) : (
+          <Table head={<tr><th className="th">Name</th><th className="th">Email</th><th className="th sr-only">Remove</th></tr>}>
+            {candidates.map((c) => (
+              <tr key={c.id} className="hover:bg-slate-50">
+                <td className="td font-medium">{c.full_name}</td>
+                <td className="td text-slate-500">{c.email}</td>
+                <td className="td text-right">
+                  <Button variant="ghost" size="sm" className="text-rose-600"
+                          onClick={async () => {
+                            await api.del(`/admin/exams/${id}/candidates/${c.id}`);
+                            toast.success("Unassigned"); load();
+                          }}>Remove</Button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {picker && <QuestionPicker examId={id} existing={questions.map((q) => q.question_id)}
+                                 onClose={() => setPicker(false)}
+                                 onAdded={() => { setPicker(false); load(); }} />}
+      {assigning && <CandidatePicker examId={id} existing={candidates.map((c) => c.id)}
+                                     onClose={() => setAssigning(false)}
+                                     onAdded={() => { setAssigning(false); load(); }} />}
+      {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
+                             onSaved={() => { setSettings(false); load(); }} />}
+    </div>
+  );
+}
+
+function QuestionPicker({ examId, existing, onClose, onAdded }: {
+  examId: number; existing: number[]; onClose: () => void; onAdded: () => void;
+}) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  useEffect(() => { api.get<any[]>("/admin/questions").then(setRows).catch(() => setRows([])); }, []);
+
+  const add = async () => {
+    setBusy(true);
+    try {
+      for (const qid of picked) await api.post(`/admin/exams/${examId}/questions`, { question_id: qid });
+      toast.success(`Added ${picked.length} question${picked.length === 1 ? "" : "s"}`);
+      onAdded();
+    } catch (e: any) { toast.error(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const available = (rows ?? []).filter((r) => !existing.includes(r.id));
+
+  return (
+    <Modal open onClose={onClose} wide title="Add questions from the bank"
+           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
+                     <Button onClick={add} loading={busy} disabled={!picked.length}>
+                       Add {picked.length || ""} question{picked.length === 1 ? "" : "s"}</Button></>}>
+      {!rows ? <Loading /> : available.length === 0 ? (
+        <EmptyState title="Nothing left to add" body="Every question in the bank is already on this exam." />
+      ) : (
+        <div className="space-y-1.5">
+          {available.map((q) => (
+            <label key={q.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50">
+              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={picked.includes(q.id)}
+                     onChange={(e) => setPicked(e.target.checked ? [...picked, q.id] : picked.filter((x) => x !== q.id))} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{q.title}</p>
+                <p className="text-xs text-slate-500">{q.module} · {q.difficulty} · {q.marks} marks</p>
+              </div>
+              <Badge tone="slate">{q.type}</Badge>
+            </label>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function CandidatePicker({ examId, existing, onClose, onAdded }: {
+  examId: number; existing: number[]; onClose: () => void; onAdded: () => void;
+}) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  const load = () => api.get<any[]>(`/admin/candidates${search ? `?search=${encodeURIComponent(search)}` : ""}`)
+    .then(setRows).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+
+  const add = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ added: number }>(`/admin/exams/${examId}/candidates`, picked);
+      toast.success(`Assigned ${r.added} candidate${r.added === 1 ? "" : "s"}`);
+      onAdded();
+    } catch (e: any) { toast.error(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const available = (rows ?? []).filter((r) => !existing.includes(r.id));
+
+  return (
+    <Modal open onClose={onClose} title="Assign candidates"
+           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
+                     <Button onClick={add} loading={busy} disabled={!picked.length}>
+                       Assign {picked.length || ""}</Button></>}>
+      <div className="mb-3 flex gap-2">
+        <input className="input" placeholder="Search by name or email" value={search}
+               onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} />
+        <Button variant="secondary" onClick={load}>Search</Button>
+      </div>
+      {!rows ? <Loading /> : available.length === 0 ? (
+        <EmptyState title="No candidates to assign"
+                    body="Candidates appear here once they register, or after you create them." />
+      ) : (
+        <div className="space-y-1.5">
+          {available.map((c) => (
+            <label key={c.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50">
+              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={picked.includes(c.id)}
+                     onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
+              <div><p className="text-sm font-medium">{c.full_name}</p>
+                   <p className="text-xs text-slate-500">{c.email}</p></div>
+            </label>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}

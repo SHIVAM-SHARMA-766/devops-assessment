@@ -1,0 +1,174 @@
+import { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import { api } from "../lib/api";
+import { percent, when } from "../lib/format";
+import { Badge, Button, Card, ErrorState, Field, Loading, Modal, Stat } from "../components/ui";
+import { useToast } from "../lib/toast";
+
+export function AttemptReview() {
+  const { attemptId } = useParams();
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [reviewing, setReviewing] = useState<any | null>(null);
+  const toast = useToast();
+
+  const load = () => api.get<any>(`/admin/attempts/${attemptId}`).then(setData)
+    .catch((e) => setError(e.message));
+  useEffect(() => { load(); }, [attemptId]);
+
+  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (!data) return <Loading label="Loading submission" />;
+
+  const a = data.attempt;
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-semibold">{a.candidate.name}</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          {a.candidate.email} · started {when(a.started_at)} · submitted {when(a.submitted_at)}
+          {a.ip && ` · ${a.ip}`}
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Final score" value={`${a.final_score} / ${a.max_score}`} />
+        <Stat label="Automatic score" value={a.auto_score}
+              hint={a.final_score !== a.auto_score ? "manually adjusted" : undefined} />
+        <Stat label="Percentage" value={percent(a.percentage)} tone={a.passed ? "green" : "red"} />
+        <Stat label="Violations" value={a.violation_count} tone={a.flagged ? "red" : "slate"}
+              hint={a.flagged ? "flagged for review" : undefined} />
+      </div>
+
+      <Card title="Answers" subtitle="Override any score. Every change is recorded." padded={false}>
+        <div className="divide-y divide-slate-100">
+          {data.answers.map((ans: any) => (
+            <div key={ans.answer_id} className="p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-400">Q{ans.position}</span>
+                    <h3 className="text-sm font-semibold text-slate-900">{ans.title}</h3>
+                    <Badge tone="slate">{ans.type}</Badge>
+                    <Badge tone="blue">{ans.module}</Badge>
+                    {ans.is_correct
+                      ? <Badge tone="green">correct</Badge>
+                      : <Badge tone="red">incorrect</Badge>}
+                    {ans.reviews.length > 0 && <Badge tone="amber">reviewed</Badge>}
+                  </div>
+
+                  <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                    <div>
+                      <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Candidate answer</dt>
+                      <dd className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-slate-800">
+                        {ans.given || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Expected</dt>
+                      <dd className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-emerald-50 px-3 py-2 font-mono text-xs text-emerald-900">
+                        {ans.expected || "—"}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {ans.detail?.test_results && (
+                    <p className="mt-2 text-xs text-slate-500">
+                      Tests passed: {ans.detail.passed ?? 0} of {ans.detail.total ?? ans.detail.test_results.length}
+                    </p>
+                  )}
+
+                  {ans.reviews.map((r: any, i: number) => (
+                    <p key={i} className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <strong>{r.reviewer ?? "Unknown"}</strong> changed {r.original_score} → {r.updated_score}
+                      {r.comment && <> — “{r.comment}”</>} <span className="text-amber-700">({when(r.created_at)})</span>
+                    </p>
+                  ))}
+                </div>
+
+                <div className="shrink-0 text-right">
+                  <p className="text-2xl font-semibold tabular-nums">
+                    {ans.final_score}<span className="text-base text-slate-400"> / {ans.max_score}</span>
+                  </p>
+                  {ans.final_score !== ans.auto_score && (
+                    <p className="text-xs text-slate-400">auto: {ans.auto_score}</p>
+                  )}
+                  <Button variant="secondary" size="sm" className="mt-2" onClick={() => setReviewing(ans)}>
+                    Re-evaluate
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Activity" subtitle="Events recorded during the attempt." padded={false}>
+        {data.events.length === 0 ? (
+          <p className="p-5 text-sm text-slate-500">No events recorded.</p>
+        ) : (
+          <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+            {data.events.map((e: any, i: number) => (
+              <li key={i} className="flex items-center justify-between px-5 py-2.5 text-sm">
+                <Badge tone={["TAB_SWITCH", "FULLSCREEN_EXIT", "WINDOW_BLUR"].includes(e.type) ? "amber" : "slate"}>
+                  {e.type}
+                </Badge>
+                <span className="text-xs text-slate-500">{when(e.created_at)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {reviewing && (
+        <ReviewDialog answer={reviewing} onClose={() => setReviewing(null)}
+                      onSaved={() => { setReviewing(null); load(); toast.success("Score updated"); }} />
+      )}
+    </div>
+  );
+}
+
+function ReviewDialog({ answer, onClose, onSaved }: { answer: any; onClose: () => void; onSaved: () => void }) {
+  const [score, setScore] = useState(String(answer.final_score));
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = async () => {
+    if (!comment.trim()) { setError("A reason is required — this is an audit record."); return; }
+    setBusy(true); setError("");
+    try {
+      await api.post(`/admin/answers/${answer.answer_id}/review`,
+                     { updated_score: Number(score), comment: comment.trim() });
+      onSaved();
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Re-evaluate answer"
+           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
+                     <Button onClick={save} loading={busy}>Save override</Button></>}>
+      <div className="space-y-4">
+        <div className="rounded-lg bg-slate-50 p-3 text-sm">
+          <p className="font-medium text-slate-800">{answer.title}</p>
+          <p className="mt-1 font-mono text-xs text-slate-600">Answered: {answer.given}</p>
+          <p className="mt-0.5 font-mono text-xs text-emerald-700">Expected: {answer.expected}</p>
+          <p className="mt-2 text-xs text-slate-500">
+            Automatic score {answer.auto_score} of {answer.max_score}
+          </p>
+        </div>
+        <Field label={`New score (0 – ${answer.max_score})`}>
+          <input className="input" type="number" min={0} max={answer.max_score} step={0.5}
+                 value={score} onChange={(e) => setScore(e.target.value)} />
+        </Field>
+        <Field label="Reason" hint="Stored against your name, permanently.">
+          <textarea className="input min-h-[80px]" value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="e.g. Spelling slip; the answer is clearly correct." />
+        </Field>
+        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+      </div>
+    </Modal>
+  );
+}

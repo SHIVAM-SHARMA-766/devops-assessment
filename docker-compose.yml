@@ -73,6 +73,13 @@ services:
     # needs to talk to a candidate container over the network.
     networks: [app-net]
 
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["${WEB_PORT:-3000}:80"]
+    depends_on: [api]
+    networks: [app-net]
+
 volumes:
   db-data:
   cache-data:

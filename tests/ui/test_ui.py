@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+import os, sys, time, uuid
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))
+import driver as drv
+from client import Api, admin
+from runner import check, section, run
+import fixtures as fx
+from selenium.webdriver.common.by import By
+
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@example.com")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "AdminPass12345")
+
+
+def main():
+    """Browser: admin console and the candidate exam, end to end"""
+    # Seed via the API so the UI test exercises the UI, not data entry.
+    a = admin()
+    ids = fx.make_questions(a)
+    prac_q, _ = fx.make_practical(a)
+    exam_id = fx.make_exam(a, [ids["mcq"], ids["msq"], ids["short"], prac_q, ids["programming"]])
+    email = f"{fx.unique('uicand')}@example.com"
+    r = a.post("/admin/candidates", params={
+        "email": email, "full_name": "UI Candidate", "password": "CandPass12345"})
+    uid = r.json()["id"]
+    fx.assign(a, exam_id, [uid])
+    fx.publish(a, exam_id)
+
+    d = drv.browser()
+    try:
+        section("admin console")
+        drv.login(d, ADMIN_EMAIL, ADMIN_PASSWORD)
+        drv.wait_text(d, "Dashboard")
+        check("admin lands on the dashboard", "/admin" in d.current_url, True)
+        drv.shot(d, "ui-admin-dashboard")
+
+        d.get(f"{drv.BASE}/admin/questions")
+        drv.wait_text(d, "Question bank")
+        drv.wait_rows(d, 1)
+        check("question bank lists questions",
+              len(d.find_elements(By.CSS_SELECTOR, "tbody tr")) > 0, True)
+        drv.shot(d, "ui-admin-questions")
+
+        drv.click_text(d, "New question")
+        drv.wait_text(d, "New question")
+        check("the question editor opens as a modal",
+              len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 1)
+        drv.shot(d, "ui-admin-question-editor")
+        drv.click_text(d, "Cancel")
+        time.sleep(0.5)
+
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}")
+        drv.wait_text(d, "Questions")
+        drv.wait_rows(d, 5)
+        check("exam builder shows the paper",
+              len(d.find_elements(By.CSS_SELECTOR, "tbody tr")) >= 5, True)
+        drv.shot(d, "ui-admin-exam-builder")
+
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")
+        drv.wait_text(d, "Live monitor")
+        drv.wait_rows(d, 1)
+        check("monitor shows the assigned candidate", email in d.page_source, True)
+        drv.shot(d, "ui-admin-monitor")
+
+        section("candidate exam")
+        c = drv.browser()
+        try:
+            drv.login(c, email, "CandPass12345")
+            drv.wait_text(c, "Your assessments")
+            check("candidate sees the assigned exam", "DevOps Fresher" in c.page_source, True)
+            drv.shot(c, "ui-candidate-home")
+
+            drv.click_text(c, "Start exam")
+            drv.wait_text(c, "Question 1", timeout=30)
+            check("exam runner opens", "/attempts/" in c.current_url, True)
+            check("the timer is visible", "Time left" in c.page_source, True)
+            check("the question palette is rendered",
+                  len(c.find_elements(By.CSS_SELECTOR, "aside button")) >= 5, True)
+            drv.shot(c, "ui-candidate-exam")
+
+            # The paper is shuffled per candidate, so walk it by the palette
+            # rather than assuming any particular order.
+            def goto(i):
+                buttons = c.find_elements(By.CSS_SELECTOR, "aside button")
+                c.execute_script("arguments[0].click()", buttons[i])
+                time.sleep(1.0)
+
+            total = len(c.find_elements(By.CSS_SELECTOR, "aside button"))
+            answered = False
+            for i in range(total):
+                goto(i)
+                radios = c.find_elements(By.CSS_SELECTOR, "input[type=radio], input[type=checkbox]")
+                if radios:
+                    c.execute_script("arguments[0].click()", radios[0])
+                    answered = True
+                    break
+            time.sleep(2.0)
+            check("an answer can be given and autosaves", answered, True)
+            check("progress updates in the header", "1 of 5 answered" in c.page_source, True)
+            drv.shot(c, "ui-candidate-answered")
+
+            found_lab = False
+            for i in range(total):
+                goto(i)
+                if "Start environment" in c.page_source:
+                    found_lab = True
+                    break
+            check("the practical question offers a terminal", found_lab, True)
+            if found_lab:
+                drv.click_text(c, "Start environment")
+                for _ in range(45):
+                    if "candidate@lab" in c.page_source:
+                        break
+                    time.sleep(2)
+                check("the browser terminal connects", "candidate@lab" in c.page_source, True)
+                time.sleep(2)
+                drv.shot(c, "ui-candidate-terminal")
+
+            found_code = False
+            for i in range(total):
+                goto(i)
+                if "Run sample tests" in c.page_source:
+                    found_code = True
+                    break
+            check("the programming question shows an editor", found_code, True)
+            if found_code:
+                editor = c.find_elements(By.CSS_SELECTOR, ".cm-content")
+                check("the code editor is interactive", len(editor) > 0, True)
+                if editor:
+                    editor[0].click()
+                    editor[0].send_keys("print(4)")
+                    time.sleep(1.5)
+                drv.shot(c, "ui-candidate-code")
+
+            drv.click_text(c, "Submit exam")
+            drv.wait_text(c, "Submit your exam?")
+            check("submitting asks for confirmation", "cannot go back" in c.page_source, True)
+            drv.shot(c, "ui-candidate-confirm")
+            # Scope to the dialog: the header has a button with the same label.
+            c.find_element(By.XPATH,
+                "//div[@role='dialog']//button[contains(., 'Submit exam')]").click()
+            drv.wait_text(c, "Exam submitted", timeout=40)
+            check("the result page appears", "Percentage" in c.page_source, True)
+            drv.shot(c, "ui-candidate-result")
+        finally:
+            c.quit()
+
+        section("admin sees the submission")
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}/results")
+        drv.wait_text(d, "Results", timeout=25)
+        drv.wait_rows(d, 1)
+        check("the submission appears in results", email in d.page_source, True)
+        drv.shot(d, "ui-admin-results")
+
+        review = d.find_elements(By.XPATH, "//button[contains(., 'Review')]")
+        check("a review button is offered", len(review) > 0, True)
+        if review:
+            review[0].click()
+            drv.wait_text(d, "Answers", timeout=25)
+            check("the review page shows candidate answers", "Candidate answer" in d.page_source, True)
+            check("the review page shows expected answers", "Expected" in d.page_source, True)
+            drv.shot(d, "ui-admin-review")
+
+        section("route protection in the browser")
+        c2 = drv.browser()
+        try:
+            drv.login(c2, email, "CandPass12345")
+            c2.get(f"{drv.BASE}/admin/questions")
+            time.sleep(2)
+            check("a candidate is bounced off admin routes",
+                  "/admin" not in c2.current_url, True)
+        finally:
+            c2.quit()
+    finally:
+        d.quit()
+    a.close()
+
+
+if __name__ == "__main__":
+    sys.exit(run(main))

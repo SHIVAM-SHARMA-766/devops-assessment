@@ -1,0 +1,80 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import "./index.css";
+
+import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { LoginPage, RegisterPage } from "./auth/AuthPages";
+import { Layout } from "./components/Layout";
+import { ConfirmProvider, Loading } from "./components/ui";
+import { ToastProvider } from "./lib/toast";
+
+import { AdminDashboard, AuditLog, Candidates, Results } from "./admin/Results";
+import { ExamBuilder, ExamList } from "./admin/Exams";
+import { Monitor } from "./admin/Monitor";
+import { QuestionBank } from "./admin/QuestionBank";
+import { AttemptReview } from "./admin/Review";
+import { CandidateHome, CandidateResult } from "./candidate/CandidatePages";
+import { ExamRunner } from "./candidate/ExamRunner";
+
+function Guard({ role, children }: { role?: "admin" | "candidate"; children: React.ReactNode }) {
+  const { user, ready } = useAuth();
+  const loc = useLocation();
+  if (!ready) return <Loading label="Checking your session" />;
+  if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+  // The server enforces this too; this only avoids showing a page that would 403.
+  if (role && user.role !== role) {
+    return <Navigate to={user.role === "admin" ? "/admin" : "/exams"} replace />;
+  }
+  return <>{children}</>;
+}
+
+function Home() {
+  const { user, ready } = useAuth();
+  if (!ready) return <Loading />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={user.role === "admin" ? "/admin" : "/exams"} replace />;
+}
+
+function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+
+      {/* The exam runner is full-screen: no app chrome to distract or click away. */}
+      <Route path="/attempts/:attemptId" element={<Guard role="candidate"><ExamRunner /></Guard>} />
+
+      <Route element={<Guard><Layout /></Guard>}>
+        <Route path="/exams" element={<Guard role="candidate"><CandidateHome /></Guard>} />
+        <Route path="/attempts/:attemptId/result"
+               element={<Guard role="candidate"><CandidateResult /></Guard>} />
+
+        <Route path="/admin" element={<Guard role="admin"><AdminDashboard /></Guard>} />
+        <Route path="/admin/exams" element={<Guard role="admin"><ExamList /></Guard>} />
+        <Route path="/admin/exams/:examId" element={<Guard role="admin"><ExamBuilder /></Guard>} />
+        <Route path="/admin/exams/:examId/monitor" element={<Guard role="admin"><Monitor /></Guard>} />
+        <Route path="/admin/exams/:examId/results" element={<Guard role="admin"><Results /></Guard>} />
+        <Route path="/admin/attempts/:attemptId" element={<Guard role="admin"><AttemptReview /></Guard>} />
+        <Route path="/admin/questions" element={<Guard role="admin"><QuestionBank /></Guard>} />
+        <Route path="/admin/candidates" element={<Guard role="admin"><Candidates /></Guard>} />
+        <Route path="/admin/audit" element={<Guard role="admin"><AuditLog /></Guard>} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <BrowserRouter>
+      <ToastProvider>
+        <ConfirmProvider>
+          <AuthProvider><App /></AuthProvider>
+        </ConfirmProvider>
+      </ToastProvider>
+    </BrowserRouter>
+  </React.StrictMode>
+);

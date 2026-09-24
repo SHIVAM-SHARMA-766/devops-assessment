@@ -1,0 +1,97 @@
+# DevOps Fresher Assessment Platform
+
+Internal hiring assessment platform. Multiple-choice and short-answer questions,
+hands-on Linux tasks in a real browser terminal, and programming questions whose
+code actually runs against test cases — all scored automatically, with human
+override where it matters.
+
+Every component is free and open source.
+
+**[SETUP.md](SETUP.md) is the step-by-step guide.** Start there.
+
+## What it does
+
+**Administrators** build a reusable question bank across the DevOps syllabus,
+compose exams from it with sections and scheduling, assign candidates, watch the
+exam live, review every submitted answer, override any score with a recorded
+reason, and export results.
+
+**Candidates** register, see their assigned exams, start one inside its window,
+answer five kinds of question, get a real Linux shell for practical tasks, run
+code against sample tests, and submit — with everything autosaving as they work.
+
+## Question types
+
+| Type | How it is scored |
+|---|---|
+| MCQ | One correct option |
+| MSQ | Set comparison, all-or-nothing or partial credit |
+| Short answer | Normalised comparison against accepted answers |
+| Practical | A per-candidate flag planted in an isolated Linux container |
+| Programming | Python or Bash run against visible and hidden test cases |
+
+## The parts that matter
+
+**The clock belongs to the server.** `expires_at` is written once when the
+attempt starts. Refreshing, reopening in a new browser or clearing storage
+changes nothing, and a sweeper closes and grades attempts whose time has run out.
+
+**Per-candidate flags.** A practical answer is
+`HMAC(FLAG_SECRET, "attempt:question")`, so two candidates solving the same task
+submit different strings. A leaked flag scores nothing and identifies whose
+attempt it came from. The flag is never stored and never sent to the browser.
+
+**Candidate code never runs on the application server.** The API has no Docker
+access at all. It writes a job row; a separate worker owns the Docker socket and
+runs the code in a throwaway container with no network, a read-only root
+filesystem, an unprivileged user, every capability dropped, and memory, CPU, PID
+and wall-clock limits.
+
+**Terminals are proxied, not exposed.** A lab container publishes no host port.
+The only route in is an authenticated WebSocket through the API, which checks
+that the attempt belongs to the person asking and is still running.
+
+**Overrides are append-only.** Changing a score writes a new review row holding
+the previous score, the new score, the reviewer and the reason. The automatic
+score is never overwritten, so you can always see what the machine decided.
+
+## Verified
+
+179 checks across seven suites, run against the live stack:
+
+| Suite | Checks | Covers |
+|---|---|---|
+| `test_auth_rbac` | 19 | registration, login, RBAC, CSRF, privilege escalation, session revocation |
+| `test_exam_flow` | 41 | authoring validation, scheduling, attempts, navigation states, autosave, evaluation |
+| `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
+| `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
+| `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
+| `test_timer` | 10 | clock authority, window capping, auto-expiry |
+| `tests/ui/test_ui` | 22 | the whole thing driven in a real Chromium |
+
+```bash
+./tests/run_all.sh          # everything, including the browser suite
+SKIP_UI=1 ./tests/run_all.sh
+```
+
+The containment checks are adversarial: they run code that tries to read
+`/etc/shadow`, open a socket to the internet, write to the root filesystem and
+reach the database, and assert that each one fails.
+
+## Stack
+
+| Layer | Choice | Licence |
+|---|---|---|
+| API | FastAPI, SQLAlchemy 2, Pydantic | MIT / BSD |
+| Database | PostgreSQL 16 | PostgreSQL |
+| Cache & queue | Valkey 8 | BSD-3 |
+| Frontend | React 18, Vite, Tailwind, xterm.js, CodeMirror 6 | MIT |
+| Sandbox | Docker, ttyd, Debian | Apache-2.0 / MIT |
+
+Valkey rather than Redis on purpose: Redis 7.4+ ships under RSALv2/SSPLv1,
+neither of which is OSI-approved.
+
+## Documents
+
+- **[SETUP.md](SETUP.md)** — installing, running, seeding, troubleshooting
+- [ARCHITECTURE.md](ARCHITECTURE.md) — how the parts fit, the data model, the isolation model
