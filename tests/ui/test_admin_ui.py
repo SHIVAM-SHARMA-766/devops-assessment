@@ -151,14 +151,23 @@ def main():
               "Second largest" in d.page_source, False)
         drv.shot(d, "admin-review-queue")
 
+        check("identical answers are grouped into one decision",
+              "identical answers grouped" in d.page_source, True)
+        check("names are hidden while reviewing",
+              email in d.page_source, False)
+
         section("bulk decision")
-        d.find_element(By.XPATH, "//input[@type='checkbox']").click()
+        # Accept marks the group up; nothing is written until Apply, and Apply
+        # still demands a reason.
+        d.find_element(By.XPATH, "//button[contains(., 'Accept')]").click()
         time.sleep(0.4)
-        drv.click_text(d, "Mark")
+        check("nothing is applied until it is applied",
+              "Apply 1 decision" in d.page_source, True)
+        drv.click_text(d, "Apply 1 decision")
         drv.wait_text(d, "Reason", timeout=15)
         check("a reason is demanded", "Reason" in d.page_source, True)
         d.find_element(By.CSS_SELECTOR, "[role=dialog] textarea").send_keys("Spelling slip.")
-        dialog_button(d, "Apply to all").click()
+        dialog_button(d, "Apply").click()
         time.sleep(3)
         check("the queue empties after the decision",
               "Nothing to review" in d.page_source, True)

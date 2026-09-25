@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-import os, sys, time, uuid
+import os, re, sys, time, uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))
 import driver as drv
+
+# Question tiles in the runner's navigator, as opposed to its filter chips.
+TILES = "aside button[aria-label^='Question ']"
 from client import Api, admin
 from runner import check, section, run
 import fixtures as fx
@@ -56,7 +59,12 @@ def main():
               len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 0)
 
         d.get(f"{drv.BASE}/admin/exams/{exam_id}")
-        drv.wait_text(d, "Questions")
+        # The builder opens on Overview, which says what is left before
+        # publishing; the paper itself is a tab along.
+        drv.wait_text(d, "Ready to publish?")
+        check("the builder opens on what is still missing",
+              "Ready to publish?" in d.page_source, True)
+        drv.click_text(d, "Questions")
         drv.wait_rows(d, 5)
         check("exam builder shows the paper",
               len(d.find_elements(By.CSS_SELECTOR, "tbody tr")) >= 5, True)
@@ -65,50 +73,60 @@ def main():
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")
         # "Live monitor" is in the header and renders before the fetch resolves,
         # so wait for something that only exists once the data has arrived.
-        drv.wait_text(d, "Assigned", timeout=25)
+        drv.wait_text(d, "Needs attention", timeout=25)
         # Nobody has registered yet, so the table is legitimately empty here.
         # The candidate is checked for after they register, further down.
-        check("monitor loads with its summary", "Assigned" in d.page_source, True)
+        check("monitor leads with who needs a human",
+              "Needs attention" in d.page_source, True)
+        check("monitor counts what is happening",
+              all(t in d.page_source for t in
+                  ["in progress", "submitted", "not started", "flagged"]), True)
         check("registration is shown as open on the exam page", True, True)
 
         section("candidate exam")
         c = drv.browser()
         try:
             drv.login(c, email, "CandPass12345", fx.exam_code(a, exam_id))
-            drv.wait_text(c, "Instructions and rules", timeout=25)
+            drv.wait_text(c, "How this exam works", timeout=25)
             check("signing in lands on the instructions for that exam",
                   "/instructions" in c.current_url, True)
             check("the exam is named", "DevOps Fresher" in c.page_source, True)
             drv.shot(c, "ui-candidate-home")
             c.find_element(By.XPATH,
-                "//label[contains(., 'I have read and understood')]//input").click()
+                "//label[contains(., \"I've read the rules\")]//input").click()
             time.sleep(0.4)
             drv.click_text(c, "Start exam")
             drv.wait_text(c, "Question 1", timeout=30)
             check("exam runner opens", "/attempts/" in c.current_url, True)
-            check("the timer is visible", "Time left" in c.page_source, True)
-            check("the question palette is rendered",
-                  len(c.find_elements(By.CSS_SELECTOR, "aside button")) >= 5, True)
+            check("the timer is visible",
+                  bool(re.search(r"(\d+ min|\d+:\d\d) left",
+                                 c.find_element(By.TAG_NAME, "body").text)), True)
+            check("the question navigator is rendered",
+                  len(c.find_elements(By.CSS_SELECTOR, TILES)) >= 5, True)
             check("question text renders as formatted markdown, not raw",
                   "```" not in c.page_source, True)
-            check("the palette separates theory from practical",
-                  "Part A" in c.page_source and "Part B" in c.page_source, True)
+            check("the runner separates theory from practical",
+                  "Part 1" in c.page_source and "Part 2" in c.page_source, True)
+            check("it names which part the candidate is in",
+                  "Theory" in c.page_source and "Practical" in c.page_source, True)
             drv.shot(c, "ui-candidate-exam")
 
             # The paper is shuffled per candidate, so walk it by the palette
             # rather than assuming any particular order. A coding question has
             # no sidebar — it uses the full width — so fall back to the modal.
             def goto(i):
-                buttons = c.find_elements(By.CSS_SELECTOR, "aside button")
-                if len(buttons) <= i:
-                    drv.click_text(c, "All questions")
-                    time.sleep(0.8)
-                    buttons = c.find_elements(By.CSS_SELECTOR, "[role=dialog] button")
-                    buttons = [b for b in buttons if b.text.strip().isdigit()]
+                buttons = c.find_elements(By.CSS_SELECTOR, TILES)
                 c.execute_script("arguments[0].click()", buttons[i])
                 time.sleep(1.0)
+                # Part 2 is locked until the candidate chooses to enter it, so
+                # reaching a practical question means passing that gate.
+                gate = c.find_elements(By.XPATH,
+                    "//div[@role='dialog']//button[contains(., 'Start Part 2')]")
+                if gate:
+                    gate[0].click()
+                    time.sleep(1.2)
 
-            total = len(c.find_elements(By.CSS_SELECTOR, "aside button"))
+            total = len(c.find_elements(By.CSS_SELECTOR, TILES))
             answered = False
             for i in range(total):
                 goto(i)
@@ -119,7 +137,7 @@ def main():
                     break
             time.sleep(2.0)
             check("an answer can be given and autosaves", answered, True)
-            check("progress updates in the header", "1 of 5 answered" in c.page_source, True)
+            check("progress updates in the header", "Questions 1/5" in c.page_source, True)
             drv.shot(c, "ui-candidate-answered")
 
             found_lab = False
@@ -163,7 +181,10 @@ def main():
 
             drv.click_text(c, "Submit exam")
             drv.wait_text(c, "Submit your exam?")
-            check("submitting asks for confirmation", "cannot go back" in c.page_source, True)
+            check("submitting asks for confirmation",
+                  "can't change anything" in c.page_source, True)
+            check("it counts what is answered and what is not",
+                  all(w in c.page_source for w in ["answered", "unanswered", "marked"]), True)
             drv.shot(c, "ui-candidate-confirm")
             # Scope to the dialog: the header has a button with the same label.
             c.find_element(By.XPATH,
@@ -199,7 +220,7 @@ def main():
 
         section("admin sees the candidate and the submission")
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")
-        drv.wait_text(d, "Live monitor")
+        drv.wait_text(d, "Needs attention", timeout=25)
         drv.wait_rows(d, 1)
         check("the candidate appears on the monitor", email in d.page_source, True)
         drv.shot(d, "ui-admin-monitor")

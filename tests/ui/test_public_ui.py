@@ -79,7 +79,7 @@ def main():
         drv.click_text(d, "Sign in")
 
         section("login lands straight on the instructions")
-        drv.wait_text(d, "Instructions and rules", timeout=25)
+        drv.wait_text(d, "How this exam works", timeout=25)
         check("no dashboard in between", "/instructions" in d.current_url, True)
         check("rules are shown", "The timer runs on our server" in d.page_source, True)
         check("the lockout rule is explained",
@@ -92,7 +92,7 @@ def main():
               start.get_attribute("disabled") is not None, True)
         drv.shot(d, "public-instructions")
 
-        d.find_element(By.XPATH, "//label[contains(., 'I have read and understood')]//input").click()
+        d.find_element(By.XPATH, "//label[contains(., \"I've read the rules\")]//input").click()
         time.sleep(0.5)
         start = d.find_element(By.XPATH, "//button[contains(., 'Start exam')]")
         check("ticking the box enables start",
@@ -134,13 +134,13 @@ def main():
         field(d2, "Email or candidate ID").send_keys(early_email)
         d2.find_element(By.CSS_SELECTOR, "input[type=password]").send_keys("EarlyPass123")
         drv.click_text(d2, "Sign in")
-        drv.wait_text(d2, "Instructions and rules", timeout=25)
+        drv.wait_text(d2, "How this exam works", timeout=25)
 
-        check("a countdown is shown", "The exam opens in" in d2.page_source, True)
+        check("a countdown is shown", "Your exam opens in" in d2.page_source, True)
         wait = re.search(r"\d+[dhm] \d+[hms]", d2.find_element(By.TAG_NAME, "body").text)
         check("the countdown is unambiguous about its units", bool(wait), True)
         check("it also names the opening time", "Opens at" in d2.page_source, True)
-        d2.find_element(By.XPATH, "//label[contains(., 'I have read and understood')]//input").click()
+        d2.find_element(By.XPATH, "//label[contains(., \"I've read the rules\")]//input").click()
         time.sleep(0.5)
         start = d2.find_element(By.XPATH, "//button[contains(., 'Start exam')]")
         check("start stays disabled before the window opens",

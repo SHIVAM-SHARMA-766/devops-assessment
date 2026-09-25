@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { clock } from "../lib/format";
 import { PageHeader } from "../components/Layout";
-import { Badge, Button, Card, ErrorState, Loading, ProgressBar, Stat, Table } from "../components/ui";
+import { Badge, Button, Card, ErrorState, Icon, Loading, ProgressBar, Table } from "../components/ui";
 
 const STATUS: Record<string, { tone: any; label: string }> = {
   not_started: { tone: "slate", label: "Not started" },
@@ -13,11 +13,19 @@ const STATUS: Record<string, { tone: any; label: string }> = {
   terminated: { tone: "red", label: "Terminated" },
 };
 
+/** Minutes, not a ticking clock: this is read at a glance, from a distance. */
+function short(seconds: number | null): string {
+  if (seconds == null) return "—";
+  if (seconds >= 600) return `${Math.ceil(seconds / 60)} m`;
+  return clock(seconds);
+}
+
 export function Monitor() {
   const { examId } = useParams();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const [live, setLive] = useState(true);
+  const [wall, setWall] = useState(false);
   const nav = useNavigate();
   const timer = useRef<number>();
 
@@ -34,16 +42,84 @@ export function Monitor() {
     return () => window.clearInterval(timer.current);
   }, [examId, live]);
 
+  /**
+   * Who needs a human, and why.
+   *
+   * Violations are the obvious case, but they are not the only thing that goes
+   * wrong in an exam hall — a laptop that dropped off the network and a
+   * candidate who has not touched a question in twelve minutes are both worth
+   * walking over for, and neither shows up as a flag.
+   */
+  const attention = useMemo(() => {
+    const rows: { id: number; name: string; why: string; tone: string; attemptId?: number }[] = [];
+    for (const c of data?.candidates ?? []) {
+      if (c.flagged) {
+        rows.push({ id: c.user_id, name: c.name, tone: "danger", attemptId: c.attempt_id,
+                    why: `flagged · ${c.violations} violation${c.violations === 1 ? "" : "s"}` });
+      } else if (c.violations > 0 && c.status === "in_progress") {
+        rows.push({ id: c.user_id, name: c.name, tone: "warn", attemptId: c.attempt_id,
+                    why: `${c.violations} violation${c.violations === 1 ? "" : "s"}` });
+      } else if (c.status === "in_progress" && c.total > 0 && c.answered === 0
+                 && c.remaining_seconds != null && c.remaining_seconds < data.exam.duration_minutes * 60 - 300) {
+        rows.push({ id: c.user_id, name: c.name, tone: "warn", attemptId: c.attempt_id,
+                    why: "started, nothing answered yet" });
+      }
+    }
+    return rows;
+  }, [data]);
+
   if (error && !data) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <Loading label="Loading live monitor" />;
 
   const s = data.summary;
+  const closes = data.candidates.reduce(
+    (max: number, c: any) => Math.max(max, c.remaining_seconds ?? 0), 0);
+
+  /* ------------------------------------------------------------- wall mode -- */
+  if (wall) {
+    return (
+      <div className="fixed inset-0 z-[100] bg-slate-950 p-8 text-white">
+        <div className="flex items-baseline justify-between">
+          <p className="flex items-center gap-3 text-2xl">
+            <span className="flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-base">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" />LIVE
+            </span>
+            {data.exam.title}
+          </p>
+          <p className="font-mono text-5xl font-semibold tabular-nums">{short(closes)}</p>
+        </div>
+
+        <div className="mt-10 grid grid-cols-3 gap-8">
+          {[["in progress", s.in_progress, "text-white"],
+            ["submitted", s.completed, "text-white"],
+            ["flagged", s.flagged, s.flagged ? "text-amber-400" : "text-white"]].map(([label, n, tone]) => (
+            <div key={label as string}>
+              <p className={`text-7xl font-semibold tabular-nums ${tone as string}`}>{n as number}</p>
+              <p className="mt-1 text-xl text-slate-400">{label as string}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-10 rounded-xl border border-slate-800 bg-slate-900 px-5 py-4">
+          <p className="text-lg text-slate-300">
+            {attention.length === 0
+              ? "Nothing needs attention."
+              : `Latest: ${attention[0].name} · ${attention[0].why}`}
+          </p>
+        </div>
+
+        <Button variant="secondary" className="absolute bottom-8 right-8"
+                onClick={() => setWall(false)}>Leave wall mode</Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
       <PageHeader title={data.exam.title}
         subtitle={`${data.exam.duration_minutes} minutes · ${data.exam.status}`}
         actions={<>
+          <Button variant="secondary" onClick={() => setWall(true)}>Wall mode</Button>
           <Button variant="secondary" onClick={() => setLive((v) => !v)}>
             {live ? "Pause updates" : "Resume updates"}
           </Button>
@@ -51,59 +127,99 @@ export function Monitor() {
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/results`)}>Results</Button>
         </>} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <Stat label="Assigned" value={s.assigned} />
-        <Stat label="In progress" value={s.in_progress} tone="blue" />
-        <Stat label="Completed" value={s.completed} tone="green" />
-        <Stat label="Not started" value={s.not_started} tone="slate" />
-        <Stat label="Flagged" value={s.flagged} tone={s.flagged ? "red" : "slate"}
-              hint={s.flagged ? "needs review" : undefined} />
+      {/* Big enough to read from across a desk, which is where this lives for
+          ninety minutes. Flagged is outlined as well as coloured. */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[["in progress", s.in_progress, false],
+          ["submitted", s.completed, false],
+          ["not started", s.not_started, false],
+          ["flagged", s.flagged, s.flagged > 0]].map(([label, n, alarm]) => (
+          <div key={label as string}
+               className={`rounded-xl border px-5 py-4 ${alarm
+                 ? "border-2 border-danger bg-danger-soft" : "border-line bg-surface"}`}>
+            <p className={`text-4xl font-semibold tabular-nums ${alarm ? "text-danger" : "text-ink"}`}>
+              {n as number}
+            </p>
+            <p className="mt-0.5 text-sm text-ink-muted">{label as string}</p>
+          </div>
+        ))}
       </div>
 
-      <Card padded={false}>
-        <Table head={<tr><th className="th">Candidate</th><th className="th">Status</th>
-                        <th className="th w-56">Progress</th><th className="th">Time left</th>
-                        <th className="th">Flags</th><th className="th">Score</th>
-                        <th className="th sr-only">Review</th></tr>}>
-          {data.candidates.map((c: any) => {
-            const st = STATUS[c.status] ?? STATUS.not_started;
-            return (
-              <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
-                <td className="td"><p className="font-medium text-ink">{c.name}</p>
-                    <p className="text-xs text-ink-muted">{c.email}</p></td>
-                <td className="td"><Badge tone={st.tone}>{st.label}</Badge></td>
-                <td className="td">
-                  {c.total > 0 ? (
-                    <div className="flex items-center gap-2">
-                      <div className="w-28"><ProgressBar value={c.progress} tone="ok" /></div>
-                      <span className="tabular-nums text-xs text-ink-muted">{c.answered}/{c.total}</span>
-                    </div>
-                  ) : <span className="text-xs text-ink-faint">—</span>}
-                </td>
-                <td className="td tabular-nums">
-                  {c.remaining_seconds != null
-                    ? <span className={c.remaining_seconds < 300 ? "font-semibold text-danger" : ""}>
-                        {clock(c.remaining_seconds)}</span>
-                    : <span className="text-ink-faint">—</span>}
-                </td>
-                <td className="td">
-                  {c.violations > 0
-                    ? <Badge tone={c.flagged ? "red" : "amber"}>{c.violations}</Badge>
-                    : <span className="text-ink-faint">0</span>}
-                </td>
-                <td className="td tabular-nums">{c.score != null ? c.score : <span className="text-ink-faint">—</span>}</td>
-                <td className="td text-right">
-                  {c.attempt_id && (
-                    <Button variant="ghost" size="sm" onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>
-                      Review
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </Table>
-      </Card>
+      <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
+        <Card title="Needs attention"
+              subtitle={attention.length === 0 ? "Nobody, right now." : undefined}
+              padded={false}>
+          {attention.length === 0 ? (
+            <p className="px-5 pb-5 text-sm text-ink-muted">
+              {s.in_progress} candidate{s.in_progress === 1 ? "" : "s"} sitting the exam with
+              nothing out of the ordinary.
+            </p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {attention.map((row) => (
+                <li key={row.id}>
+                  <button onClick={() => row.attemptId && nav(`/admin/attempts/${row.attemptId}`)}
+                          className="flex w-full items-center gap-2.5 px-5 py-3 text-left transition hover:bg-hover">
+                    <Icon name={row.tone === "danger" ? "flag" : "alert"}
+                          className={`h-4 w-4 shrink-0 ${row.tone === "danger" ? "text-danger" : "text-warn"}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink">{row.name}</span>
+                      <span className="block text-xs text-ink-muted">{row.why}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card padded={false}>
+          <Table head={<tr><th className="th">Candidate</th><th className="th">Status</th>
+                          <th className="th w-56">Progress</th><th className="th">Left</th>
+                          <th className="th">Violations</th>
+                          <th className="th sr-only">Review</th></tr>}>
+            {data.candidates.map((c: any) => {
+              const st = STATUS[c.status] ?? STATUS.not_started;
+              return (
+                <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
+                  <td className="td"><p className="font-medium text-ink">{c.name}</p>
+                      <p className="text-xs text-ink-muted">{c.email}</p></td>
+                  <td className="td"><Badge tone={st.tone}>{st.label}</Badge></td>
+                  <td className="td">
+                    {c.total > 0 ? (
+                      <div className="flex items-center gap-2">
+                        <div className="w-28"><ProgressBar value={c.progress} tone="ok" /></div>
+                        <span className="tabular-nums text-xs text-ink-muted">{c.answered}/{c.total}</span>
+                      </div>
+                    ) : <span className="text-xs text-ink-faint">—</span>}
+                  </td>
+                  <td className="td tabular-nums">
+                    <span className={c.remaining_seconds != null && c.remaining_seconds < 300
+                      ? "font-semibold text-danger" : "text-ink-muted"}>
+                      {short(c.remaining_seconds)}
+                    </span>
+                  </td>
+                  <td className="td">
+                    {c.violations > 0
+                      ? <span className="inline-flex items-center gap-1 text-[13px]">
+                          <Icon name="flag" className={`h-3.5 w-3.5 ${c.flagged ? "text-danger" : "text-warn"}`} />
+                          <span className="tabular-nums">{c.violations}</span>
+                        </span>
+                      : <span className="text-ink-faint">0</span>}
+                  </td>
+                  <td className="td text-right">
+                    {c.attempt_id && (
+                      <Button variant="ghost" size="sm" onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>
+                        View
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </Table>
+        </Card>
+      </div>
     </div>
   );
 }

@@ -72,9 +72,9 @@ def main():
     try:
         # Signing in lands straight on the instructions for that exam.
         drv.login(d, email, "CandPass12345", fx.exam_code(a, exam_id))
-        drv.wait_text(d, "Instructions and rules", timeout=25)
+        drv.wait_text(d, "How this exam works", timeout=25)
         d.find_element(By.XPATH,
-            "//label[contains(., 'I have read and understood')]//input").click()
+            "//label[contains(., \"I've read the rules\")]//input").click()
         time.sleep(0.4)
         drv.click_text(d, "Start exam")
         drv.wait_text(d, "Question 1", timeout=30)
@@ -90,9 +90,12 @@ def main():
         check("the lockout appears", locked(d), True)
         check("it offers a single way back",
               len(d.find_elements(By.XPATH, "//div[@role='alertdialog']//button")), 1)
-        check("it says what happened", "left the exam window" in d.page_source, True)
+        check("it says the exam is hidden, not broken",
+              "The exam is hidden" in d.page_source, True)
+        check("it names what happened",
+              "switched to another tab" in d.page_source, True)
         check("it says the clock is still running",
-              "time is still running" in d.page_source.lower(), True)
+              "clock is still running" in d.page_source.lower(), True)
 
         overlay = d.find_element(By.CSS_SELECTOR, "[role=alertdialog]")
         rect = d.execute_script(

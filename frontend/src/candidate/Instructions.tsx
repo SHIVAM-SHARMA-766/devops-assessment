@@ -170,6 +170,18 @@ export function Instructions() {
             </div>
           </Card>
 
+          <Card title="Your time and your answers">
+            <p className="text-sm text-ink-muted">
+              The timer runs on our server. You have {exam.duration_minutes} minutes from the
+              moment you start; refreshing, closing the tab or losing your connection does not
+              pause it.
+            </p>
+            <p className="mt-2 text-sm text-ink-muted">
+              Every answer saves as you go. You can move between questions and change an
+              answer until you submit.
+            </p>
+          </Card>
+
           <Card title="Allowed / not allowed" padded={false}>
             <div className="grid gap-x-8 gap-y-2 px-5 py-4 sm:grid-cols-2">
               <ul className="space-y-1.5">
@@ -191,7 +203,7 @@ export function Instructions() {
 
           <Card title="If you leave the exam window">
             <p className="text-sm text-ink-muted">
-              The paper hides and the clock keeps running. Switching tab, losing focus or
+              Leaving the exam blanks the screen and the clock keeps running. Switching tab, losing focus or
               leaving full screen is recorded each time.
               {" "}{exam.violation_flag_at} times flags your attempt for review
               {exam.violation_autosubmit_at > 0
