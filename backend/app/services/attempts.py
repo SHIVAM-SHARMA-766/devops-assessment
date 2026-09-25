@@ -266,6 +266,8 @@ def start_attempt(db: Session, exam: Exam, user_id: int, ip: str, ua: str) -> Ex
 
 def grade_attempt(db: Session, attempt: ExamAttempt) -> None:
     """Score every question on the paper, including unanswered ones."""
+    exam = db.get(Exam, attempt.exam_id)
+    negative = exam.negative_marking if exam else True
     items = db.scalars(
         select(AttemptQuestion)
         .where(AttemptQuestion.attempt_id == attempt.id)
@@ -303,7 +305,8 @@ def grade_attempt(db: Session, attempt: ExamAttempt) -> None:
             answer.max_score = marks
             continue
 
-        result = evaluate(question, eval_payload(answer), marks, attempt.id)
+        result = evaluate(question, eval_payload(answer), marks, attempt.id,
+                          negative=negative)
         answer.auto_score = result.score
         answer.max_score = marks
         answer.is_correct = result.is_correct

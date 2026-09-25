@@ -25,6 +25,7 @@ interface Question {
 interface AttemptPayload {
   attempt: { id: number; status: string; remaining_seconds: number; violation_count: number; flagged: boolean };
   exam: { id: number; title: string; allow_navigation: boolean; require_fullscreen: boolean;
+          negative_marking: boolean;
           violation_warn_at: number; violation_flag_at: number; violation_autosubmit_at: number };
   questions: Question[];
 }
@@ -443,12 +444,12 @@ export function ExamRunner() {
               sampleTests={current.sample_tests ?? []}
               hiddenCount={current.hidden_test_count ?? 0}
               onChange={(payload) => answer(current.question_id, payload)}
-              header={<QuestionMeta q={current} onMark={toggleMark} />}
+              header={<QuestionMeta q={current} onMark={toggleMark} negative={data.exam.negative_marking} />}
             />
           ) : (
             <div className="card flex flex-col">
               <div className="border-b border-line px-6 py-3">
-                <QuestionMeta q={current} onMark={toggleMark} />
+                <QuestionMeta q={current} onMark={toggleMark} negative={data.exam.negative_marking} />
               </div>
 
               <div className={`px-6 py-6 ${lab ? "grid gap-6 lg:grid-cols-[minmax(0,380px)_1fr]"
@@ -595,7 +596,9 @@ function SaveState({ saving, online, pending }: {
   return null;
 }
 
-function QuestionMeta({ q, onMark }: { q: Question; onMark: () => void }) {
+function QuestionMeta({ q, onMark, negative }: {
+  q: Question; onMark: () => void; negative: boolean;
+}) {
   const marked = q.state === "marked" || q.state === "answered_marked";
   const kind: Record<string, string> = {
     mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
@@ -610,7 +613,7 @@ function QuestionMeta({ q, onMark }: { q: Question; onMark: () => void }) {
       </span>
       {/* Shown on every question it applies to, so it is never a surprise at
           the point it costs someone marks. */}
-      {q.negative_marks > 0 && (
+      {negative && q.negative_marks > 0 && (
         <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
           −{q.negative_marks} if wrong
         </span>
@@ -776,6 +779,10 @@ function ChoiceList({ question, onAnswer }: {
     ? question.answer?.option_ids ?? []
     : question.answer?.option_id != null ? [question.answer.option_id] : [];
 
+  // Clicking the chosen option again clears it. A candidate who picked one by
+  // accident, or who would rather leave a negatively-marked question blank,
+  // had no way back to "no answer" — and on a radio group the browser gives
+  // them none either.
   const toggle = (optionId: number) => {
     if (multi) {
       const next = selected.includes(optionId)
@@ -783,18 +790,20 @@ function ChoiceList({ question, onAnswer }: {
         : [...selected, optionId];
       onAnswer(question.question_id, { option_ids: next }, true);
     } else {
-      onAnswer(question.question_id, { option_id: optionId }, true);
+      onAnswer(question.question_id,
+               selected.includes(optionId) ? {} : { option_id: optionId }, true);
     }
   };
 
   return (
     <div className="space-y-2">
-      {multi && (
-        <p className="mb-2 text-xs text-ink-muted">
-          Select all that apply ·{" "}
-          {question.msq_scoring === "partial" ? "partial credit" : "all or nothing"}
-        </p>
-      )}
+      <p className="mb-2 text-xs text-ink-muted">
+        {multi
+          ? `Select all that apply · ${question.msq_scoring === "partial"
+              ? "partial credit" : "all or nothing"}`
+          : "One answer."}
+        {selected.length > 0 && " Click your choice again to clear it."}
+      </p>
       {(question.options ?? []).map((o, n) => {
         const on = selected.includes(o.id);
         return (

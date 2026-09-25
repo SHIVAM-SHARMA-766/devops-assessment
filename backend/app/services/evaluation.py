@@ -135,9 +135,46 @@ def _programming(question: Question, payload: dict, max_score: float) -> Evaluat
     )
 
 
-def evaluate(question: Question, payload: dict, max_score: float, attempt_id: int) -> Evaluation:
+def is_blank(question: Question, payload: dict) -> bool:
+    """Nothing was given for this question.
+
+    An empty dict is the obvious case, but so is {"option_ids": []} from a
+    candidate who ticked a box and unticked it again. Both must score zero
+    rather than a negative: the penalty is for a wrong answer, not for
+    declining to guess.
+    """
     if not payload:
+        return True
+    if question.type is QuestionType.MCQ:
+        return payload.get("option_id") is None
+    if question.type is QuestionType.MSQ:
+        return not payload.get("option_ids")
+    if question.type is QuestionType.PROGRAMMING:
+        return not (payload.get("code") or "").strip()
+    if question.type is QuestionType.SHORT or question.type is QuestionType.PRACTICAL:
+        return not str(payload.get("text") or "").strip()
+    return False
+
+
+def evaluate(question: Question, payload: dict, max_score: float, attempt_id: int,
+             negative: bool = True) -> Evaluation:
+    """Score one answer.
+
+    `negative` is the exam's setting, not the question's: the same bank feeds a
+    screening round and a final, and whether a guess costs you is a property of
+    the paper you are sitting.
+    """
+    if is_blank(question, payload):
         return Evaluation(0.0, max_score, False, {"reason": "unanswered"})
+
+    result = _score(question, payload, max_score, attempt_id)
+    if not negative and result.score < 0:
+        return Evaluation(0.0, result.max_score, result.is_correct,
+                          {**result.detail, "negative_marking": "off"})
+    return result
+
+
+def _score(question: Question, payload: dict, max_score: float, attempt_id: int) -> Evaluation:
 
     if question.type is QuestionType.MCQ:
         return _mcq(question, payload, max_score)

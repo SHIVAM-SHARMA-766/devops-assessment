@@ -174,6 +174,7 @@ class ExamIn(BaseModel):
     allow_navigation: bool = True
     show_results_to_candidate: bool = False
     reveal_correct_answers: bool = False
+    negative_marking: bool = True
     require_fullscreen: bool = True
     violation_warn_at: int = 1
     violation_flag_at: int = 3
@@ -201,6 +202,7 @@ class ExamOut(ORMModel):
     allow_navigation: bool
     show_results_to_candidate: bool
     reveal_correct_answers: bool
+    negative_marking: bool
     require_fullscreen: bool
     violation_warn_at: int
     violation_flag_at: int

@@ -125,6 +125,7 @@ function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void;
     allow_navigation: exam?.allow_navigation ?? true,
     show_results_to_candidate: exam?.show_results_to_candidate ?? true,
     reveal_correct_answers: exam?.reveal_correct_answers ?? false,
+    negative_marking: exam?.negative_marking ?? true,
     require_fullscreen: exam?.require_fullscreen ?? true,
     violation_warn_at: exam?.violation_warn_at ?? 1,
     violation_flag_at: exam?.violation_flag_at ?? 3,
@@ -154,6 +155,8 @@ function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void;
     ["allow_navigation", "Allow navigation", "Candidates can move between questions."],
     ["show_results_to_candidate", "Show result to candidate", "Score is visible after submitting."],
     ["reveal_correct_answers", "Reveal correct answers", "Only enable after hiring is done."],
+    ["negative_marking", "Negative marking",
+     "Apply the negative marks each question carries. Off means a wrong answer costs nothing."],
     ["require_fullscreen", "Require fullscreen", "Prompt fullscreen when the exam starts."],
   ];
 

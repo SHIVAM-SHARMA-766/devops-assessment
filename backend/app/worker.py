@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import signal
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -21,6 +22,7 @@ from app.db import SessionLocal
 from app.models import (
     AttemptStatus,
     CandidateAnswer,
+    Exam,
     ExamAttempt,
     ExecutionJob,
     ExecutionResult,
@@ -143,8 +145,11 @@ def handle_grade(db, job: ExecutionJob) -> ExecutionResult:
             for t in outcome["tests"]
         ]
         answer.detail = {**(answer.detail or {}), "test_results": summary}
+        attempt_row = db.get(ExamAttempt, job.attempt_id)
+        exam_row = db.get(Exam, attempt_row.exam_id) if attempt_row else None
         result = evaluate(question, attempt_svc.eval_payload(answer),
-                          answer.max_score, job.attempt_id)
+                          answer.max_score, job.attempt_id,
+                          negative=exam_row.negative_marking if exam_row else True)
         answer.auto_score = result.score
         answer.is_correct = result.is_correct
         answer.detail = {**answer.detail, **result.detail}
@@ -254,10 +259,30 @@ def sweep() -> None:
         db.close()
 
 
+def drain(lane: str) -> None:
+    """Consume one lane until the worker is told to stop."""
+    while _running:
+        try:
+            job_id = queue.dequeue(timeout=3, lane=lane)
+            if job_id is not None:
+                process(job_id)
+        except Exception:
+            log.exception("worker loop error on lane %s", lane)
+            time.sleep(2)
+
+
 def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     log.info("worker started")
+
+    # Sandbox starts get their own consumer. They are docker API calls that
+    # finish in a fraction of a second, and making one queue behind a Java
+    # compile is why opening a terminal could sit on "connecting" for half a
+    # minute while three other people submitted code.
+    threading.Thread(target=drain, args=("sandbox",), daemon=True,
+                     name="sandbox-lane").start()
+
     last_sweep = 0.0
     while _running:
         try:

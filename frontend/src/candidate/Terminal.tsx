@@ -29,7 +29,12 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
     try {
       const path = `/execution/attempts/${attemptId}/sandbox/${questionId}`;
       await api.post(reset ? `${path}/reset` : path);
-      for (let i = 0; i < 60; i++) {
+      // A machine that is ready in a third of a second should not be announced
+      // two seconds later. Ask often at first and back off, so the common case
+      // feels immediate and a slow one does not hammer the API for two minutes.
+      const deadline = Date.now() + 120000;
+      let wait = 250;
+      while (Date.now() < deadline) {
         const s = await api.get<{ session_id?: number; state: string; error?: string }>(path);
         if (s.state === "ready" && s.session_id) { setSessionId(s.session_id); return; }
         if (s.state === "failed") {
@@ -37,7 +42,8 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
           setError(s.error || "The environment could not be started.");
           return;
         }
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, wait));
+        wait = Math.min(2000, Math.round(wait * 1.5));
       }
       setState("failed"); setError("The environment took too long to start.");
     } catch (e: any) {

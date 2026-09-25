@@ -277,6 +277,12 @@ class Exam(Base, TimestampMixin):
     # paper for each candidate.
     pool_counts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
+    # Whether the negative marks questions carry apply on this exam at all.
+    # The same bank is used for a screening round and a final; one of them
+    # penalising a guess and the other not is a property of the exam, not of
+    # the question.
+    negative_marking: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
     require_fullscreen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     violation_warn_at: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     violation_flag_at: Mapped[int] = mapped_column(Integer, default=3, nullable=False)

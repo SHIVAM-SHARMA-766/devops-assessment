@@ -62,6 +62,7 @@ COLUMN_PATCHES = [
     "UPDATE questions SET difficulty = 'ADVANCED' WHERE difficulty = 'HARD'",
     # Exam codes are matched case-insensitively by folding both sides to upper
     # case, which only works if what is stored is already folded.
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT TRUE",
     "UPDATE exams SET registration_code = UPPER(registration_code) "
     "WHERE registration_code IS NOT NULL AND registration_code <> UPPER(registration_code)",
 ]

@@ -98,7 +98,7 @@ def start_sandbox(
     )
     db.add(job)
     db.commit()
-    queue.enqueue(job.id)
+    queue.enqueue(job.id, lane="sandbox")
     return {"session_id": session.id, "state": session.state, "job_id": job.id}
 
 
@@ -121,7 +121,7 @@ def reset_sandbox(
                        kind=JobKind.SANDBOX_RESET, payload={"session_id": session.id})
     db.add(job)
     db.commit()
-    queue.enqueue(job.id)
+    queue.enqueue(job.id, lane="sandbox")
     # The flag is unchanged by a reset, so the task stays solvable.
     return {"session_id": session.id, "state": "pending"}
 

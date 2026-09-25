@@ -180,6 +180,11 @@ export function Instructions() {
               Every answer saves as you go. You can move between questions and change an
               answer until you submit.
             </p>
+            <p className="mt-2 text-sm text-ink-muted">
+              {exam.negative_marking
+                ? "Some questions carry negative marks, and those say so. Leaving one blank costs nothing, so a question you cannot answer is better left alone than guessed."
+                : "Nothing is deducted for a wrong answer, so there is no reason to leave a question blank."}
+            </p>
           </Card>
 
           <Card title="Allowed / not allowed" padded={false}>
