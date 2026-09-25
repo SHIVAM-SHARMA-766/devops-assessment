@@ -3,8 +3,11 @@ on the host. Every suite reports pass/fail per check so a regression run shows
 exactly which behaviour broke."""
 from __future__ import annotations
 
+import os
 import sys
 import traceback
+
+import sweep as _sweep
 
 _results: list[tuple[str, bool, str]] = []
 
@@ -46,11 +49,24 @@ def report(title: str) -> int:
 
 
 def run(main) -> int:
+    """Run a suite and take its data with it when it goes.
+
+    A suite that leaves exams and candidates behind is only tolerable while the
+    only way to run one is through a wrapper that tidies up afterwards. Running
+    a single suite while fixing it is the common case, so the tidying belongs
+    here. KEEP_TEST_DATA=1 keeps everything, for when the state is the thing
+    being inspected.
+    """
+    keep = os.environ.get("KEEP_TEST_DATA") == "1"
+    before = None if keep else _sweep.snapshot()
     try:
         main()
     except Exception:
         traceback.print_exc()
         _results.append(("suite raised an exception", False, "see traceback"))
+    finally:
+        if before:
+            _sweep.sweep(before)
     return report(main.__doc__ or "suite")
 
 
