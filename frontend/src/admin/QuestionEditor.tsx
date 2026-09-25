@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { Badge, Button, Card, Field } from "../components/ui";
+import { Badge, Button, Card, Field, IconButton } from "../components/ui";
 import { PageHeader } from "../components/Layout";
 import { QuestionPreview } from "./QuestionPreview";
 import { Markdown } from "../components/Markdown";
@@ -56,8 +56,15 @@ export const ENVIRONMENT_KINDS = [
 
 export const BLANK = {
   code: "", type: "", difficulty: "basic", title: "", body_md: "", hint: "",
-  marks: 2, negative_marks: 0, tags: [] as string[], accepted_answers: [] as string[],
-  case_sensitive: false, msq_scoring: "all_or_nothing", environment_id: null as number | null,
+  marks: 2, negative_marks: 0, negative_percent: null as number | null,
+  expected_time_minutes: null as number | null,
+  explanation: "", snippet: "",
+  tags: [] as string[],
+  accepted_answers: [] as ({ value: string; kind: "text" | "regex" } | string)[],
+  case_sensitive: false, ignore_trailing_slash: false,
+  max_answer_length: null as number | null, review_unmatched: true,
+  msq_scoring: "all_or_nothing", shuffle_options: true, pin_last_option: false,
+  environment_id: null as number | null,
   per_candidate_flag: true, static_answer: null as string | null,
   allowed_languages: [] as string[], starters: {} as Record<string, string>,
   reference_solution: "",
@@ -70,6 +77,64 @@ export const BLANK = {
     { name: "Hidden 1", stdin: "", expected_stdout: "", is_hidden: true, weight: 1 },
   ],
 };
+
+/**
+ * What the rules actually pay out.
+ *
+ * Marking rules compose in ways that are easy to get wrong when writing them —
+ * "partial, but any wrong tick zeroes it" reads fine and surprises people. The
+ * table says what each case is worth before the question ever reaches anyone.
+ */
+function scoreTable(form: any, penalty: number): { label: string; score: number }[] {
+  const marks = Number(form.marks) || 0;
+  const correct = (form.options ?? []).filter((o: any) => o.is_correct && o.text.trim()).length || 1;
+
+  if (form.type === "mcq") {
+    return [
+      { label: "Picks the correct option", score: marks },
+      { label: "Picks any wrong option", score: -penalty },
+      { label: "Leaves it blank", score: 0 },
+    ];
+  }
+  if (form.type === "msq") {
+    const each = Math.round((marks / correct) * 100) / 100;
+    if (form.msq_scoring === "all_or_nothing") {
+      return [
+        { label: "Picks exactly the correct options", score: marks },
+        { label: "Anything else", score: -penalty },
+        { label: "Leaves it blank", score: 0 },
+      ];
+    }
+    const strict = form.msq_scoring === "partial_strict";
+    return [
+      { label: "Picks exactly the correct options", score: marks },
+      { label: `Picks 1 of the ${correct} correct, nothing wrong`, score: each },
+      { label: "Picks all correct plus one wrong", score: strict ? 0 : Math.max(0, marks - each) },
+      { label: "Ticks every option", score: 0 },
+      { label: "Leaves it blank", score: 0 },
+    ];
+  }
+  if (form.type === "short") {
+    return [
+      { label: "Matches an accepted answer", score: marks },
+      { label: form.review_unmatched ? "Anything else, until a reviewer decides" : "Anything else",
+        score: -penalty },
+      { label: "Leaves it blank", score: 0 },
+    ];
+  }
+  if (form.type === "programming") {
+    return [
+      { label: "Passes every hidden test", score: marks },
+      { label: "Passes half of them by weight", score: Math.round((marks / 2) * 100) / 100 },
+      { label: "Passes none, or does not compile", score: 0 },
+    ];
+  }
+  return [
+    { label: "Submits the right flag", score: marks },
+    { label: "Submits anything else", score: -penalty },
+    { label: "Leaves it blank", score: 0 },
+  ];
+}
 
 /** Everything that would be rejected by the API, checked before we send it. */
 function problems(form: any): string[] {
@@ -85,8 +150,16 @@ function problems(form: any): string[] {
     if (form.type === "mcq" && correct.length > 1)
       out.push("A multiple-choice question can only have one correct option.");
   }
-  if (form.type === "short" && form.accepted_answers.length === 0)
-    out.push("List at least one accepted answer.");
+  if (form.type === "short") {
+    const filled = (form.accepted_answers ?? []).filter((a: any) =>
+      (typeof a === "string" ? a : a.value).trim());
+    if (filled.length === 0) out.push("List at least one accepted answer.");
+    for (const a of filled) {
+      if (typeof a === "string" || a.kind !== "regex") continue;
+      try { new RegExp(a.value); }
+      catch { out.push(`"${a.value}" is not a usable pattern.`); }
+    }
+  }
   if (form.type === "practical" && !form.environment_id)
     out.push("Choose the environment the candidate gets a shell in.");
   if (form.type === "practical" && !form.per_candidate_flag && !form.static_answer?.trim())
@@ -126,16 +199,32 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
   const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
   const issues = useMemo(() => (form.type ? problems(form) : []), [form]);
+
+  // Accepted answers are stored either as bare strings, which is what every
+  // question written before patterns held, or as {value, kind}.
+  const answers: { value: string; kind: "text" | "regex" }[] =
+    (form.accepted_answers ?? []).map((a: any) =>
+      typeof a === "string" ? { value: a, kind: "text" as const } : a);
+  const setAnswer = (i: number, patch: Partial<{ value: string; kind: "text" | "regex" }>) =>
+    set({ accepted_answers: answers.map((a, x) => (x === i ? { ...a, ...patch } : a)) });
+
+  const penalty = Math.round((form.marks * (form.negative_percent ?? 0)) / 100 * 100) / 100;
+  const outcomes = useMemo(() => scoreTable(form, penalty), [form, penalty]);
   const chosen = TYPES.find((t) => t.value === form.type);
 
   const pickType = (value: string) => {
     // Sensible defaults per type, so a new question is usable immediately.
     const defaults: Record<string, any> = {
-      mcq: { marks: 2, negative_marks: 0.5 },
-      msq: { marks: 3, msq_scoring: "partial", negative_marks: 0 },
-      short: { marks: 2, negative_marks: 0 },
+      mcq: { marks: 2, negative_percent: 25, expected_time_minutes: 1 },
+      msq: { marks: 3, msq_scoring: "partial_strict", negative_percent: 0,
+             expected_time_minutes: 2 },
+      // One empty answer to type into: a section whose only control is
+      // "Add answer" reads as a dead end.
+      short: { marks: 2, negative_percent: 0, expected_time_minutes: 2,
+               accepted_answers: [{ value: "", kind: "text" }] },
       practical: { marks: 10, negative_marks: 0, environment_id: envs[0]?.id ?? null },
-      programming: { marks: 10, negative_marks: 0, time_limit_seconds: 10 },
+      programming: { marks: 10, negative_percent: 0, time_limit_seconds: 10,
+                     expected_time_minutes: 20 },
     };
     set({ type: value, ...defaults[value] });
   };
@@ -148,7 +237,11 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
       ? body.options.filter((o: any) => o.text.trim()) : [];
     body.test_cases = body.type === "programming"
       ? body.test_cases.filter((t: any) => t.expected_stdout.trim()) : [];
-    if (body.type !== "short") body.accepted_answers = [];
+    body.accepted_answers = body.type === "short"
+      ? (body.accepted_answers ?? [])
+          .map((a: any) => (typeof a === "string" ? { value: a, kind: "text" } : a))
+          .filter((a: any) => a.value.trim())
+      : [];
     if (body.type !== "practical") body.environment_id = null;
     if (body.type !== "programming") { body.allowed_languages = []; body.starters = {}; }
     if (!body.hint?.trim()) body.hint = null;
@@ -210,6 +303,13 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
   const setOption = (i: number, patch: any) =>
     set({ options: form.options.map((o: any, x: number) => x === i ? { ...o, ...patch } : o) });
+  const move = (i: number, by: number) => {
+    const next = [...form.options];
+    const j = i + by;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    set({ options: next });
+  };
   const setCase = (i: number, patch: any) =>
     set({ test_cases: form.test_cases.map((t: any, x: number) => x === i ? { ...t, ...patch } : t) });
 
@@ -265,6 +365,20 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                     placeholder={"Set the scene, then ask the question.\n\n" +
                                  "**bold**  `inline code`  # heading  - bullet\n\n" +
                                  "```\n$ ls -l /srv\n```"} />
+          <Field label="Code or output snippet (optional)"
+                 hint="A config file, some command output, the code the question is about.">
+            <textarea className="input min-h-[90px] bg-slate-900 font-mono text-[13px] text-slate-100"
+                      value={form.snippet ?? ""}
+                      onChange={(e) => set({ snippet: e.target.value })}
+                      placeholder="e.g. a config file, command output or code the question refers to" />
+          </Field>
+
+          <Field label="Explanation (optional)"
+                 hint="Reviewers always see this. Candidates only if the exam reveals correct answers.">
+            <textarea className="input min-h-[70px]" value={form.explanation ?? ""}
+                      onChange={(e) => set({ explanation: e.target.value })} />
+          </Field>
+
           <Field label="Hint (optional)"
                  hint="Hidden until the candidate asks. The request is recorded against their attempt.">
             <input className="input" value={form.hint}
@@ -284,22 +398,36 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                 <select className="input max-w-xs" value={form.msq_scoring}
                         onChange={(e) => set({ msq_scoring: e.target.value })}>
                   <option value="all_or_nothing">All or nothing</option>
-                  <option value="partial">Partial credit (wrong picks cancel right ones)</option>
+                  <option value="partial_strict">Partial, any wrong tick scores 0</option>
+                  <option value="partial">Partial, wrong picks cancel right ones</option>
                 </select>
               </Field>
             )}
             <div className="space-y-2">
               {form.options.map((o: any, i: number) => (
-                <div key={i} className="flex items-center gap-3">
+                <div key={i} className="flex items-center gap-2">
                   <input type={form.type === "mcq" ? "radio" : "checkbox"}
                          name="correct-option" checked={o.is_correct}
-                         className="h-4 w-4 shrink-0 accent-brand-600"
+                         className="h-4 w-4 shrink-0 accent-accent"
                          onChange={() => form.type === "mcq"
                            ? set({ options: form.options.map((x: any, k: number) =>
                                ({ ...x, is_correct: k === i })) })
                            : setOption(i, { is_correct: !o.is_correct })} />
+                  <span className="w-4 shrink-0 text-center text-xs text-ink-faint">
+                    {String.fromCharCode(65 + i)}
+                  </span>
                   <input className="input" placeholder={`Option ${i + 1}`} value={o.text}
                          onChange={(e) => setOption(i, { text: e.target.value })} />
+                  {o.is_correct && <span className="shrink-0 text-xs text-ok">Correct</span>}
+                  <div className="flex shrink-0">
+                    <button type="button" aria-label="Move up" disabled={i === 0}
+                            className="rounded p-1 text-ink-faint hover:text-ink disabled:opacity-30"
+                            onClick={() => move(i, -1)}>↑</button>
+                    <button type="button" aria-label="Move down"
+                            disabled={i === form.options.length - 1}
+                            className="rounded p-1 text-ink-faint hover:text-ink disabled:opacity-30"
+                            onClick={() => move(i, 1)}>↓</button>
+                  </div>
                   <button type="button" aria-label="Remove option"
                           className="shrink-0 rounded p-1.5 text-ink-faint hover:bg-danger-soft hover:text-danger"
                           onClick={() => set({ options: form.options.filter((_: any, k: number) => k !== i) })}>✕</button>
@@ -310,29 +438,113 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                     onClick={() => set({ options: [...form.options, { text: "", is_correct: false }] })}>
               Add option
             </Button>
-            <p className="hint">Blank options are dropped. Option order is shuffled per candidate.</p>
+            <div className="space-y-2 border-t border-line pt-3">
+              <label className="flex items-start gap-2.5 text-sm text-ink">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent"
+                       checked={form.shuffle_options}
+                       onChange={(e) => set({ shuffle_options: e.target.checked })} />
+                <span>
+                  Shuffle options for each candidate
+                  <span className="block text-xs text-ink-muted">
+                    Letters are assigned after shuffling, so don't write "both A and C" in an option.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2.5 text-sm text-ink">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent"
+                       checked={form.pin_last_option} disabled={!form.shuffle_options}
+                       onChange={(e) => set({ pin_last_option: e.target.checked })} />
+                <span>
+                  Keep the last option in place
+                  <span className="block text-xs text-ink-muted">
+                    For options like "None of the above" that only make sense at the end.
+                  </span>
+                </span>
+              </label>
+            </div>
+            <p className="hint">Blank options are dropped.</p>
           </Section>
         )}
 
         {form.type === "short" && (
           <Section title="Accepted answers">
-            <Field label="One per line"
-                   hint="Whitespace is collapsed and case ignored unless you say otherwise. Add every reasonable phrasing.">
-              <textarea className="input min-h-[100px] font-mono text-[13px]"
-                        value={form.accepted_answers.join("\n")}
-                        onChange={(e) => set({ accepted_answers:
-                          e.target.value.split("\n").map((x) => x.trim()).filter(Boolean) })}
-                        placeholder={"git checkout -b\ngit switch -c"} />
-            </Field>
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={form.case_sensitive}
-                     onChange={(e) => set({ case_sensitive: e.target.checked })} />
-              Case sensitive
-            </label>
-            <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">
-              Short answers are the only type sent for human review. Anything that does not
-              match exactly lands in the review queue for a person to judge.
+            <p className="text-xs text-ink-muted">
+              Any match gets full marks. A pattern must match the whole answer, not part of it.
             </p>
+            <div className="space-y-2">
+              {answers.map((entry, i) => (
+                <div key={i} className="flex items-start gap-2">
+                  <span className="pt-2.5 text-xs tabular-nums text-ink-faint">{i + 1}</span>
+                  <input className="input flex-1 font-mono text-[13px]" value={entry.value}
+                         placeholder="/etc/network/interfaces"
+                         onChange={(e) => setAnswer(i, { value: e.target.value })} />
+                  <select className="input w-40" value={entry.kind}
+                          onChange={(e) => setAnswer(i, { kind: e.target.value as any })}>
+                    <option value="text">Text</option>
+                    <option value="regex">Pattern (regex)</option>
+                  </select>
+                  <IconButton icon="close" label="Remove answer"
+                              onClick={() => set({ accepted_answers:
+                                answers.filter((_, x) => x !== i) })} />
+                </div>
+              ))}
+              <Button variant="ghost" size="sm" icon="plus"
+                      onClick={() => set({ accepted_answers:
+                        [...answers, { value: "", kind: "text" }] })}>
+                Add answer
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-3">
+              <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                Before comparing
+              </span>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input type="checkbox" className="h-4 w-4 accent-accent"
+                       checked={!form.case_sensitive}
+                       onChange={(e) => set({ case_sensitive: !e.target.checked })} />
+                Ignore upper/lower case
+              </label>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input type="checkbox" className="h-4 w-4 accent-accent" checked disabled />
+                Ignore extra spaces
+              </label>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input type="checkbox" className="h-4 w-4 accent-accent"
+                       checked={form.ignore_trailing_slash}
+                       onChange={(e) => set({ ignore_trailing_slash: e.target.checked })} />
+                Ignore a trailing slash
+              </label>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                Max length
+                <input className="input w-20 text-center" type="number" min={1}
+                       value={form.max_answer_length ?? ""} placeholder="—"
+                       onChange={(e) => set({ max_answer_length:
+                         e.target.value === "" ? null : Number(e.target.value) })} />
+              </label>
+            </div>
+
+            <Field label="When nothing matches">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {[
+                  { on: true, title: "Send to human review",
+                    blurb: "Scores 0 until a reviewer accepts or rejects it. Safer for free text." },
+                  { on: false, title: "Mark wrong",
+                    blurb: "Scores 0 straight away. Use when the list covers every valid form." },
+                ].map((choice) => (
+                  <button key={String(choice.on)} type="button"
+                          onClick={() => set({ review_unmatched: choice.on })}
+                          className={`rounded-lg border p-3 text-left transition ${
+                            form.review_unmatched === choice.on
+                              ? "border-accent bg-accent-soft" : "border-line hover:bg-hover"}`}>
+                    <span className="block text-sm font-medium text-ink">{choice.title}</span>
+                    <span className="block text-xs text-ink-muted">{choice.blurb}</span>
+                  </button>
+                ))}
+              </div>
+            </Field>
+
+            <AnswerTester form={form} />
           </Section>
         )}
 
@@ -529,15 +741,53 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
               <input className="input" type="number" min={0.5} step={0.5} value={form.marks}
                      onChange={(e) => set({ marks: Number(e.target.value) })} />
             </Field>
-            <Field label="Negative marks" hint="0 for no penalty.">
-              <input className="input" type="number" min={0} step={0.25} value={form.negative_marks}
-                     onChange={(e) => set({ negative_marks: Number(e.target.value) })} />
+            <Field label="Wrong answer costs"
+                   hint={`= −${penalty} marks. A blank answer never loses marks.`}>
+              <select className="input" value={form.negative_percent ?? 0}
+                      onChange={(e) => set({ negative_percent: Number(e.target.value) })}>
+                <option value={0}>Nothing</option>
+                <option value={25}>25% of marks</option>
+                <option value={33}>33% of marks</option>
+                <option value={50}>50% of marks</option>
+                <option value={100}>The full marks</option>
+              </select>
             </Field>
-            <Field label="Time limit" hint="Seconds, programming only.">
-              <input className="input" type="number" min={1} max={60} disabled={form.type !== "programming"}
+            <Field label="Expected time" hint="Minutes. Used to check the paper fits the clock.">
+              <input className="input" type="number" min={0} max={240}
+                     value={form.expected_time_minutes ?? ""}
+                     onChange={(e) => set({ expected_time_minutes:
+                       e.target.value === "" ? null : Number(e.target.value) })} />
+            </Field>
+          </div>
+
+          {form.type === "programming" && (
+            <Field label="Time limit" hint="Seconds each run is given.">
+              <input className="input max-w-[160px]" type="number" min={1} max={60}
                      value={form.time_limit_seconds ?? 10}
                      onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
             </Field>
+          )}
+
+          {/* What the rules add up to, spelled out. An author should not have
+              to work out what ticking three of four gets you. */}
+          <div className="overflow-hidden rounded-lg border border-line">
+            <table className="w-full text-sm">
+              <thead><tr className="bg-raised">
+                <th className="th">If the candidate…</th>
+                <th className="th text-right">Scores</th>
+              </tr></thead>
+              <tbody className="divide-y divide-line">
+                {outcomes.map((o) => (
+                  <tr key={o.label}>
+                    <td className="td text-ink-muted">{o.label}</td>
+                    <td className={`td text-right tabular-nums ${
+                      o.score > 0 ? "text-ok" : o.score < 0 ? "text-danger" : "text-ink"}`}>
+                      {o.score > 0 ? "+" : ""}{o.score}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </Section>
 
@@ -591,5 +841,69 @@ function Section({ title, aside, children }: {
       </div>
       <div className="space-y-4">{children}</div>
     </section>
+  );
+}
+
+
+/**
+ * Try an answer against the rules as written.
+ *
+ * Patterns are the reason this exists: a regex that looks right and matches
+ * nothing is invisible until someone's exam is already over. This runs the
+ * same comparison the grader will.
+ */
+function AnswerTester({ form }: { form: any }) {
+  const [attempt, setAttempt] = useState("");
+
+  const entries: { value: string; kind: string }[] =
+    (form.accepted_answers ?? []).map((a: any) =>
+      typeof a === "string" ? { value: a, kind: "text" } : a);
+
+  const normalise = (text: string) => {
+    let out = (text ?? "").trim().replace(/\s+/g, " ");
+    if (form.ignore_trailing_slash && out.length > 1) out = out.replace(/\/+$/, "");
+    return form.case_sensitive ? out : out.toLowerCase();
+  };
+
+  const compared = normalise(attempt);
+  const tooLong = form.max_answer_length && attempt.trim().length > form.max_answer_length;
+
+  let matched: number | null = null;
+  if (!tooLong && compared) {
+    entries.forEach((entry, i) => {
+      if (matched !== null || !entry.value) return;
+      if (entry.kind === "regex") {
+        try {
+          if (new RegExp(`^(?:${entry.value})$`, form.case_sensitive ? "" : "i").test(compared)) {
+            matched = i;
+          }
+        } catch { /* a broken pattern matches nothing, and says so on save */ }
+      } else if (compared === normalise(entry.value)) {
+        matched = i;
+      }
+    });
+  }
+
+  return (
+    <Field label="Try an answer" hint="Runs the same comparison the grader will.">
+      <input className="input font-mono text-[13px]" value={attempt}
+             onChange={(e) => setAttempt(e.target.value)}
+             placeholder="Type what a candidate might write" />
+      {attempt.trim() && (
+        <div className={`mt-2 rounded-lg px-3 py-2 text-sm ${
+          matched !== null ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"}`}>
+          {tooLong ? (
+            <>Rejected: longer than {form.max_answer_length} characters.</>
+          ) : matched !== null ? (
+            <>Accepted: matches answer {matched + 1}. Full {form.marks} marks, no review needed.</>
+          ) : form.review_unmatched ? (
+            <>No match. Scores 0 and goes to the review queue for a person to judge.</>
+          ) : (
+            <>No match. Marked wrong straight away.</>
+          )}
+          <span className="mt-1 block font-mono text-xs opacity-80">Compared as: {compared || "—"}</span>
+        </div>
+      )}
+    </Field>
   );
 }

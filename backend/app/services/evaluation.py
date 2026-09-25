@@ -38,9 +38,56 @@ class Evaluation:
     detail: dict = field(default_factory=dict)
 
 
-def normalize(text: str, case_sensitive: bool) -> str:
+def normalize(text: str, case_sensitive: bool, trailing_slash: bool = False) -> str:
+    """Whitespace collapsed always; case and a trailing slash by question.
+
+    A path typed with a trailing slash is the same path. Whether that counts is
+    the author's call, because sometimes the slash is the answer.
+    """
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if trailing_slash and len(cleaned) > 1:
+        cleaned = cleaned.rstrip("/")
     return cleaned if case_sensitive else cleaned.casefold()
+
+
+def accepted_entries(question: Question) -> list[tuple[str, str]]:
+    """(value, kind) for each accepted answer.
+
+    Stored either as a bare string, which is what every question written before
+    patterns existed holds, or as {"value": ..., "kind": "text" | "regex"}.
+    """
+    out: list[tuple[str, str]] = []
+    for entry in question.accepted_answers or []:
+        if isinstance(entry, dict):
+            value = str(entry.get("value") or "")
+            kind = entry.get("kind") or "text"
+        else:
+            value, kind = str(entry), "text"
+        if value:
+            out.append((value, "regex" if kind == "regex" else "text"))
+    return out
+
+
+def short_matches(question: Question, given: str) -> tuple[bool, str]:
+    """Does this answer match, and what was actually compared."""
+    slash = bool(getattr(question, "ignore_trailing_slash", False))
+    cleaned = normalize(given, question.case_sensitive, slash)
+    if not cleaned:
+        return False, cleaned
+
+    for value, kind in accepted_entries(question):
+        if kind == "regex":
+            flags = 0 if question.case_sensitive else re.IGNORECASE
+            try:
+                # fullmatch: a pattern is the whole answer, not a substring of
+                # it, or ".*" would accept everything anyone ever typed.
+                if re.fullmatch(value, cleaned, flags):
+                    return True, cleaned
+            except re.error:
+                continue          # a broken pattern never matches, never raises
+        elif cleaned == normalize(value, question.case_sensitive, slash):
+            return True, cleaned
+    return False, cleaned
 
 
 def _mcq(question: Question, payload: dict, max_score: float) -> Evaluation:
@@ -67,6 +114,12 @@ def _msq(question: Question, payload: dict, max_score: float) -> Evaluation:
     if question.msq_scoring is MSQScoring.ALL_OR_NOTHING:
         ok = selected == correct
         score = max_score if ok else -question.negative_marks
+    elif question.msq_scoring is MSQScoring.PARTIAL_STRICT:
+        # Credit per correct tick, but any wrong tick scores nothing. Ticking
+        # every option is then worth zero rather than most of the marks.
+        ratio = 0.0 if (misses or not correct) else hits / len(correct)
+        score = round(max_score * ratio, 3)
+        ok = selected == correct
     else:
         # Partial: credit for correct picks, cancelled by wrong picks, floored at
         # zero so a wrong-heavy answer cannot go below an empty one.
@@ -83,15 +136,19 @@ def _msq(question: Question, payload: dict, max_score: float) -> Evaluation:
 
 
 def _short(question: Question, payload: dict, max_score: float) -> Evaluation:
-    given = normalize(str(payload.get("text") or ""), question.case_sensitive)
-    accepted = [normalize(str(a), question.case_sensitive) for a in (question.accepted_answers or [])]
-    ok = bool(given) and given in accepted
+    raw = str(payload.get("text") or "")
+    limit = getattr(question, "max_answer_length", None)
+    if limit and len(raw.strip()) > limit:
+        return Evaluation(0.0, max_score, False,
+                          {"submitted": raw, "reason": f"longer than {limit} characters"})
+
+    ok, compared = short_matches(question, raw)
     score = max_score if ok else -question.negative_marks
     return Evaluation(
         score=max(score, -question.negative_marks),
         max_score=max_score,
         is_correct=ok,
-        detail={"submitted": payload.get("text")},
+        detail={"submitted": raw, "compared_as": compared},
     )
 
 

@@ -53,6 +53,11 @@ export function QuestionPreview({ form }: { form: any }) {
           ? <Markdown source={form.body_md} className="mt-2 text-sm" />
           : <p className="mt-2 text-sm text-ink-faint">No question text yet.</p>}
 
+        {form.snippet?.trim() && (
+          <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
+                          leading-relaxed text-slate-100"><code>{form.snippet}</code></pre>
+        )}
+
         {form.hint?.trim() && (
           <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line
                         px-2 py-1 text-xs text-ink-muted">

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
@@ -50,8 +52,17 @@ def _validate(body: QuestionIn) -> None:
         if qtype is QuestionType.MCQ and len(correct) != 1:
             raise HTTPException(422, "An MCQ must have exactly one correct option")
 
-    if qtype is QuestionType.SHORT and not body.accepted_answers:
-        raise HTTPException(422, "A short-answer question needs at least one accepted answer")
+    if qtype is QuestionType.SHORT:
+        if not body.accepted_answers:
+            raise HTTPException(422, "A short-answer question needs at least one accepted answer")
+        for entry in body.accepted_answers:
+            if isinstance(entry, str) or entry.kind != "regex":
+                continue
+            try:
+                re.compile(entry.value)
+            except re.error as exc:
+                raise HTTPException(
+                    422, f"'{entry.value}' is not a usable pattern: {exc}") from None
 
     if qtype is QuestionType.PRACTICAL:
         if not body.environment_id:
@@ -80,12 +91,29 @@ def _apply(question: Question, body: QuestionIn) -> None:
     question.body_md = body.body_md
     question.hint = body.hint
     question.marks = body.marks
-    question.negative_marks = body.negative_marks
+    question.negative_percent = body.negative_percent
+    # A share of the marks beats a fixed number: change 2 marks to 4 and a
+    # "25%" penalty follows, while a hand-typed 0.5 quietly stops being 25%.
+    question.negative_marks = (
+        round(body.marks * body.negative_percent / 100, 3)
+        if body.negative_percent is not None else body.negative_marks
+    )
+    question.expected_time_minutes = body.expected_time_minutes
+    question.explanation = body.explanation
+    question.snippet = body.snippet
     question.tags = body.tags
     question.time_limit_seconds = body.time_limit_seconds
-    question.accepted_answers = body.accepted_answers
+    question.accepted_answers = [
+        a if isinstance(a, str) else {"value": a.value, "kind": a.kind}
+        for a in body.accepted_answers
+    ]
     question.case_sensitive = body.case_sensitive
+    question.ignore_trailing_slash = body.ignore_trailing_slash
+    question.max_answer_length = body.max_answer_length
+    question.review_unmatched = body.review_unmatched
     question.msq_scoring = MSQScoring(body.msq_scoring)
+    question.shuffle_options = body.shuffle_options
+    question.pin_last_option = body.pin_last_option
     question.environment_id = body.environment_id
     question.per_candidate_flag = body.per_candidate_flag
     question.static_answer = body.static_answer

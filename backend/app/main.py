@@ -73,6 +73,15 @@ COLUMN_PATCHES = [
     # a 500; as jsonb it is native and indexable.
     "ALTER TABLE questions ALTER COLUMN tags TYPE JSONB USING tags::jsonb",
     "CREATE INDEX IF NOT EXISTS ix_questions_tags ON questions USING gin (tags)",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS negative_percent DOUBLE PRECISION",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS expected_time_minutes INTEGER",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS explanation TEXT",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS snippet TEXT",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS ignore_trailing_slash BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS max_answer_length INTEGER",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS review_unmatched BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS pin_last_option BOOLEAN NOT NULL DEFAULT FALSE",
     "UPDATE exams SET registration_code = UPPER(registration_code) "
     "WHERE registration_code IS NOT NULL AND registration_code <> UPPER(registration_code)",
 ]

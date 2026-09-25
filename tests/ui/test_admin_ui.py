@@ -109,8 +109,10 @@ def main():
         drv.shot(d, "admin-question-editor")
 
         page_button(d, "Create question").click()
-        drv.wait_text(d, "Question bank", timeout=20)
-        drv.wait_rows(d, 1)
+        # Wait for the question itself, not for "a table exists": the editor
+        # now has a scoring table of its own, so a row count is satisfied
+        # before the navigation has even happened.
+        drv.wait_text(d, code, timeout=20)
         check("the question is created", code in d.page_source, True)
 
         section("validation guides rather than fails")
@@ -122,8 +124,12 @@ def main():
               "Before you can save" in d.page_source, True)
         check("saving is blocked until it is valid",
               page_button(d, "Create question").get_attribute("disabled") is not None, True)
-        check("short answers are called out as the reviewed type",
-              "only type sent for human review" in d.page_source, True)
+        check("the author decides what an unmatched answer means",
+              "Send to human review" in d.page_source and "Mark wrong" in d.page_source, True)
+        check("an answer can be a pattern rather than a fixed string",
+              "Pattern (regex)" in d.page_source, True)
+        check("and they can try one before anyone sits it",
+              "Try an answer" in d.page_source, True)
         page_button(d, "Cancel").click()
         drv.wait_text(d, "Question bank", timeout=20)
 

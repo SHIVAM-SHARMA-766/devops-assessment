@@ -261,8 +261,16 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
     max_score = 0.0
     for position, link in enumerate(ordered, start=1):
         option_ids = [o.id for o in link.question.options]
-        if exam.shuffle_options and option_ids:
-            rng.shuffle(option_ids)
+        # The exam can switch shuffling off for everything, and a question can
+        # opt out of it — for the ones where the order carries meaning.
+        if exam.shuffle_options and link.question.shuffle_options and option_ids:
+            if link.question.pin_last_option and len(option_ids) > 1:
+                # "None of the above" only means anything last.
+                head, tail = option_ids[:-1], option_ids[-1:]
+                rng.shuffle(head)
+                option_ids = head + tail
+            else:
+                rng.shuffle(option_ids)
         db.add(
             AttemptQuestion(
                 attempt_id=attempt.id,

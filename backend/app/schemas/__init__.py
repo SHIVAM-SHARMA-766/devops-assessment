@@ -82,6 +82,11 @@ class TestCaseOut(ORMModel):
     weight: float
 
 
+class AcceptedAnswerIn(BaseModel):
+    value: str
+    kind: Literal["text", "regex"] = "text"
+
+
 class QuestionIn(BaseModel):
     code: str = Field(min_length=2, max_length=64)
     type: Literal["mcq", "msq", "short", "practical", "programming"]
@@ -91,12 +96,24 @@ class QuestionIn(BaseModel):
     hint: str | None = None
     marks: float = Field(default=1.0, gt=0)
     negative_marks: float = Field(default=0.0, ge=0)
+    # When given, negative_marks is derived from it on save, so editing the
+    # marks carries the penalty along instead of stranding it.
+    negative_percent: float | None = Field(default=None, ge=0, le=100)
+    expected_time_minutes: int | None = Field(default=None, ge=0, le=240)
+    explanation: str | None = None
+    snippet: str | None = None
     tags: list[str] = Field(default_factory=list)
     time_limit_seconds: int | None = None
 
-    accepted_answers: list[str] = Field(default_factory=list)
+    # Either "text" or {"value": ..., "kind": "text" | "regex"}.
+    accepted_answers: list[AcceptedAnswerIn | str] = Field(default_factory=list)
     case_sensitive: bool = False
-    msq_scoring: Literal["all_or_nothing", "partial"] = "all_or_nothing"
+    ignore_trailing_slash: bool = False
+    max_answer_length: int | None = Field(default=None, ge=1, le=2000)
+    review_unmatched: bool = True
+    msq_scoring: Literal["all_or_nothing", "partial", "partial_strict"] = "all_or_nothing"
+    shuffle_options: bool = True
+    pin_last_option: bool = False
 
     environment_id: int | None = None
     per_candidate_flag: bool = True
@@ -135,11 +152,20 @@ class QuestionAdminOut(ORMModel):
     hint: str | None
     marks: float
     negative_marks: float
+    negative_percent: float | None
+    expected_time_minutes: int | None
+    explanation: str | None
+    snippet: str | None
     tags: list
     time_limit_seconds: int | None
     accepted_answers: list
     case_sensitive: bool
+    ignore_trailing_slash: bool
+    max_answer_length: int | None
+    review_unmatched: bool
     msq_scoring: str
+    shuffle_options: bool
+    pin_last_option: bool
     environment_id: int | None
     per_candidate_flag: bool
     static_answer: str | None

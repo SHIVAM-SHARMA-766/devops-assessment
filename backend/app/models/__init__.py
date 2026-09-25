@@ -80,7 +80,11 @@ class FieldType(str, enum.Enum):
 
 class MSQScoring(str, enum.Enum):
     ALL_OR_NOTHING = "all_or_nothing"
+    # Credit per correct tick, cancelled by wrong ones.
     PARTIAL = "partial"
+    # Credit per correct tick, but one wrong tick scores the question zero.
+    # Stops a candidate ticking everything and collecting most of the marks.
+    PARTIAL_STRICT = "partial_strict"
 
 
 class ExamStatus(str, enum.Enum):
@@ -175,20 +179,44 @@ class Question(Base, TimestampMixin):
     hint: Mapped[str | None] = mapped_column(Text)
     marks: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     negative_marks: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # Authored as a share of the marks, so editing the marks does not silently
+    # leave a penalty behind that no longer fits. negative_marks stays the
+    # number everything scores against; this is what it was derived from.
+    negative_percent: Mapped[float | None] = mapped_column(Float)
+    # Roughly how long this takes, for the "does the paper fit the clock" sum.
+    expected_time_minutes: Mapped[int | None] = mapped_column(Integer)
+    # Why the answer is the answer. Reviewers always see it; candidates only
+    # when the exam reveals correct answers.
+    explanation: Mapped[str | None] = mapped_column(Text)
+    # A config file, some command output, the code the question is about.
+    snippet: Mapped[str | None] = mapped_column(Text)
     # Free-form tags instead of a fixed module list: a bank outgrows any
     # enumeration an admin picks on day one, and a question is usually about
     # more than one thing.
     tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     time_limit_seconds: Mapped[int | None] = mapped_column(Integer)
 
-    # short answer
+    # short answer. Each entry is either a plain string or
+    # {"value": ..., "kind": "text" | "regex"}; the bare string form is what
+    # every question written before patterns existed still holds.
     accepted_answers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     case_sensitive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ignore_trailing_slash: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    max_answer_length: Mapped[int | None] = mapped_column(Integer)
+    # What happens when nothing matches: a person decides, or it is simply
+    # wrong. Review is right for free text and wasteful for a closed list.
+    review_unmatched: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # msq
     msq_scoring: Mapped[MSQScoring] = mapped_column(
         Enum(MSQScoring, native_enum=False), default=MSQScoring.ALL_OR_NOTHING, nullable=False
     )
+
+    # Option order. The exam can switch shuffling off for everything; a
+    # question can also opt out, for the ones where order carries meaning.
+    shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # "None of the above" only makes sense last, wherever the rest land.
+    pin_last_option: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # practical
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("question_environments.id", ondelete="SET NULL"))

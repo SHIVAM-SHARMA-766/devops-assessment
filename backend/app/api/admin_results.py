@@ -35,6 +35,7 @@ from app.models import (
 )
 from app.schemas import ReviewIn
 from app.services import attempts as svc
+from app.services import evaluation
 from app.services import workbook
 
 router = APIRouter(prefix="/admin", tags=["admin:results"])
@@ -54,6 +55,11 @@ def _needs_review(answer: CandidateAnswer) -> bool:
         return False          # a human has already looked at it
     if answer.is_correct:
         return False          # matched an accepted answer exactly
+    # Some questions have a closed list of right answers, and anything else is
+    # simply wrong; queueing those wastes the reviewer's attention on the ones
+    # that genuinely need it.
+    if not getattr(answer.question, "review_unmatched", True):
+        return False
     return bool((answer.payload or {}).get("text", "").strip())
 
 
@@ -159,7 +165,11 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
         if question.type in (QuestionType.MCQ, QuestionType.MSQ):
             return " | ".join(o.text for o in question.options if o.is_correct)
         if question.type is QuestionType.SHORT:
-            return " | ".join(question.accepted_answers or [])
+            # Either a bare string or {"value", "kind"}; a pattern is shown
+            # as a pattern so a reviewer knows why an odd answer matched.
+            return " | ".join(
+                v if k == "text" else f"/{v}/"
+                for v, k in evaluation.accepted_entries(question))
         if question.type is QuestionType.PRACTICAL:
             return derive_flag(attempt_id, question.id) if question.per_candidate_flag \
                 else (question.static_answer or "")
@@ -304,7 +314,8 @@ def review_queue(exam_id: int, db: Session = Depends(get_db), _: User = Depends(
             "title": answer.question.title,
             "tags": answer.question.tags,
             "max_score": answer.max_score,
-            "accepted": answer.question.accepted_answers or [],
+            "accepted": [v if k == "text" else f"/{v}/"
+                         for v, k in evaluation.accepted_entries(answer.question)],
             "answers": [],
         })
         bucket["answers"].append({
