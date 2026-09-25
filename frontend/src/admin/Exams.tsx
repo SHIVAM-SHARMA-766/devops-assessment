@@ -293,30 +293,13 @@ export function ExamBuilder() {
 
       <RegistrationCard exam={exam} onChanged={load} />
 
-      <Card title="Candidates" subtitle="Registered or assigned. Only these people can start the exam."
-            actions={<Button size="sm" variant="secondary" onClick={() => setAssigning(true)}>Assign candidates</Button>}
-            padded={false}>
-        {candidates.length === 0 ? (
-          <div className="p-6"><EmptyState title="Nobody assigned yet"
-            body="Assign candidates so the exam appears on their dashboard." /></div>
-        ) : (
-          <Table head={<tr><th className="th">Name</th><th className="th">Email</th><th className="th sr-only">Remove</th></tr>}>
-            {candidates.map((c) => (
-              <tr key={c.id} className="hover:bg-slate-50">
-                <td className="td font-medium">{c.full_name}</td>
-                <td className="td text-slate-500">{c.email}</td>
-                <td className="td text-right">
-                  <Button variant="ghost" size="sm" className="text-rose-600"
-                          onClick={async () => {
-                            await api.del(`/admin/exams/${id}/candidates/${c.id}`);
-                            toast.success("Unassigned"); load();
-                          }}>Remove</Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </Card>
+      <CandidatesCard examId={id} />
+
+      <div className="flex justify-end">
+        <Button variant="secondary" size="sm" onClick={() => setAssigning(true)}>
+          Assign candidates manually
+        </Button>
+      </div>
 
       {picker && <QuestionPicker examId={id} existing={questions.map((q) => q.question_id)}
                                  onClose={() => setPicker(false)}
@@ -327,6 +310,95 @@ export function ExamBuilder() {
       {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
                              onSaved={() => { setSettings(false); load(); }} />}
     </div>
+  );
+}
+
+/** Registered candidates and how far each of them got, on the exam's own page. */
+function CandidatesCard({ examId }: { examId: number }) {
+  const [data, setData] = useState<any>(null);
+  const nav = useNavigate();
+
+  const load = () => api.get<any>(`/admin/exams/${examId}/overview`)
+    .then(setData).catch(() => setData(null));
+  useEffect(() => { load(); }, [examId]);
+
+  if (!data) return <Card title="Candidates"><Loading /></Card>;
+  const s = data.summary;
+
+  const TONE: Record<string, any> = {
+    not_started: "slate", in_progress: "blue", submitted: "green",
+    expired: "amber", terminated: "red",
+  };
+  const LABEL: Record<string, string> = {
+    not_started: "Not started", in_progress: "In progress", submitted: "Submitted",
+    expired: "Time up", terminated: "Terminated",
+  };
+
+  return (
+    <Card title="Candidates"
+          subtitle="Everyone who registered with this exam's code, and how far they got."
+          actions={<Button variant="secondary" size="sm" onClick={load}>Refresh</Button>}
+          padded={false}>
+      <div className="grid gap-3 border-b border-slate-200 p-5 sm:grid-cols-5">
+        {[
+          ["Registered", s.registered, "slate"],
+          ["Not started", s.not_started, "slate"],
+          ["In progress", s.in_progress, "blue"],
+          ["Completed", s.completed, "green"],
+          ["Flagged", s.flagged, s.flagged ? "red" : "slate"],
+        ].map(([label, value, tone]) => (
+          <div key={label as string} className="rounded-lg bg-slate-50 px-4 py-3">
+            <p className="text-xs text-slate-500">{label}</p>
+            <p className={`mt-0.5 text-2xl font-semibold tabular-nums ${
+              tone === "red" ? "text-rose-600" : tone === "green" ? "text-emerald-600"
+              : tone === "blue" ? "text-blue-600" : "text-slate-900"}`}>{value}</p>
+          </div>
+        ))}
+      </div>
+
+      {data.candidates.length === 0 ? (
+        <div className="p-6">
+          <EmptyState title="Nobody has registered yet"
+                      body="Share the exam code above. Candidates register themselves with it." />
+        </div>
+      ) : (
+        <Table head={<tr>
+                 <th className="th">Candidate</th><th className="th">Candidate ID</th>
+                 <th className="th">Registered</th><th className="th">Rules</th>
+                 <th className="th">Status</th><th className="th">Score</th>
+                 <th className="th">Flags</th><th className="th sr-only">Open</th>
+               </tr>}>
+          {data.candidates.map((c: any) => (
+            <tr key={c.user_id} className={c.flagged ? "bg-rose-50/40" : "hover:bg-slate-50"}>
+              <td className="td">
+                <p className="font-medium text-slate-900">{c.name}</p>
+                <p className="text-xs text-slate-500">{c.email}{c.phone ? ` · ${c.phone}` : ""}</p>
+              </td>
+              <td className="td font-mono text-xs">{c.candidate_id ?? "—"}</td>
+              <td className="td text-xs text-slate-500">{when(c.registered_at)}</td>
+              <td className="td">
+                {c.acknowledged ? <Badge tone="green">accepted</Badge>
+                                : <span className="text-xs text-slate-400">—</span>}
+              </td>
+              <td className="td"><Badge tone={TONE[c.status]}>{LABEL[c.status]}</Badge></td>
+              <td className="td tabular-nums">
+                {c.score != null ? `${c.score} / ${c.max_score}` : <span className="text-slate-300">—</span>}
+              </td>
+              <td className="td">
+                {c.violations > 0 ? <Badge tone={c.flagged ? "red" : "amber"}>{c.violations}</Badge>
+                                  : <span className="text-slate-300">0</span>}
+              </td>
+              <td className="td text-right">
+                {c.attempt_id && (
+                  <Button variant="ghost" size="sm"
+                          onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>Review</Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
   );
 }
 
@@ -360,17 +432,33 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
 
   return (
     <Card title="Registration"
-          subtitle="Let candidates register themselves instead of assigning them one by one."
+          subtitle="Share the code. Candidates register themselves with it, then sign in with it."
           actions={<Badge tone={exam.registration_open ? "green" : "slate"}>
             {exam.registration_open ? "Open" : "Closed"}
           </Badge>}>
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
+            Exam code — share this with candidates
+          </p>
+          <p className="mt-0.5 font-mono text-xl font-semibold tracking-wide text-slate-900">
+            {exam.registration_code}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" className="ml-auto"
+                onClick={() => navigator.clipboard?.writeText(exam.registration_code ?? "")}>
+          Copy code
+        </Button>
+      </div>
+
       <div className="flex flex-wrap items-end gap-4">
         <div className="min-w-[240px] flex-1">
-          <label className="label">Registration code</label>
-          <input className="input font-mono" value={code} placeholder="Leave blank for no code"
+          <label className="label">Change the code</label>
+          <input className="input font-mono" value={code}
                  onChange={(e) => setCode(e.target.value)} />
           <p className="hint">
-            Candidates must type this to register. Share it with the people you invited.
+            Allocated automatically and unique across every exam. Candidates type it
+            to register, and again with their email and password to sign in.
           </p>
         </div>
         <div className="flex gap-2">
@@ -386,7 +474,8 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
       </div>
       {exam.registration_open && (
         <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-          This exam is listed on every candidate's dashboard under “Open for registration”.
+          Candidates can register at <code>/register</code> with this code. No account
+          is needed first — they choose their own password while registering.
         </p>
       )}
     </Card>

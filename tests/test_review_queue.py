@@ -12,10 +12,9 @@ def main():
     ids = fx.make_questions(a)
     exam_id = fx.make_exam(a, [ids["mcq"], ids["msq"], ids["short"], ids["programming"]])
 
-    right, ruid, _ = fx.make_candidate(a)
-    typo, tuid, typo_email = fx.make_candidate(a)
-    blank, buid, _ = fx.make_candidate(a)
-    fx.assign(a, exam_id, [ruid, tuid, buid])
+    right, ruid, _ = fx.make_candidate(a, exam_id)
+    typo, tuid, typo_email = fx.make_candidate(a, exam_id)
+    blank, buid, _ = fx.make_candidate(a, exam_id)
     fx.publish(a, exam_id)
 
     # one candidate answers everything correctly
@@ -80,9 +79,8 @@ def main():
     # three more candidates make the same typo
     emails = []
     for _ in range(3):
-        c, uid, email = fx.make_candidate(a)
+        c, uid, email = fx.make_candidate(a, exam_id)
         emails.append(email)
-        a.post(f"/admin/exams/{exam_id}/candidates", json=[uid])
         att = fx.start(c, exam_id)
         c.put(f"/candidate/attempts/{att}/answers/{ids['short']}",
               json={"payload": {"text": "git chekout -b"}})

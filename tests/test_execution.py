@@ -50,7 +50,7 @@ def main():
     a = admin()
     ids = fx.make_questions(a)
     exam_id = fx.make_exam(a, [ids["programming"]])
-    cand, user_id, _ = fx.make_candidate(a)
+    cand, user_id, _ = fx.make_candidate(a, exam_id)
     fx.assign(a, exam_id, [user_id])
     fx.publish(a, exam_id)
     attempt_id = fx.start(cand, exam_id)
@@ -103,7 +103,7 @@ def main():
                         "is_hidden": False, "weight": 1}],
     }).json()["id"]
     exam2 = fx.make_exam(a, [bash_q])
-    cand2, uid2, _ = fx.make_candidate(a)
+    cand2, uid2, _ = fx.make_candidate(a, exam2)
     fx.assign(a, exam2, [uid2]); fx.publish(a, exam2)
     att2 = fx.start(cand2, exam2)
     job = cand2.post(f"/execution/attempts/{att2}/run/{bash_q}",
@@ -112,7 +112,7 @@ def main():
     check("bash solutions run and pass", res.get("passed_count"), 1)
 
     section("execution authorization")
-    intruder, _, _ = fx.make_candidate(a)
+    intruder, _, _ = fx.make_candidate(a, exam_id)
     check("another candidate cannot run code on this attempt",
           intruder.post(f"/execution/attempts/{attempt_id}/run/{qid}",
                         json={"code": "print(1)", "language": "python"}).status_code, 404)

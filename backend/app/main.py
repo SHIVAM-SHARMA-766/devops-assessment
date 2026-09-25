@@ -42,6 +42,9 @@ COLUMN_PATCHES = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS candidate_id VARCHAR(32)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_candidate_id ON users (candidate_id)",
     "ALTER TABLE exam_candidates ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ",
+    "ALTER TABLE exam_candidates ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_exams_registration_code "
+    "ON exams (registration_code)",
 ]
 
 

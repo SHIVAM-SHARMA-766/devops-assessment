@@ -74,15 +74,12 @@ def main():
         section("candidate exam")
         c = drv.browser()
         try:
-            drv.login(c, email, "CandPass12345")
-            drv.wait_text(c, "Your assessments")
-            check("the assigned exam is listed", "DevOps Fresher" in c.page_source, True)
-            check("exams cannot be browsed for", "Open for registration" in c.page_source, False)
-            drv.shot(c, "ui-candidate-home")
-
-            # Candidates reach the exam through the instructions page now.
-            drv.click_text(c, "View instructions")
+            drv.login(c, email, "CandPass12345", fx.exam_code(a, exam_id))
             drv.wait_text(c, "Instructions and rules", timeout=25)
+            check("signing in lands on the instructions for that exam",
+                  "/instructions" in c.current_url, True)
+            check("the exam is named", "DevOps Fresher" in c.page_source, True)
+            drv.shot(c, "ui-candidate-home")
             c.find_element(By.XPATH,
                 "//label[contains(., 'I have read and understood')]//input").click()
             time.sleep(0.4)
@@ -227,7 +224,7 @@ def main():
         section("route protection in the browser")
         c2 = drv.browser()
         try:
-            drv.login(c2, email, "CandPass12345")
+            drv.login(c2, email, "CandPass12345", fx.exam_code(a, exam_id))
             c2.get(f"{drv.BASE}/admin/questions")
             time.sleep(2)
             check("a candidate is bounced off admin routes",

@@ -19,9 +19,10 @@ class RegisterIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    # Either the email they registered with or the candidate id they were given.
+    # Candidates sign in with all three. Administrators leave exam_code empty.
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=128)
+    exam_code: str | None = Field(default=None, max_length=64)
 
 
 class PublicRegisterIn(BaseModel):
@@ -29,6 +30,8 @@ class PublicRegisterIn(BaseModel):
     email: EmailStr
     phone: str | None = Field(default=None, max_length=32)
     exam_code: str = Field(min_length=1, max_length=64)
+    # Chosen by the candidate, not issued. Nothing to lose before exam day.
+    password: str = Field(min_length=8, max_length=128)
 
 
 class UserOut(ORMModel):
@@ -39,6 +42,7 @@ class UserOut(ORMModel):
     is_active: bool
     phone: str | None = None
     candidate_id: str | None = None
+    exam_id: int | None = None
     created_at: datetime
 
 
@@ -167,6 +171,7 @@ class ExamIn(BaseModel):
     violation_flag_at: int = 3
     violation_autosubmit_at: int = 0
     registration_open: bool = False
+    # Left blank on create, the server allocates a unique one.
     registration_code: str | None = None
 
 

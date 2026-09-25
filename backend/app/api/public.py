@@ -8,9 +8,7 @@ them reveal anything about an exam the caller could not already name.
 
 from __future__ import annotations
 
-import hmac
 import secrets
-import string
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
@@ -20,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import client_ip
 from app.config import settings
 from app.core import audit, rate_limit
+from app.core.codes import unique_candidate_id
 from app.core.security import hash_password
 from app.db import get_db
 from app.models import Exam, ExamCandidate, ExamStatus, Role, User
@@ -27,40 +26,16 @@ from app.schemas import PublicRegisterIn
 
 router = APIRouter(prefix="/public", tags=["public"])
 
-# No 0/O or 1/I: these get read aloud and written down in an exam hall.
-ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-PASSWORD_ALPHABET = string.ascii_letters.replace("l", "").replace("O", "") + string.digits
-
-
-def _new_candidate_id(db: Session) -> str:
-    for _ in range(30):
-        code = "CAND-" + "".join(secrets.choice(ID_ALPHABET) for _ in range(6))
-        if not db.scalar(select(User).where(User.candidate_id == code)):
-            return code
-    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Could not allocate a candidate id, please try again")
-
-
-def _new_password() -> str:
-    return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(10))
-
-
 def _find_exam(db: Session, code: str) -> Exam:
-    code = code.strip()
-    candidates = db.scalars(
-        select(Exam).where(
-            Exam.registration_open.is_(True),
-            Exam.status.in_([ExamStatus.SCHEDULED, ExamStatus.LIVE]),
-            Exam.registration_code.isnot(None),
-        )
-    ).all()
-    for exam in candidates:
-        if hmac.compare_digest((exam.registration_code or "").strip().lower(), code.lower()):
-            return exam
+    exam = db.scalar(select(Exam).where(Exam.registration_code == code.strip()))
     # One message for a wrong code, a closed exam and an unpublished one: the
     # form must not become a way to probe which codes exist.
-    raise HTTPException(status.HTTP_404_NOT_FOUND,
-                        "That exam code is not valid, or registration has closed")
+    if (exam is None
+            or not exam.registration_open
+            or exam.status not in (ExamStatus.SCHEDULED, ExamStatus.LIVE)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND,
+                            "That exam code is not valid, or registration has closed")
+    return exam
 
 
 def _exam_details(exam: Exam) -> dict:
@@ -97,13 +72,14 @@ def register(body: PublicRegisterIn, request: Request, db: Session = Depends(get
         if already:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                "You are already registered for this exam. Sign in with the "
-                "candidate id and password you were given.")
+                "You are already registered for this exam. Sign in with your "
+                "email, this exam code and the password you chose.")
 
-        # Known candidate, new exam: enrol them, but never reissue a password —
-        # that would be an unauthenticated password reset for anyone who knows
-        # an email address and a public exam code.
-        db.add(ExamCandidate(exam_id=exam.id, user_id=existing.id))
+        # Known candidate, new exam: a second registration with its own password.
+        # Their other exam's password is untouched, so one leaking does not open
+        # the other, and this cannot be used to reset an existing one.
+        db.add(ExamCandidate(exam_id=exam.id, user_id=existing.id,
+                             password_hash=hash_password(body.password)))
         audit.record(db, actor_id=existing.id, action="public.enrol_existing",
                      entity="exam", entity_id=exam.id, ip=ip)
         db.commit()
@@ -111,26 +87,28 @@ def register(body: PublicRegisterIn, request: Request, db: Session = Depends(get
             "registered": True,
             "new_account": False,
             "candidate_id": existing.candidate_id,
-            "password": None,
+            "email": existing.email,
+            "exam_code": exam.registration_code,
             "exam": _exam_details(exam),
-            "message": ("You already have an account, so it has been added to your "
-                        "existing login. Use the password you were given before."),
+            "message": ("You already had an account, so this exam was added to it. "
+                        "Sign in with the password you just chose."),
         }
 
-    candidate_id = _new_candidate_id(db)
-    password = _new_password()
+    candidate_id = unique_candidate_id(db)
     user = User(
         email=email,
         full_name=body.full_name.strip(),
         phone=body.phone,
-        password_hash=hash_password(password),
+        # Candidates have no account-wide password: everything is per exam.
+        password_hash=hash_password(secrets.token_urlsafe(32)),
         role=Role.CANDIDATE,          # never taken from the request body
         candidate_id=candidate_id,
     )
     db.add(user)
     try:
         db.flush()
-        db.add(ExamCandidate(exam_id=exam.id, user_id=user.id))
+        db.add(ExamCandidate(exam_id=exam.id, user_id=user.id,
+                             password_hash=hash_password(body.password)))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -141,13 +119,12 @@ def register(body: PublicRegisterIn, request: Request, db: Session = Depends(get
                  entity_id=exam.id, payload={"candidate_id": candidate_id}, ip=ip)
     db.commit()
 
-    # The password is returned exactly once, here. It is hashed in the database
-    # and cannot be read back.
     return {
         "registered": True,
         "new_account": True,
         "candidate_id": candidate_id,
-        "password": password,
+        "email": user.email,
+        "exam_code": exam.registration_code,
         "exam": _exam_details(exam),
-        "message": "Save these details. The password is shown only once.",
+        "message": "You can sign in with your email, the exam code and your password.",
     }

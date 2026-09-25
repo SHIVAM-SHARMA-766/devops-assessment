@@ -10,10 +10,13 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_admin
 from app.core import audit
+from app.core.codes import unique_exam_code
 from app.core.security import hash_password
 from app.db import get_db
 from app.models import (
+    AttemptStatus,
     Exam,
+    ExamAttempt,
     ExamCandidate,
     ExamQuestion,
     ExamSection,
@@ -55,7 +58,19 @@ def create_exam(
     if body.starts_at and body.ends_at and body.ends_at <= body.starts_at:
         raise HTTPException(422, "The exam window must end after it starts")
 
-    exam = Exam(**body.model_dump(), created_by_id=admin.id)
+    data = body.model_dump()
+    # The code is allocated here, not typed by an admin, because it has to be
+    # unique across every exam and a person choosing one will eventually reuse
+    # last year's. An admin can still override it afterwards.
+    requested = (data.pop("registration_code", None) or "").strip()
+    exam = Exam(**data, created_by_id=admin.id)
+    if requested:
+        if db.scalar(select(Exam).where(Exam.registration_code == requested)):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"Another exam already uses the code '{requested}'")
+        exam.registration_code = requested
+    else:
+        exam.registration_code = unique_exam_code(db)
     if body.starts_at:
         exam.status = ExamStatus.SCHEDULED
     db.add(exam)
@@ -80,7 +95,16 @@ def update_exam(
     exam = _get_exam(db, exam_id)
     if body.starts_at and body.ends_at and body.ends_at <= body.starts_at:
         raise HTTPException(422, "The exam window must end after it starts")
-    for key, value in body.model_dump().items():
+
+    data = body.model_dump()
+    requested = (data.pop("registration_code", None) or "").strip()
+    if requested and requested != (exam.registration_code or ""):
+        if db.scalar(select(Exam).where(Exam.registration_code == requested,
+                                        Exam.id != exam_id)):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"Another exam already uses the code '{requested}'")
+        exam.registration_code = requested
+    for key, value in data.items():
         setattr(exam, key, value)
     db.commit()
     db.refresh(exam)
@@ -125,6 +149,78 @@ def delete_exam(
 
 
 # ---------------------------------------------------------------- sections -- #
+@router.get("/exams/{exam_id}/overview")
+def exam_overview(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Everything about one exam on one screen: the code to hand out, who has
+    registered, and how far each of them got."""
+    exam = _get_exam(db, exam_id)
+
+    links = db.scalars(
+        select(ExamCandidate).where(ExamCandidate.exam_id == exam_id)
+        .options(selectinload(ExamCandidate.user))
+        .order_by(ExamCandidate.id.desc())
+    ).all()
+    attempts = db.scalars(
+        select(ExamAttempt).where(ExamAttempt.exam_id == exam_id)
+        .order_by(ExamAttempt.id.desc())
+    ).all()
+
+    latest: dict[int, ExamAttempt] = {}
+    for attempt in attempts:
+        latest.setdefault(attempt.user_id, attempt)
+
+    rows, counts = [], {"registered": len(links), "not_started": 0,
+                        "in_progress": 0, "completed": 0, "flagged": 0}
+    for link in links:
+        attempt = latest.get(link.user_id)
+        if attempt is None:
+            status_label = "not_started"
+            counts["not_started"] += 1
+        elif attempt.status is AttemptStatus.IN_PROGRESS:
+            status_label = "in_progress"
+            counts["in_progress"] += 1
+        else:
+            status_label = attempt.status.value
+            counts["completed"] += 1
+        if attempt is not None and attempt.flagged:
+            counts["flagged"] += 1
+
+        rows.append({
+            "user_id": link.user.id,
+            "candidate_id": link.user.candidate_id,
+            "name": link.user.full_name,
+            "email": link.user.email,
+            "phone": link.user.phone,
+            "registered_at": link.created_at,
+            "acknowledged": link.acknowledged_at is not None,
+            "status": status_label,
+            "attempt_id": attempt.id if attempt else None,
+            "submitted_at": attempt.submitted_at if attempt else None,
+            "score": (attempt.final_score if attempt and
+                      attempt.status is not AttemptStatus.IN_PROGRESS else None),
+            "max_score": attempt.max_score if attempt else None,
+            "passed": (attempt.passed if attempt and
+                       attempt.status is not AttemptStatus.IN_PROGRESS else None),
+            "flagged": attempt.flagged if attempt else False,
+            "violations": attempt.violation_count if attempt else 0,
+        })
+
+    return {
+        "exam": {
+            "id": exam.id, "title": exam.title, "status": exam.status.value,
+            "registration_code": exam.registration_code,
+            "registration_open": exam.registration_open,
+            "duration_minutes": exam.duration_minutes,
+            "starts_at": exam.starts_at, "ends_at": exam.ends_at,
+            "passing_percent": exam.passing_percent,
+            "question_count": len(exam.exam_questions),
+            "total_marks": sum(q.effective_marks for q in exam.exam_questions),
+        },
+        "summary": counts,
+        "candidates": rows,
+    }
+
+
 @router.post("/exams/{exam_id}/sections", response_model=SectionOut, status_code=201)
 def add_section(
     exam_id: int, body: SectionIn, db: Session = Depends(get_db), _: User = Depends(require_admin)
@@ -325,24 +421,17 @@ def set_registration(
     if open and not exam.exam_questions:
         raise HTTPException(422, "Add questions before opening registration")
 
-    # A code is how a candidate names the exam they want. If two open exams
-    # share one, whoever registers lands in whichever the lookup happens to
-    # find first — silently, and only noticed once they sit the wrong paper.
+    # Codes are unique across all exams, so a clash is caught here as well as by
+    # the database constraint.
     wanted = (code if code is not None else exam.registration_code or "").strip()
-    if open and wanted:
-        clash = db.scalar(
-            select(Exam).where(
-                Exam.id != exam_id,
-                Exam.registration_open.is_(True),
-                func.lower(Exam.registration_code) == wanted.lower(),
-            )
-        )
+    if wanted:
+        clash = db.scalar(select(Exam).where(Exam.id != exam_id,
+                                             Exam.registration_code == wanted))
         if clash:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                f"Exam #{clash.id} '{clash.title}' already uses that code while its "
-                "registration is open. Close that one, or choose a different code.",
-            )
+                f"Exam #{clash.id} '{clash.title}' already uses that code. "
+                "Choose a different one.")
 
     exam.registration_open = open
     if code is not None:

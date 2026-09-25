@@ -24,8 +24,8 @@ def main():
     ids = fx.make_questions(a)
     exam_id = fx.make_exam(a, [ids["mcq"], ids["short"]], require_fullscreen=False)
     fx.publish(a, exam_id)
-    code = f"HIRE-{fx.unique('x').split('-')[-1].upper()}"
-    a.post(f"/admin/exams/{exam_id}/registration?open=true&code={code}")
+    code = fx.exam_code(a, exam_id)
+    a.post(f"/admin/exams/{exam_id}/registration?open=true")
 
     email = f"{fx.unique('walkin')}@example.com"
     d = drv.browser()
@@ -34,12 +34,15 @@ def main():
         d.get(f"{drv.BASE}/register")
         drv.wait_text(d, "Register for your exam", timeout=20)
         check("the form asks for an exam code first", "Exam code" in d.page_source, True)
-        check("no password is asked for", "Password" in d.page_source, False)
+        check("the candidate chooses their own password",
+              "Choose a password" in d.page_source, True)
         drv.shot(d, "public-register")
 
-        field(d, "Exam code").send_keys("WRONG-CODE")
+        field(d, "Exam code").send_keys("EX-ZZZZ-ZZZZ")
         field(d, "Full name").send_keys("Walk In")
         field(d, "Email").send_keys(email)
+        field(d, "Choose a password").send_keys("WalkInPass123")
+        field(d, "Confirm password").send_keys("WalkInPass123")
         drv.click_text(d, "Register")
         time.sleep(2.5)
         check("a wrong code is refused with a reason",
@@ -50,40 +53,34 @@ def main():
         drv.click_text(d, "Register")
         drv.wait_text(d, "You are registered", timeout=25)
 
-        section("credentials are issued on screen")
+        section("what you need to sign in is shown back")
         body = d.find_element(By.TAG_NAME, "body").text
         cand_id = re.search(r"CAND-[A-Z0-9]{6}", body)
         check("a candidate id is shown", bool(cand_id), True)
-        check("a password is shown", "Password" in body, True)
-        check("it warns the password is shown once", "shown once" in body, True)
+        check("the exam code is repeated", code in body, True)
+        check("their email is repeated", email in body, True)
+        check("the password is theirs, not issued",
+              "the one you just chose" in body, True)
         check("the exam details are shown",
               "Duration" in body and "Pass mark" in body, True)
         drv.shot(d, "public-credentials")
+        password = "WalkInPass123"
 
-        password = None
-        for line in body.splitlines():
-            if line.strip() and line.strip() not in ("Password",) and \
-               re.fullmatch(r"[A-Za-z0-9]{10}", line.strip()):
-                password = line.strip()
-        check("the password can be read off the page", bool(password), True)
-        if not password or not cand_id:
-            return
-
-        section("signing in with the issued id")
+        section("signing in takes all three")
         d.get(f"{drv.BASE}/login")
-        drv.wait_text(d, "Candidate ID or email", timeout=20)
-        field(d, "Candidate ID or email").send_keys(cand_id.group(0))
+        drv.wait_text(d, "Exam code", timeout=20)
+        check("the sign-in form has an exam code field", "Exam code" in d.page_source, True)
+        check("there is a separate administrator tab",
+              "Administrator" in d.page_source, True)
+
+        field(d, "Exam code").send_keys(code)
+        field(d, "Email or candidate ID").send_keys(email)
         d.find_element(By.CSS_SELECTOR, "input[type=password]").send_keys(password)
         drv.click_text(d, "Sign in")
-        drv.wait_text(d, "Your assessments", timeout=25)
-        check("the issued credentials sign in", "Your assessments" in d.page_source, True)
-        check("their exam is already listed", "DevOps Fresher" in d.page_source, True)
-        check("exams cannot be browsed", "Open for registration" in d.page_source, False)
-        drv.shot(d, "public-dashboard")
 
-        section("the instructions gate")
-        drv.click_text(d, "View instructions")
+        section("login lands straight on the instructions")
         drv.wait_text(d, "Instructions and rules", timeout=25)
+        check("no dashboard in between", "/instructions" in d.current_url, True)
         check("rules are shown", "The timer runs on our server" in d.page_source, True)
         check("the lockout rule is explained",
               "blanks the screen" in d.page_source, True)
@@ -115,30 +112,28 @@ def main():
                              starts_at=soon.isoformat().replace("+00:00", "Z"),
                              ends_at=later.isoformat().replace("+00:00", "Z"))
     fx.publish(a, scheduled)
-    code2 = f"LATER-{fx.unique('y').split('-')[-1].upper()}"
-    a.post(f"/admin/exams/{scheduled}/registration?open=true&code={code2}")
+    code2 = fx.exam_code(a, scheduled)
+    a.post(f"/admin/exams/{scheduled}/registration?open=true")
 
     d2 = drv.browser()
     try:
         d2.get(f"{drv.BASE}/register")
         drv.wait_text(d2, "Register for your exam", timeout=20)
+        early_email = f"{fx.unique('early')}@example.com"
         field(d2, "Exam code").send_keys(code2)
         field(d2, "Full name").send_keys("Early Bird")
-        field(d2, "Email").send_keys(f"{fx.unique('early')}@example.com")
+        field(d2, "Email").send_keys(early_email)
+        field(d2, "Choose a password").send_keys("EarlyPass123")
+        field(d2, "Confirm password").send_keys("EarlyPass123")
         drv.click_text(d2, "Register")
         drv.wait_text(d2, "You are registered", timeout=25)
-        body = d2.find_element(By.TAG_NAME, "body").text
-        cid = re.search(r"CAND-[A-Z0-9]{6}", body).group(0)
-        pw = [l.strip() for l in body.splitlines()
-              if re.fullmatch(r"[A-Za-z0-9]{10}", l.strip())][-1]
 
         d2.get(f"{drv.BASE}/login")
-        drv.wait_text(d2, "Candidate ID or email", timeout=20)
-        field(d2, "Candidate ID or email").send_keys(cid)
-        d2.find_element(By.CSS_SELECTOR, "input[type=password]").send_keys(pw)
+        drv.wait_text(d2, "Exam code", timeout=20)
+        field(d2, "Exam code").send_keys(code2)
+        field(d2, "Email or candidate ID").send_keys(early_email)
+        d2.find_element(By.CSS_SELECTOR, "input[type=password]").send_keys("EarlyPass123")
         drv.click_text(d2, "Sign in")
-        drv.wait_text(d2, "Your assessments", timeout=25)
-        drv.click_text(d2, "View details")
         drv.wait_text(d2, "Instructions and rules", timeout=25)
 
         check("a countdown is shown", "The exam opens in" in d2.page_source, True)

@@ -4,7 +4,7 @@ import { api, ApiError, type User } from "../lib/api";
 interface AuthState {
   user: User | null;
   ready: boolean;
-  login: (email: string, password: string) => Promise<User>;
+  login: (email: string, password: string, examCode?: string) => Promise<User>;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -23,8 +23,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setReady(true));
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const u = await api.post<User>("/auth/login", { email, password });
+  const login = useCallback(async (email: string, password: string, exam_code?: string) => {
+    const u = await api.post<User>("/auth/login",
+      exam_code ? { email, password, exam_code } : { email, password });
     setUser(u);
     return u;
   }, []);

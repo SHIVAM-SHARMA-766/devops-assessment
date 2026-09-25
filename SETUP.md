@@ -138,14 +138,16 @@ before they reached anyone.
 4. **Publish** the exam.
 5. **Registration** → set a code and open it. The exam now appears on every
    candidate's dashboard under "Open for registration".
-6. Send candidates the link and the code. They go to `/register`, enter the code
-   with their name and email, and are shown a **candidate id and password on the
-   spot** — the password appears once and cannot be recovered, so tell them to
-   save it. No account is needed beforehand. You can still assign people directly
-   from **Assign candidates** if you prefer.
+6. The exam page shows an **exam code**, allocated when the exam was created and
+   unique across every exam. Copy it and send it to your candidates with the link
+   to `/register`.
 
-   Codes must be unique among exams whose registration is open; opening a second
-   exam on a code already in use is refused, naming the exam that has it.
+   They enter the code with their name, email and a password they choose. No
+   account is needed beforehand. Signing in then takes all three: email, exam
+   code and password — and drops them straight on the instructions page.
+
+   The same exam page lists everyone who registered, whether they accepted the
+   rules, whether they have started, their score once submitted, and any flags.
 7. **Close registration** once everyone is in.
 8. **Monitor** during the exam: who has started, progress, time left, flags.
 9. **Review queue** afterwards: only free-text answers that did not match appear

@@ -12,10 +12,9 @@ def main():
     ids = fx.make_questions(a)
     exam_id = fx.make_exam(a, [ids["mcq"], ids["msq"], ids["short"]], passing_percent=60.0)
 
-    c1, u1, e1 = fx.make_candidate(a)
-    c2, u2, e2 = fx.make_candidate(a)
-    c3, u3, e3 = fx.make_candidate(a)
-    fx.assign(a, exam_id, [u1, u2, u3])
+    c1, u1, e1 = fx.make_candidate(a, exam_id)
+    c2, u2, e2 = fx.make_candidate(a, exam_id)
+    c3, u3, e3 = fx.make_candidate(a, exam_id)
     fx.publish(a, exam_id)
 
     section("live monitoring")

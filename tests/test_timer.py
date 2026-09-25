@@ -14,7 +14,7 @@ def main():
 
     section("a refresh cannot buy more time")
     exam_id = fx.make_exam(a, [ids["mcq"]], duration_minutes=90)
-    cand, uid, _ = fx.make_candidate(a)
+    cand, uid, email = fx.make_candidate(a, exam_id)
     fx.assign(a, exam_id, [uid]); fx.publish(a, exam_id)
     attempt = fx.start(cand, exam_id)
 
@@ -29,9 +29,10 @@ def main():
     third = cand.get(f"/candidate/attempts/{attempt}/time").json()["remaining_seconds"]
     check("restarting does not reset the clock", third <= second, True)
 
-    # A brand new session is a new browser entirely.
+    # A brand new session is a new browser entirely. It still needs the exam
+    # code, because candidate sessions are scoped to one exam.
     fresh = Api()
-    fresh.login(_, "CandPass12345")
+    fx.sign_in(a, fresh, exam_id, email)
     fourth = fresh.get(f"/candidate/attempts/{attempt}/time").json()["remaining_seconds"]
     check("a new browser session sees the same clock", fourth <= third, True)
     fresh.close()
@@ -41,7 +42,7 @@ def main():
     soon = datetime.now(timezone.utc) + timedelta(minutes=2)
     capped = fx.make_exam(a, [ids["mcq"]], duration_minutes=90,
                           ends_at=soon.isoformat().replace("+00:00", "Z"))
-    c2, u2, _ = fx.make_candidate(a)
+    c2, u2, _ = fx.make_candidate(a, capped)
     fx.assign(a, capped, [u2]); fx.publish(a, capped)
     att2 = fx.start(c2, capped)
     left = c2.get(f"/candidate/attempts/{att2}/time").json()["remaining_seconds"]
@@ -50,7 +51,7 @@ def main():
 
     section("expiry closes and grades the attempt")
     short = fx.make_exam(a, [ids["mcq"]], duration_minutes=1)
-    c3, u3, _ = fx.make_candidate(a)
+    c3, u3, _ = fx.make_candidate(a, short)
     fx.assign(a, short, [u3]); fx.publish(a, short)
     att3 = fx.start(c3, short)
     c3.put(f"/candidate/attempts/{att3}/answers/{ids['mcq']}",

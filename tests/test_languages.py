@@ -60,7 +60,7 @@ def main():
         qid = qid.json()["id"]
 
         exam = fx.make_exam(a, [qid])
-        cand, uid, _ = fx.make_candidate(a)
+        cand, uid, _ = fx.make_candidate(a, exam)
         fx.assign(a, exam, [uid]); fx.publish(a, exam)
         attempt = fx.start(cand, exam)
 
@@ -109,7 +109,7 @@ def main():
                             "is_hidden": False, "weight": 1}],
         }).json()["id"]
         exam = fx.make_exam(a, [qid])
-        cand, uid, _ = fx.make_candidate(a)
+        cand, uid, _ = fx.make_candidate(a, exam)
         fx.assign(a, exam, [uid]); fx.publish(a, exam)
         attempt = fx.start(cand, exam)
         job = cand.post(f"/execution/attempts/{attempt}/run/{qid}",

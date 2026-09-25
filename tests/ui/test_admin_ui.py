@@ -23,7 +23,7 @@ def main():
     # something for the queue to hold
     ids = fx.make_questions(a)
     exam_id = fx.make_exam(a, [ids["mcq"], ids["short"], ids["programming"]])
-    cand, uid, email = fx.make_candidate(a)
+    cand, uid, email = fx.make_candidate(a, exam_id)
     fx.assign(a, exam_id, [uid]); fx.publish(a, exam_id)
     att = fx.start(cand, exam_id)
     cand.put(f"/candidate/attempts/{att}/answers/{ids['mcq']}",

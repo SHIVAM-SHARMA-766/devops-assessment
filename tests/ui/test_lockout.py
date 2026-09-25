@@ -70,9 +70,8 @@ def main():
 
     d = drv.browser()
     try:
-        drv.login(d, email, "CandPass12345")
-        drv.wait_text(d, "Your assessments")
-        drv.click_text(d, "View instructions")
+        # Signing in lands straight on the instructions for that exam.
+        drv.login(d, email, "CandPass12345", fx.exam_code(a, exam_id))
         drv.wait_text(d, "Instructions and rules", timeout=25)
         d.find_element(By.XPATH,
             "//label[contains(., 'I have read and understood')]//input").click()

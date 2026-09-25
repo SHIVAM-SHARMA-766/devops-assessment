@@ -27,7 +27,7 @@ from app.models import (
     QuestionType,
     User,
 )
-from app.schemas import AnswerIn, EnrolIn, EventIn, FeedbackIn
+from app.schemas import AnswerIn, EventIn, FeedbackIn
 from app.services import attempts as svc
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
@@ -500,78 +500,10 @@ def my_result(attempt_id: int, db: Session = Depends(get_db), user: User = Depen
     return out
 
 
-# --------------------------------------------------------------------------- #
-# self-enrolment
-# --------------------------------------------------------------------------- #
-@router.get("/open-exams")
-def open_exams(db: Session = Depends(get_db), user: User = Depends(require_candidate)):
-    """Exams a candidate may join right now.
-
-    Only published exams with registration open are listed, and an exam the
-    candidate already joined is excluded rather than shown as unavailable.
-    """
-    joined = {
-        row.exam_id
-        for row in db.scalars(select(ExamCandidate).where(ExamCandidate.user_id == user.id)).all()
-    }
-    exams = db.scalars(
-        select(Exam).where(
-            Exam.registration_open.is_(True),
-            Exam.status.in_([ExamStatus.SCHEDULED, ExamStatus.LIVE]),
-        ).order_by(Exam.id.desc())
-    ).all()
-
-    return [
-        {
-            "id": e.id,
-            "title": e.title,
-            "description": e.description,
-            "duration_minutes": e.duration_minutes,
-            "starts_at": e.starts_at,
-            "ends_at": e.ends_at,
-            "question_count": len(e.exam_questions),
-            "total_marks": sum(q.effective_marks for q in e.exam_questions),
-            "passing_percent": e.passing_percent,
-            "requires_code": bool(e.registration_code),
-        }
-        for e in exams if e.id not in joined
-    ]
-
-
-@router.post("/exams/{exam_id}/enrol")
-def enrol(
-    exam_id: int, body: EnrolIn, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require_candidate),
-):
-    exam = db.get(Exam, exam_id)
-    if not exam:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
-    if not exam.registration_open:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Registration for this exam is closed")
-    if exam.status not in (ExamStatus.SCHEDULED, ExamStatus.LIVE):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This exam is not open for registration")
-
-    if not rate_limit.hit(f"enrol:{user.id}", "20/300"):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, wait a moment")
-
-    if exam.registration_code:
-        given = (body.code or "").strip()
-        if not hmac.compare_digest(given.lower(), exam.registration_code.strip().lower()):
-            audit.record(db, actor_id=user.id, action="exam.enrol_rejected", entity="exam",
-                         entity_id=exam_id, ip=client_ip(request))
-            db.commit()
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "That registration code is not correct")
-
-    existing = db.scalar(select(ExamCandidate).where(
-        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user.id))
-    if existing:
-        return {"enrolled": True, "already": True}
-
-    db.add(ExamCandidate(exam_id=exam_id, user_id=user.id))
-    audit.record(db, actor_id=user.id, action="exam.enrol", entity="exam",
-                 entity_id=exam_id, ip=client_ip(request))
-    db.commit()
-    return {"enrolled": True, "already": False}
+# Browsing and joining exams from inside the app is gone. A candidate account
+# only exists because someone registered with an exam code at /public/register,
+# and a session is scoped to that exam, so there was nothing left for those
+# endpoints to do except offer a second, weaker way in.
 
 
 @router.post("/attempts/{attempt_id}/hint/{question_id}")

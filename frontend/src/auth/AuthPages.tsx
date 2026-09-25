@@ -53,37 +53,71 @@ export function LoginPage() {
   const { user, login } = useAuth();
   const toast = useToast();
   const nav = useNavigate();
-  const loc = useLocation() as { state?: { from?: string } };
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [mode, setMode] = useState<"candidate" | "admin">("candidate");
+  const [form, setForm] = useState({ email: "", password: "", exam_code: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  if (user) return <Navigate to={user.role === "admin" ? "/admin" : "/exams"} replace />;
+  if (user) {
+    // A candidate signs in for one exam, so send them straight at it rather
+    // than to a list with a single row on it.
+    if (user.role === "admin") return <Navigate to="/admin" replace />;
+    return <Navigate to={user.exam_id ? `/exams/${user.exam_id}/instructions` : "/exams"} replace />;
+  }
+
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); setError("");
     try {
-      const u = await login(email.trim(), password);
-      toast.success(`Welcome back, ${u.full_name.split(" ")[0]}`);
-      nav(loc.state?.from ?? (u.role === "admin" ? "/admin" : "/exams"), { replace: true });
+      const u = await login(form.email.trim(), form.password,
+                            mode === "candidate" ? form.exam_code.trim() : undefined);
+      toast.success(`Welcome, ${u.full_name.split(" ")[0]}`);
+      if (u.role === "admin") nav("/admin", { replace: true });
+      else nav(u.exam_id ? `/exams/${u.exam_id}/instructions` : "/exams", { replace: true });
     } catch (err: any) {
       setError(err.message || "Could not sign in");
     } finally { setBusy(false); }
   };
 
   return (
-    <Shell title="Sign in" subtitle="Use the candidate id and password you were given."
-           footer={<>Have an exam code? <Link className="font-medium text-brand-600 hover:underline" to="/register">Register for an exam</Link></>}>
+    <Shell title="Sign in"
+           subtitle={mode === "candidate"
+             ? "Use the email, exam code and password from your registration."
+             : "Administrator access."}
+           footer={<>Have an exam code but no account?{" "}
+             <Link className="font-medium text-brand-600 hover:underline" to="/register">
+               Register for your exam
+             </Link></>}>
+      <div className="mb-5 flex rounded-lg bg-slate-100 p-1">
+        {(["candidate", "admin"] as const).map((m) => (
+          <button key={m} type="button" onClick={() => { setMode(m); setError(""); }}
+                  className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                    mode === m ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
+            {m === "candidate" ? "Candidate" : "Administrator"}
+          </button>
+        ))}
+      </div>
+
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Candidate ID or email" hint="Either works.">
-          <input className="input font-mono" required autoFocus autoComplete="username"
-                 value={email} onChange={(e) => setEmail(e.target.value)} placeholder="CAND-7K3M9Q" />
+        {mode === "candidate" && (
+          <Field label="Exam code" hint="The code you registered with.">
+            <input className="input font-mono uppercase" required autoFocus
+                   value={form.exam_code} onChange={(e) => set({ exam_code: e.target.value })}
+                   placeholder="EX-4K7P-9WQZ" />
+          </Field>
+        )}
+        <Field label={mode === "candidate" ? "Email or candidate ID" : "Email"}>
+          <input className="input" required autoComplete="username"
+                 autoFocus={mode === "admin"}
+                 value={form.email} onChange={(e) => set({ email: e.target.value })}
+                 placeholder={mode === "candidate" ? "you@example.com" : "admin@company.com"} />
         </Field>
         <Field label="Password">
           <input className="input" type="password" required autoComplete="current-password"
-                 value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+                 value={form.password} onChange={(e) => set({ password: e.target.value })}
+                 placeholder="••••••••" />
         </Field>
         {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
         <Button type="submit" size="lg" loading={busy} className="w-full">Sign in</Button>
@@ -94,7 +128,8 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const { user } = useAuth();
-  const [form, setForm] = useState({ full_name: "", email: "", phone: "", exam_code: "" });
+  const [form, setForm] = useState({
+    full_name: "", email: "", phone: "", exam_code: "", password: "", confirm: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState<any>(null);
@@ -104,6 +139,8 @@ export function RegisterPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.password.length < 8) { setError("Choose a password of at least 8 characters"); return; }
+    if (form.password !== form.confirm) { setError("The two passwords do not match"); return; }
     setBusy(true); setError("");
     try {
       // Public endpoint: no account is needed to get an account.
@@ -112,6 +149,7 @@ export function RegisterPage() {
         email: form.email.trim(),
         phone: form.phone.trim() || null,
         exam_code: form.exam_code.trim(),
+        password: form.password,
       }));
     } catch (err: any) {
       setError(err.message || "Could not register");
@@ -144,6 +182,16 @@ export function RegisterPage() {
           <input className="input" value={form.phone}
                  onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         </Field>
+        <Field label="Choose a password" hint="At least 8 characters. You will need it to sign in.">
+          <input className="input" type="password" required autoComplete="new-password"
+                 value={form.password}
+                 onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        </Field>
+        <Field label="Confirm password">
+          <input className="input" type="password" required autoComplete="new-password"
+                 value={form.confirm}
+                 onChange={(e) => setForm({ ...form, confirm: e.target.value })} />
+        </Field>
         {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
         <Button type="submit" size="lg" loading={busy} className="w-full">Register</Button>
       </form>
@@ -155,9 +203,8 @@ function Credentials({ result, copied, setCopied }: {
   result: any; copied: boolean; setCopied: (v: boolean) => void;
 }) {
   const exam = result.exam;
-  const creds = `Candidate ID: ${result.candidate_id}` +
-                (result.password ? `\nPassword: ${result.password}` : "") +
-                `\nExam: ${exam.title}`;
+  const creds = `Exam: ${exam.title}\nExam code: ${result.exam_code}` +
+                `\nEmail: ${result.email}\nCandidate ID: ${result.candidate_id}`;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
@@ -170,38 +217,35 @@ function Credentials({ result, copied, setCopied }: {
 
         <div className="card border-brand-200 bg-brand-50/50 p-5">
           <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
-            Your login details
+            What you need to sign in
           </p>
           <dl className="mt-3 space-y-2">
             <div className="flex items-center justify-between gap-4">
-              <dt className="text-sm text-slate-600">Candidate ID</dt>
-              <dd className="font-mono text-base font-semibold text-slate-900">{result.candidate_id}</dd>
+              <dt className="text-sm text-slate-600">Exam code</dt>
+              <dd className="font-mono text-base font-semibold text-slate-900">{result.exam_code}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-sm text-slate-600">Email</dt>
+              <dd className="font-mono text-sm font-semibold text-slate-900">{result.email}</dd>
             </div>
             <div className="flex items-center justify-between gap-4">
               <dt className="text-sm text-slate-600">Password</dt>
-              <dd className="font-mono text-base font-semibold text-slate-900">
-                {result.password ?? "the one you were given before"}
-              </dd>
+              <dd className="text-sm text-slate-600">the one you just chose</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-sm text-slate-600">Candidate ID</dt>
+              <dd className="font-mono text-sm font-semibold text-slate-900">{result.candidate_id}</dd>
             </div>
           </dl>
-          {result.password && (
-            <>
-              <p className="mt-3 rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900">
-                Save these now. The password is shown once and cannot be recovered.
-              </p>
-              <Button variant="secondary" size="sm" className="mt-3 w-full"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(creds).then(() => {
-                          setCopied(true); setTimeout(() => setCopied(false), 2500);
-                        }).catch(() => {});
-                      }}>
-                {copied ? "Copied" : "Copy my details"}
-              </Button>
-            </>
-          )}
-          {!result.password && (
-            <p className="mt-3 text-xs text-slate-600">{result.message}</p>
-          )}
+          <Button variant="secondary" size="sm" className="mt-3 w-full"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(creds).then(() => {
+                      setCopied(true); setTimeout(() => setCopied(false), 2500);
+                    }).catch(() => {});
+                  }}>
+            {copied ? "Copied" : "Copy my details"}
+          </Button>
+          <p className="mt-3 text-xs text-slate-600">{result.message}</p>
         </div>
 
         <div className="card p-5">

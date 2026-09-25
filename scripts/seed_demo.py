@@ -272,29 +272,18 @@ def main() -> int:
         api.post(f"/admin/exams/{exam_id}/questions",
                  json={"question_id": qid, "section_id": section, "position": position})
 
-    candidates = []
-    for name, email in [("Asha Verma", "asha@example.com"), ("Rahul Nair", "rahul@example.com")]:
-        r = api.post("/admin/candidates", params={
-            "email": email, "full_name": name, "password": "CandPass12345"})
-        if r.status_code == 201:
-            candidates.append(r.json()["id"])
-            print(f"  candidate {email} created (password CandPass12345)")
-        else:
-            match = next((c for c in api.get(f"/admin/candidates?search={email}").json()
-                          if c["email"] == email), None)
-            if match:
-                candidates.append(match["id"])
-                print(f"  candidate {email} already present")
 
-    api.post(f"/admin/exams/{exam_id}/candidates", json=candidates)
     api.post(f"/admin/exams/{exam_id}/status?status_value=live")
-    api.post(f"/admin/exams/{exam_id}/registration?open=true&code=DEVOPS-2026")
+    api.post(f"/admin/exams/{exam_id}/registration?open=true")
+    code = api.get(f"/admin/exams/{exam_id}").json()["registration_code"]
 
-    print(f"\nSeeded exam #{exam_id} with {len(ids)} questions, published and assigned.")
-    print(f"  Admin      {args.admin_email}")
-    print(f"  Candidates asha@example.com / rahul@example.com  (CandPass12345)")
-    print(f"  Reg code   DEVOPS-2026  (registration is open)")
-    print(f"  Open       {args.base}")
+    print(f"\nSeeded exam #{exam_id} with {len(ids)} questions. Published, registration open.")
+    print(f"  Admin      {args.admin_email}  (sign in on the Administrator tab)")
+    print(f"  Exam code  {code}")
+    print()
+    print("  Candidates register themselves at:")
+    print(f"    {args.base}/register   with the exam code above")
+    print("  then sign in with that code, their email and the password they chose.")
     api.close()
     return 0
 

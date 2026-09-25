@@ -48,14 +48,18 @@ def fill(d, selector, value, index=0):
     return el
 
 
-def login(d, identifier, password):
-    """Sign in with a candidate id or an email.
+def login(d, identifier, password, exam_code=None):
+    """Sign in. A candidate needs the exam code as well; an admin does not.
 
-    Targets the username field by autocomplete rather than by input type: the
-    field is type=text because it accepts a candidate id, not only an email.
+    The form has Candidate and Administrator tabs, so the right one is selected
+    first rather than assuming whichever happens to be the default.
     """
     d.get(f"{BASE}/login")
     wait(d, "input[autocomplete=username]")
+    click_text(d, "Administrator" if exam_code is None else "Candidate")
+    time.sleep(0.4)
+    if exam_code is not None:
+        fill(d, "input.uppercase", exam_code)
     fill(d, "input[autocomplete=username]", identifier)
     fill(d, "input[type=password]", password)
     click_text(d, "Sign in")

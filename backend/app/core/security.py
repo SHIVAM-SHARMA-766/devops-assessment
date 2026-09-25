@@ -36,12 +36,16 @@ def needs_rehash(hashed: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, role: str, session_id: str) -> str:
+def create_access_token(user_id: int, role: str, session_id: str,
+                        exam_id: int | None = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
         "role": role,
         "sid": session_id,
+        # Candidate sessions are scoped to the exam they signed in for, so a
+        # code for one exam cannot reach another the same person registered for.
+        "exam": exam_id,
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_minutes),
     }

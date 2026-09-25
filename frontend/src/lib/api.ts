@@ -58,4 +58,7 @@ export const api = {
 export interface User {
   id: number; email: string; full_name: string; role: "admin" | "candidate";
   is_active: boolean; created_at: string;
+  candidate_id?: string | null;
+  /** Candidate sessions are scoped to the exam they signed in for. */
+  exam_id?: number | null;
 }

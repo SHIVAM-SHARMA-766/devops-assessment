@@ -7,92 +7,77 @@ import fixtures as fx
 
 
 def main():
-    """Exam-scoped self-registration"""
+    """Admin registration controls, codes and hints"""
     a = admin()
     ids = fx.make_questions(a)
     exam_id = fx.make_exam(a, [ids["mcq"], ids["short"]])
-    cand, uid, email = fx.make_candidate(a)
+
+    section("every exam gets a unique code when it is created")
+    code = a.get(f"/admin/exams/{exam_id}").json()["registration_code"]
+    check("a code is allocated automatically", bool(code), True)
+    check("it is readable", code.startswith("EX-"), True)
+    other_exam = fx.make_exam(a, [ids["mcq"]])
+    other_code = a.get(f"/admin/exams/{other_exam}").json()["registration_code"]
+    check("two exams never share a code", code == other_code, False)
+
+    clash = a.post("/admin/exams", json={"title": "Clashing exam",
+                                         "duration_minutes": 30,
+                                         "registration_code": code})
+    check("a code already in use is refused on create", clash.status_code, 409)
+    clash2 = a.post(f"/admin/exams/{other_exam}/registration?open=true&code={code}")
+    check("and refused when setting it later", clash2.status_code, 409)
 
     section("registration is closed by default")
     check("a new exam has registration closed",
           a.get(f"/admin/exams/{exam_id}").json()["registration_open"], False)
-    check("closed exams are not listed to candidates",
-          any(e["id"] == exam_id for e in cand.get("/candidate/open-exams").json()), False)
-    check("enrolling into a closed exam is refused",
-          cand.post(f"/candidate/exams/{exam_id}/enrol", json={}).status_code, 403)
+    anon = Api()
+    check("a closed exam refuses public registration",
+          anon.post("/public/register", json={
+              "full_name": "Too Early", "email": f"{fx.unique('early')}@example.com",
+              "exam_code": code, "password": "CandPass12345"}).status_code, 404)
 
     section("an empty exam cannot open registration")
     empty = a.post("/admin/exams", json={"title": "Empty", "duration_minutes": 30}).json()["id"]
     check("opening registration on an empty exam is refused",
           a.post(f"/admin/exams/{empty}/registration?open=true").status_code, 422)
 
-    section("opening registration with a code")
+    section("opening it")
     fx.publish(a, exam_id)
-    # Unique per run: an open exam's code must not collide with another's.
-    code = fx.unique("DEVOPS").upper()
-    r = a.post(f"/admin/exams/{exam_id}/registration?open=true&code={code}")
+    r = a.post(f"/admin/exams/{exam_id}/registration?open=true")
     check("admin can open registration", r.status_code, 200)
-    check("the code is stored", r.json()["registration_code"], code)
+    check("the code is unchanged", r.json()["registration_code"], code)
 
-    listing = cand.get("/candidate/open-exams").json()
-    row = next((e for e in listing if e["id"] == exam_id), None)
-    check("the exam is now listed to candidates", row is not None, True)
-    check("the listing says a code is needed", row["requires_code"], True)
-    check("the listing shows how many questions", row["question_count"], 2)
-    check("the listing shows the total marks", row["total_marks"], 4.0)
-    check("the code itself is never sent to candidates", "registration_code" in row, False)
+    reg = anon.post("/public/register", json={
+        "full_name": "Walk In", "email": f"{fx.unique('walk')}@example.com",
+        "exam_code": code, "password": "CandPass12345"})
+    check("now the public form accepts it", reg.status_code, 201)
 
-    section("the code is enforced")
-    check("a wrong code is rejected",
-          cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": "WRONG"}).status_code, 403)
-    check("a missing code is rejected",
-          cand.post(f"/candidate/exams/{exam_id}/enrol", json={}).status_code, 403)
-    check("candidate is still not enrolled after failed attempts",
-          len(cand.get("/candidate/exams").json()), 0)
+    section("the admin overview shows who registered")
+    overview = a.get(f"/admin/exams/{exam_id}/overview").json()
+    check("the code is on the exam page", overview["exam"]["registration_code"], code)
+    check("registration state is shown", overview["exam"]["registration_open"], True)
+    check("the registered count is right", overview["summary"]["registered"], 1)
+    check("nobody has started yet", overview["summary"]["not_started"], 1)
+    check("candidate details are listed",
+          overview["candidates"][0]["name"], "Walk In")
+    check("with their candidate id",
+          overview["candidates"][0]["candidate_id"].startswith("CAND-"), True)
+    check("and whether they accepted the rules",
+          overview["candidates"][0]["acknowledged"], False)
 
-    r = cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": code.lower()})
-    check("the code is accepted case-insensitively", r.status_code, 200)
-    check("the candidate is enrolled", r.json()["enrolled"], True)
-
-    section("after enrolling")
-    mine = cand.get("/candidate/exams").json()
-    check("the exam appears in my exams", len(mine), 1)
-    check("and it is startable", mine[0]["can_start"], True)
-    check("it disappears from the open list",
-          any(e["id"] == exam_id for e in cand.get("/candidate/open-exams").json()), False)
-    r = cand.post(f"/candidate/exams/{exam_id}/enrol", json={"code": code})
-    check("enrolling twice is harmless", r.json()["already"], True)
-
-    check("the admin sees the enrolment",
-          a.get(f"/admin/exams/{exam_id}/enrolments").json()["count"], 1)
-    check("the enrolment names the candidate",
-          a.get(f"/admin/exams/{exam_id}/enrolments").json()["candidates"][0]["email"], email)
-
-    section("an exam with no code")
-    open_exam = fx.make_exam(a, [ids["mcq"]])
-    fx.publish(a, open_exam)
-    a.post(f"/admin/exams/{open_exam}/registration?open=true&code=")
-    other, _, _ = fx.make_candidate(a)
-    row = next(e for e in other.get("/candidate/open-exams").json() if e["id"] == open_exam)
-    check("no code is advertised when none is set", row["requires_code"], False)
-    check("anyone can enrol when no code is set",
-          other.post(f"/candidate/exams/{open_exam}/enrol", json={}).status_code, 200)
-
-    section("closing registration again")
+    section("closing it again")
     a.post(f"/admin/exams/{exam_id}/registration?open=false")
-    third, _, _ = fx.make_candidate(a)
-    check("a closed exam vanishes from the open list",
-          any(e["id"] == exam_id for e in third.get("/candidate/open-exams").json()), False)
-    check("and cannot be joined",
-          third.post(f"/candidate/exams/{exam_id}/enrol", json={"code": code}).status_code, 403)
-    check("already-enrolled candidates keep their place",
-          len(cand.get("/candidate/exams").json()), 1)
+    check("a closed exam refuses new registrations",
+          anon.post("/public/register", json={
+              "full_name": "Too Late", "email": f"{fx.unique('late')}@example.com",
+              "exam_code": code, "password": "CandPass12345"}).status_code, 404)
 
     section("authorization")
+    cand, uid, email = fx.make_candidate(a, exam_id)
     check("a candidate cannot open registration",
           cand.post(f"/admin/exams/{exam_id}/registration?open=true").status_code, 403)
-    check("a candidate cannot read the enrolment list",
-          cand.get(f"/admin/exams/{exam_id}/enrolments").status_code, 403)
+    check("a candidate cannot read the overview",
+          cand.get(f"/admin/exams/{exam_id}/overview").status_code, 403)
 
     section("hints")
     hint_q = a.post("/admin/questions", json={
@@ -101,8 +86,8 @@ def main():
         "marks": 2, "accepted_answers": ["ls"], "hint": "Two letters, starts with l.",
     }).json()["id"]
     hint_exam = fx.make_exam(a, [hint_q])
-    hc, huid, _ = fx.make_candidate(a)
-    fx.assign(a, hint_exam, [huid]); fx.publish(a, hint_exam)
+    hc, huid, _ = fx.make_candidate(a, hint_exam)
+    fx.publish(a, hint_exam)
     att = fx.start(hc, hint_exam)
 
     paper = hc.get(f"/candidate/attempts/{att}").json()["questions"][0]
@@ -110,12 +95,11 @@ def main():
     check("the hint text is not in the paper", "Two letters" in str(paper), False)
     r = hc.post(f"/candidate/attempts/{att}/hint/{hint_q}")
     check("the hint can be fetched on demand", r.json()["hint"], "Two letters, starts with l.")
-
     detail = a.get(f"/admin/attempts/{att}").json()
     check("viewing a hint is recorded",
           any(e["type"] == "HINT_VIEWED" for e in detail["events"]), True)
 
-    for c in (a, cand, other, third, hc):
+    for c in (a, anon, cand, hc):
         c.close()
 
 

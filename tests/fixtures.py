@@ -121,23 +121,39 @@ def make_exam(a: Api, question_ids: list[int], **overrides) -> int:
     return exam_id
 
 
-def make_candidate(a: Api) -> tuple[Api, int, str]:
-    """Created by the admin, not by self-registration.
+CANDIDATE_PASSWORD = "CandPass12345"
 
-    Self-registration is rate limited on purpose, and a test suite hammering it
-    would be testing the limiter rather than the exam. Registration itself is
-    covered in the auth suite.
+
+def exam_code(a: Api, exam_id: int) -> str:
+    """The code the server allocated for this exam."""
+    return a.get(f"/admin/exams/{exam_id}").json()["registration_code"]
+
+
+def make_candidate(a: Api, exam_id: int | None = None) -> tuple[Api, int, str]:
+    """Create a candidate and, given an exam, sign them in for it.
+
+    Candidate sessions are scoped to one exam, so signing in needs the exam
+    code as well as the password. Passing exam_id keeps every suite on the same
+    path a real candidate takes instead of each one inventing a shortcut.
     """
     email = f"{unique('cand')}@example.com"
     r = a.post("/admin/candidates", params={
-        "email": email, "full_name": "Flow Candidate", "password": "CandPass12345"})
+        "email": email, "full_name": "Flow Candidate", "password": CANDIDATE_PASSWORD})
     assert r.status_code == 201, r.text
     user_id = r.json()["id"]
 
     cand = Api()
-    resp = cand.login(email, "CandPass12345")
-    assert resp.status_code == 200, resp.text
+    if exam_id is not None:
+        assign(a, exam_id, [user_id])
+        resp = cand.login(email, CANDIDATE_PASSWORD, exam_code(a, exam_id))
+        assert resp.status_code == 200, resp.text
     return cand, user_id, email
+
+
+def sign_in(a: Api, cand: Api, exam_id: int, email: str,
+            password: str = CANDIDATE_PASSWORD) -> None:
+    resp = cand.login(email, password, exam_code(a, exam_id))
+    assert resp.status_code == 200, resp.text
 
 
 def assign(a: Api, exam_id: int, user_ids: list[int]) -> None:

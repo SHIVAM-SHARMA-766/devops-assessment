@@ -58,3 +58,21 @@ def require_candidate(user: User = Depends(current_user)) -> User:
     if user.role is not Role.CANDIDATE:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Candidate access required")
     return user
+
+
+def session_exam_id(request: Request) -> int | None:
+    """The exam this candidate signed in for, from the token.
+
+    A candidate registered for two exams has two sets of credentials; signing in
+    with one exam's code must not reach the other.
+    """
+    claims = decode_access_token(request.cookies.get(settings.cookie_name) or "") or {}
+    return claims.get("exam")
+
+
+def require_exam_scope(exam_id: int, request: Request) -> None:
+    scoped = session_exam_id(request)
+    if scoped is not None and scoped != exam_id:
+        # 404 rather than 403: whether that exam exists is not this session's
+        # business either.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")

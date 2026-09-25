@@ -47,9 +47,8 @@ def main():
     qid, env_id = fx.make_practical(a)
     exam_id = fx.make_exam(a, [qid])
 
-    cand, uid, _ = fx.make_candidate(a)
-    other, uid2, _ = fx.make_candidate(a)
-    fx.assign(a, exam_id, [uid, uid2])
+    cand, uid, _ = fx.make_candidate(a, exam_id)
+    other, uid2, _ = fx.make_candidate(a, exam_id)
     fx.publish(a, exam_id)
 
     att1 = fx.start(cand, exam_id)

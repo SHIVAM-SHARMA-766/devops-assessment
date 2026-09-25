@@ -49,14 +49,20 @@ def main():
     })
     check("an exam ending before it starts is refused", bad_window.status_code, 422)
 
-    section("access control before assignment")
+    section("access control before registration")
     cand, user_id, email = fx.make_candidate(a)
-    check("unassigned candidate sees no exams", len(cand.get("/candidate/exams").json()), 0)
-    check("unassigned candidate cannot start",
-          cand.post(f"/candidate/exams/{exam_id}/start").status_code, 403)
+    code = fx.exam_code(a, exam_id)
+    check("a candidate not registered for the exam cannot sign in for it",
+          cand.login(email, fx.CANDIDATE_PASSWORD, code).status_code, 401)
+    check("and cannot sign in without a code either",
+          cand.login(email, fx.CANDIDATE_PASSWORD).status_code, 401)
 
     fx.assign(a, exam_id, [user_id])
-    check("assigned candidate sees the exam", len(cand.get("/candidate/exams").json()), 1)
+    fx.sign_in(a, cand, exam_id, email)
+    check("once registered they can sign in", cand.get("/auth/me").status_code, 200)
+    check("the session is scoped to that exam",
+          cand.get("/auth/me").json()["exam_id"], exam_id)
+    check("registered candidate sees the exam", len(cand.get("/candidate/exams").json()), 1)
     check("draft exam cannot be started",
           cand.post(f"/candidate/exams/{exam_id}/start").status_code, 403)
 
@@ -66,7 +72,7 @@ def main():
 
     section("theory and practical never interleave")
     mixed = fx.make_exam(a, [ids["programming"], ids["mcq"], ids["short"], ids["msq"]])
-    mc, muid, _ = fx.make_candidate(a)
+    mc, muid, _ = fx.make_candidate(a, mixed)
     fx.assign(a, mixed, [muid]); fx.publish(a, mixed)
     matt = fx.start(mc, mixed)
     groups = [q["group"] for q in mc.get(f"/candidate/attempts/{matt}").json()["questions"]]
@@ -98,7 +104,7 @@ def main():
           any("is_correct" in str(o) for q in data["questions"] for o in q.get("options", [])), False)
 
     section("cross-candidate isolation")
-    other, other_id, _ = fx.make_candidate(a)
+    other, other_id, _ = fx.make_candidate(a, exam_id)
     check("another candidate cannot read this attempt",
           other.get(f"/candidate/attempts/{attempt_id}").status_code, 404)
     check("another candidate cannot answer on this attempt",
@@ -191,7 +197,7 @@ def main():
 
     section("an exam that does publish results")
     pub = fx.make_exam(a, [ids["mcq"]], show_results_to_candidate=True)
-    pc, puid, _ = fx.make_candidate(a)
+    pc, puid, _ = fx.make_candidate(a, pub)
     fx.assign(a, pub, [puid]); fx.publish(a, pub)
     patt = fx.start(pc, pub)
     pc.put(f"/candidate/attempts/{patt}/answers/{ids['mcq']}",

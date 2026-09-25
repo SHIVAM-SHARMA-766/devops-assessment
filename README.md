@@ -17,10 +17,10 @@ exam live, review every submitted answer, override any score with a recorded
 reason, and export results.
 
 **Candidates** never create an account. They open the registration page, enter
-the **exam code** they were sent along with their name and email, and are handed
-a candidate id and a password on the spot. Signing in with those lands them on an
-instructions page they must acknowledge; the Start button then appears, or a
-countdown if the exam has not opened yet.
+the **exam code** they were sent with their name, email and a password they
+choose. Signing in takes all three — email, exam code, password — and lands them
+straight on the instructions page for that exam. They tick to acknowledge the
+rules, and Start appears, or a countdown if the exam has not opened yet.
 
 ## Question types
 
@@ -90,12 +90,24 @@ answered, how long it took, what happens next — and an optional feedback form.
 Marks exist only on the admin side unless an exam explicitly publishes them,
 which is off by default.
 
+**Every exam gets a unique code when it is created.** The server allocates it, not
+an admin typing one — a person choosing codes eventually reuses last year's. It is
+unique across every exam, in the application and as a database constraint, and it
+is what a candidate types to register and again to sign in.
+
 **Registration happens before there is a login.** `POST /public/register` takes a
-name, an email and an exam code, and returns a candidate id, a one-time password
-and the exam's details. A wrong code, a closed exam and an unpublished one all
-return the same message, so the form cannot be used to discover which codes
-exist. A code must be unique among exams with registration open — otherwise a
-candidate silently lands in whichever exam the lookup happened to find first.
+name, email, exam code and a password the candidate picks. A wrong code, a closed
+exam and an unpublished one all return the same message, so the form cannot be
+used to discover which codes exist. There is no open account-creation endpoint at
+all: a candidate account only comes into existence through a valid exam code.
+
+**Passwords belong to a registration, not to an account.** Someone sitting two
+exams has two registrations and two passwords, so one leaking does not open the
+other — and a second registration can never reset the first, which would be an
+unauthenticated password reset for anyone who knows an email and a public code.
+
+**Candidate sessions are scoped to one exam.** The exam code decides which exam
+the session is for, and it is carried in the token.
 
 **The rules are a precondition, not a page.** Starting an attempt is refused by
 the API until the candidate has acknowledged the instructions, so the checkbox
@@ -107,7 +119,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-415 checks across fourteen suites, run against the live stack:
+436 checks across fourteen suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|

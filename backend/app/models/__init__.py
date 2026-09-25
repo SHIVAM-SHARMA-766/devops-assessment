@@ -259,7 +259,10 @@ class Exam(Base, TimestampMixin):
     # Candidates enrol themselves into a specific exam, rather than an admin
     # assigning every one of two hundred people by hand.
     registration_open: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    registration_code: Mapped[str | None] = mapped_column(String(64))
+    # Generated when the exam is created and unique across every exam, so a code
+    # can only ever identify one paper. Candidates type it at registration and
+    # again at sign-in, which is what scopes their session to this exam.
+    registration_code: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
 
     require_fullscreen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     violation_warn_at: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -324,6 +327,11 @@ class ExamCandidate(Base, TimestampMixin):
     # The candidate confirmed they read the rules. Recorded before an attempt
     # exists, so it lives here rather than on the attempt.
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Chosen by the candidate when they register, and only for this exam. A
+    # candidate sitting two exams has two registrations and two passwords, so
+    # one leaking does not open the other. Null for admin-assigned candidates,
+    # who fall back to the account password.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
 
     exam: Mapped[Exam] = relationship(back_populates="candidates")
     user: Mapped[User] = relationship()

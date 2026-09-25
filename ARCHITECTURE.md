@@ -225,20 +225,26 @@ Details that matter:
 - **One message for every failure.** A wrong code, a closed exam and an
   unpublished one all return the same 404. Otherwise the form is an oracle for
   which codes exist.
-- **Codes are unique among open exams.** Enforced when registration is opened,
-  because the lookup would otherwise pick whichever exam it found first and the
-  candidate would only discover the mistake when the paper appeared.
-- **An existing email is never reissued a password.** A known candidate
-  registering for a second exam is enrolled and told to use their existing
-  password. Handing out a new one would be an unauthenticated password reset for
-  anyone who knows an email address and a public code.
-- **Candidate ids avoid 0/O and 1/I**, because they get read aloud and copied by
-  hand in an exam hall.
-- **The password is returned exactly once.** It is argon2-hashed on write and
-  cannot be read back.
+- **Codes are unique across every exam**, allocated by the server at creation and
+  backed by a unique index. An admin typing codes reuses last year's eventually,
+  and the lookup would then pick whichever exam it found first — a mistake the
+  candidate discovers only when the wrong paper appears.
+- **Passwords live on the registration, not the account.** `ExamCandidate`
+  carries its own hash. Two exams means two passwords, so one leaking does not
+  open the other, and registering for a second exam can never reset the first —
+  which would be an unauthenticated password reset for anyone who knows an email
+  and a public code.
+- **Candidate ids and exam codes avoid 0/O and 1/I/L**, because they get read
+  aloud and copied by hand in an exam hall.
+- **There is no open account-creation endpoint.** `/auth/register` is gone; the
+  only path to a candidate account is a valid exam code.
 
-Login accepts either the candidate id or the email, so whichever the candidate
-kept works.
+Sign-in takes email (or candidate id), exam code and password. Without a code,
+only administrators can authenticate — a candidate's password belongs to a
+registration, so there is nothing to check it against, and answering "you need a
+code" would confirm the email belongs to a candidate. The exam id is carried in
+the session token, so a code for one exam cannot reach another the same person
+registered for.
 
 ## 6b. The instructions gate
 

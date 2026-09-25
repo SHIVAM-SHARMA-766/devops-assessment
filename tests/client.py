@@ -38,12 +38,11 @@ class Api:
         return self.http.delete(path, **kw)
 
     # -- convenience ------------------------------------------------------- #
-    def login(self, email: str, password: str):
-        return self.post("/auth/login", json={"email": email, "password": password})
-
-    def register(self, email: str, name: str, password: str):
-        return self.post("/auth/register",
-                         json={"email": email, "full_name": name, "password": password})
+    def login(self, email: str, password: str, exam_code: str | None = None):
+        body = {"email": email, "password": password}
+        if exam_code:
+            body["exam_code"] = exam_code
+        return self.post("/auth/login", json=body)
 
     def close(self):
         self.http.close()
