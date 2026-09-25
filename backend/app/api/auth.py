@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import client_ip, current_user
 from app.config import settings
 from app.core import audit, rate_limit, sessions
+from app.core.codes import normalise_code
 from app.core.security import (
     create_access_token,
     decode_access_token,
@@ -69,7 +70,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         )
     )
 
-    code = (body.exam_code or "").strip()
+    code = normalise_code(body.exam_code)
     exam_id: int | None = None
 
     if code:

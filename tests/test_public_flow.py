@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import sys, time
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from client import Api, admin
@@ -59,6 +60,27 @@ def main():
           Api().login(email, "nope-nope-nope", code).status_code, 401)
     check("the code alone is not enough",
           Api().login(email, "WalkInPass123").status_code, 401)
+
+    section("the exam code is not case sensitive")
+    # A code is read off a whiteboard and typed by two hundred people. Rejecting
+    # the ones who typed it in lower case gave them "that exam code is not
+    # valid", which is the same answer as a wrong code, so there was nothing to
+    # work out.
+    lower = anon.post("/public/register", json={
+        "full_name": "Lower Case", "email": f"lower-{uuid4().hex[:8]}@example.com",
+        "exam_code": code.lower(), "password": "WalkInPass123"})
+    check("registering with a lower-case code works", lower.status_code, 201)
+    padded_email = f"padded-{uuid4().hex[:8]}@example.com"
+    padded = anon.post("/public/register", json={
+        "full_name": "Padded", "email": padded_email,
+        "exam_code": f"  {code.lower()}  ", "password": "WalkInPass123"})
+    check("surrounding space is ignored too", padded.status_code, 201)
+    check("and they can sign in with the code in any case",
+          Api().login(padded_email, "WalkInPass123", code.title()).status_code, 200)
+    check("a genuinely wrong code is still refused",
+          anon.post("/public/register", json={
+              "full_name": "Nope", "email": f"nope-{uuid4().hex[:8]}@example.com",
+              "exam_code": "NOPE-0000", "password": "WalkInPass123"}).status_code, 404)
 
     section("they are already enrolled")
     mine = cand.get("/candidate/exams").json()

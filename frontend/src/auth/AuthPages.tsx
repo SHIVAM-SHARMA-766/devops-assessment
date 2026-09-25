@@ -108,7 +108,8 @@ export function LoginPage() {
         {mode === "candidate" && (
           <Field label="Exam code" hint="The code you registered with.">
             <input className="input font-mono uppercase" required autoFocus
-                   value={form.exam_code} onChange={(e) => set({ exam_code: e.target.value })}
+                   value={form.exam_code}
+                   onChange={(e) => set({ exam_code: e.target.value.toUpperCase() })}
                    placeholder="EX-4K7P-9WQZ" />
           </Field>
         )}
@@ -169,7 +170,7 @@ export function RegisterPage() {
       <form onSubmit={submit} className="space-y-4">
         <Field label="Exam code" hint="Given to you by the hiring team.">
           <input className="input font-mono uppercase" required autoFocus value={form.exam_code}
-                 onChange={(e) => setForm({ ...form, exam_code: e.target.value })}
+                 onChange={(e) => setForm({ ...form, exam_code: e.target.value.toUpperCase() })}
                  placeholder="DEVOPS-2026" />
         </Field>
         <Field label="Full name">

@@ -15,6 +15,18 @@ from sqlalchemy.orm import Session
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
+def normalise_code(code: str | None) -> str:
+    """The one spelling of an exam code that is ever compared or stored.
+
+    A code is read off a whiteboard and typed by two hundred people. Some of
+    them will type it in lower case, and the answer they got for that was "that
+    exam code is not valid" — which is the same answer as a wrong code, so
+    there was nothing to work out. The alphabet is upper case by construction,
+    so folding case loses nothing.
+    """
+    return (code or "").strip().upper()
+
+
 def _random(length: int) -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(length))
 

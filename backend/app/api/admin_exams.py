@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_admin
 from app.core import audit
-from app.core.codes import unique_exam_code
+from app.core.codes import normalise_code, unique_exam_code
 from app.core.security import hash_password
 from app.services.attempts import pool_shortfall
 from app.db import get_db
@@ -64,7 +64,7 @@ def create_exam(
     # The code is allocated here, not typed by an admin, because it has to be
     # unique across every exam and a person choosing one will eventually reuse
     # last year's. An admin can still override it afterwards.
-    requested = (data.pop("registration_code", None) or "").strip()
+    requested = normalise_code(data.pop("registration_code", None))
     exam = Exam(**data, created_by_id=admin.id)
     if requested:
         if db.scalar(select(Exam).where(Exam.registration_code == requested)):
@@ -99,7 +99,7 @@ def update_exam(
         raise HTTPException(422, "The exam window must end after it starts")
 
     data = body.model_dump()
-    requested = (data.pop("registration_code", None) or "").strip()
+    requested = normalise_code(data.pop("registration_code", None))
     if requested and requested != (exam.registration_code or ""):
         if db.scalar(select(Exam).where(Exam.registration_code == requested,
                                         Exam.id != exam_id)):
@@ -572,7 +572,7 @@ def set_registration(
 
     # Codes are unique across all exams, so a clash is caught here as well as by
     # the database constraint.
-    wanted = (code if code is not None else exam.registration_code or "").strip()
+    wanted = normalise_code(code if code is not None else exam.registration_code)
     if wanted:
         clash = db.scalar(select(Exam).where(Exam.id != exam_id,
                                              Exam.registration_code == wanted))

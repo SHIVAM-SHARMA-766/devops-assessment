@@ -60,6 +60,10 @@ COLUMN_PATCHES = [
     "ALTER TABLE questions ALTER COLUMN difficulty TYPE VARCHAR(16)",
     "UPDATE questions SET difficulty = 'BASIC' WHERE difficulty = 'EASY'",
     "UPDATE questions SET difficulty = 'ADVANCED' WHERE difficulty = 'HARD'",
+    # Exam codes are matched case-insensitively by folding both sides to upper
+    # case, which only works if what is stored is already folded.
+    "UPDATE exams SET registration_code = UPPER(registration_code) "
+    "WHERE registration_code IS NOT NULL AND registration_code <> UPPER(registration_code)",
 ]
 
 

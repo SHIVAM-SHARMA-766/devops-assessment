@@ -18,16 +18,16 @@ from sqlalchemy.orm import Session
 from app.api.deps import client_ip
 from app.config import settings
 from app.core import audit, rate_limit
-from app.core.codes import unique_candidate_id
 from app.core.security import hash_password
 from app.db import get_db
 from app.models import Exam, ExamCandidate, ExamStatus, Role, User
 from app.schemas import PublicRegisterIn
+from app.core.codes import normalise_code, unique_candidate_id
 
 router = APIRouter(prefix="/public", tags=["public"])
 
 def _find_exam(db: Session, code: str) -> Exam:
-    exam = db.scalar(select(Exam).where(Exam.registration_code == code.strip()))
+    exam = db.scalar(select(Exam).where(Exam.registration_code == normalise_code(code)))
     # One message for a wrong code, a closed exam and an unpublished one: the
     # form must not become a way to probe which codes exist.
     if (exam is None
