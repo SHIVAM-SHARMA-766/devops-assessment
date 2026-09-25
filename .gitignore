@@ -5,3 +5,6 @@ __pycache__/
 node_modules/
 frontend/dist/
 .venv/
+
+# Exported exam records: real candidate details, never in git.
+exports/

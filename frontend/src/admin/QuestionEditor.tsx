@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { Badge, Button, Field, Modal } from "../components/ui";
+import { Badge, Button, Card, Field } from "../components/ui";
+import { PageHeader } from "../components/Layout";
+import { QuestionPreview } from "./QuestionPreview";
 import { Markdown } from "../components/Markdown";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../lib/toast";
@@ -91,7 +93,6 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   const [starterFor, setStarterFor] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [showPreview, setShowPreview] = useState(false);
   const toast = useToast();
 
   const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
@@ -135,13 +136,11 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   // ------------------------------------------------------- type chooser ---
   if (!form.type) {
     return (
-      <Modal open onClose={onClose} wide title="What kind of question?"
-             footer={<Button variant="secondary" onClick={onClose}>Cancel</Button>}>
-        <p className="mb-4 text-sm text-ink-muted">
-          The type decides how the question is graded, so it is chosen first and
-          only the fields that type needs are shown afterwards.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
+      <>
+        <PageHeader title="What kind of question?"
+                    subtitle="The type decides how the question is graded, so it is chosen first and only the fields that type needs are shown afterwards."
+                    actions={<Button variant="secondary" onClick={onClose}>Cancel</Button>} />
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {TYPES.map((t) => (
             <button key={t.value} onClick={() => pickType(t.value)}
                     className="group flex items-start gap-3 rounded-xl border border-line p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40">
@@ -159,7 +158,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
             </button>
           ))}
         </div>
-      </Modal>
+      </>
     );
   }
 
@@ -169,15 +168,20 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
     set({ test_cases: form.test_cases.map((t: any, x: number) => x === i ? { ...t, ...patch } : t) });
 
   return (
-    <Modal open onClose={onClose} wide
-           title={isNew ? `New ${chosen?.label.toLowerCase()} question` : `Edit ${form.code}`}
-           footer={<>
-             {isNew && <Button variant="ghost" onClick={() => set({ type: "" })}>← Change type</Button>}
-             <Button variant="secondary" onClick={onClose}>Cancel</Button>
-             <Button onClick={save} loading={busy} disabled={issues.length > 0}>
-               {isNew ? "Create question" : "Save changes"}
-             </Button>
-           </>}>
+    <>
+      <PageHeader
+        title={isNew ? `New ${chosen?.label.toLowerCase()} question` : form.title || form.code}
+        subtitle={isNew ? undefined : form.code}
+        meta={<Badge tone={chosen?.tone ?? "slate"}>{chosen?.label}</Badge>}
+        actions={<>
+          {isNew && <Button variant="ghost" onClick={() => set({ type: "" })}>← Change type</Button>}
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={save} loading={busy} disabled={issues.length > 0}>
+            {isNew ? "Create question" : "Save changes"}
+          </Button>
+        </>} />
+
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
       <div className="space-y-6">
         {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
@@ -209,27 +213,12 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         </Section>
 
         {/* -------------------------------------------------- content ---- */}
-        <Section title="Question text"
-                 aside={<button type="button" onClick={() => setShowPreview((v) => !v)}
-                                className="text-xs font-medium text-brand-600 hover:underline">
-                          {showPreview ? "Hide preview" : "Preview"}
-                        </button>}>
-          <div className={showPreview ? "grid gap-4 lg:grid-cols-2" : ""}>
-            <textarea className="input min-h-[170px] font-mono text-[13px]" value={form.body_md}
-                      onChange={(e) => set({ body_md: e.target.value })}
-                      placeholder={"Set the scene, then ask the question.\n\n" +
-                                   "**bold**  `inline code`  # heading  - bullet\n\n" +
-                                   "```\n$ ls -l /srv\n```"} />
-            {showPreview && (
-              <div className="rounded-lg border border-line bg-raised p-4">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-faint">
-                  As the candidate sees it
-                </p>
-                <h4 className="text-base font-semibold text-ink">{form.title || "Untitled"}</h4>
-                <Markdown source={form.body_md} className="mt-2" />
-              </div>
-            )}
-          </div>
+        <Section title="Question text">
+          <textarea className="input min-h-[170px] font-mono text-[13px]" value={form.body_md}
+                    onChange={(e) => set({ body_md: e.target.value })}
+                    placeholder={"Set the scene, then ask the question.\n\n" +
+                                 "**bold**  `inline code`  # heading  - bullet\n\n" +
+                                 "```\n$ ls -l /srv\n```"} />
           <Field label="Hint (optional)"
                  hint="Hidden until the candidate asks. The request is recorded against their attempt.">
             <input className="input" value={form.hint}
@@ -492,7 +481,20 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
           </div>
         )}
       </div>
-    </Modal>
+
+      {/* The question as the candidate meets it, updating as it is written.
+          Authoring a question and seeing it are otherwise separate acts, and
+          the gap is where "which of the follwing" survives to exam day. */}
+      <aside className="xl:sticky xl:top-[72px]">
+        <Card title="As the candidate sees it"
+              subtitle="Live, and in their layout." padded={false}>
+          <div className="bg-app p-4">
+            <QuestionPreview form={form} />
+          </div>
+        </Card>
+      </aside>
+      </div>
+    </>
   );
 }
 

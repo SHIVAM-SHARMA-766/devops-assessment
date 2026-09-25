@@ -14,6 +14,7 @@ import { AdminDashboard, AuditLog, Results } from "./admin/Results";
 import { ExamBuilder, ExamList } from "./admin/Exams";
 import { Monitor } from "./admin/Monitor";
 import { QuestionBank } from "./admin/QuestionBank";
+import { QuestionPage } from "./admin/QuestionPage";
 import { AttemptReview } from "./admin/Review";
 import { ReviewQueue } from "./admin/ReviewQueue";
 import { CandidateHome, CandidateResult } from "./candidate/CandidatePages";
@@ -64,6 +65,9 @@ function App() {
         <Route path="/admin/exams/:examId/review" element={<Guard role="admin"><ReviewQueue /></Guard>} />
         <Route path="/admin/attempts/:attemptId" element={<Guard role="admin"><AttemptReview /></Guard>} />
         <Route path="/admin/questions" element={<Guard role="admin"><QuestionBank /></Guard>} />
+        <Route path="/admin/questions/new" element={<Guard role="admin"><QuestionPage /></Guard>} />
+        <Route path="/admin/questions/:questionId"
+               element={<Guard role="admin"><QuestionPage /></Guard>} />
         <Route path="/admin/audit" element={<Guard role="admin"><AuditLog /></Guard>} />
       </Route>
 

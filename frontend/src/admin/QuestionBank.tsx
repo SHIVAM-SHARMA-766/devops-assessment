@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { PageHeader } from "../components/Layout";
 import { useLive } from "../lib/live";
 import { Badge, Button, Card, EmptyState, ErrorState, Icon, IconButton, Loading, Row, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
-import { BLANK, QuestionEditor, TYPES } from "./QuestionEditor";
+import { TYPES } from "./QuestionEditor";
 
 const TYPE_TONE: Record<string, any> = {
   mcq: "blue", msq: "indigo", short: "slate", practical: "amber", programming: "green",
@@ -19,16 +19,14 @@ export function QuestionBank() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [all, setAll] = useState<any[]>([]);
   const [usage, setUsage] = useState<Record<string, Usage>>({});
-  const [envs, setEnvs] = useState<any[]>([]);
   const [tags, setTags] = useState<{ tag: string; count: number }[]>([]);
-  const [languages, setLanguages] = useState<{ key: string; label: string; starter: string }[]>([]);
   const [error, setError] = useState("");
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState({
     tag: params.get("tag") ?? "", type: "", level: "", search: "",
   });
   const [matrix, setMatrix] = useState(false);
-  const [editing, setEditing] = useState<any | null>(null);
+  const nav = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
 
@@ -47,18 +45,16 @@ export function QuestionBank() {
     // to describe the whole bank, not whatever the current filter left behind.
     api.get<any[]>("/admin/questions?limit=500").then(setAll).catch(() => {});
     api.get<Record<string, Usage>>("/admin/questions/usage").then(setUsage).catch(() => {});
-    api.get<any[]>("/admin/environments").then(setEnvs).catch(() => {});
     api.get<any[]>("/admin/tags").then(setTags).catch(() => {});
-    api.get<any[]>("/admin/languages").then(setLanguages).catch(() => {});
   }, []);
 
-  // Deep link from the command palette: ?open=<id> opens that question.
+  // Deep link from the command palette: ?open=<id> goes to that question.
   useEffect(() => {
     const openId = params.get("open");
-    if (!openId || !rows) return;
-    const match = rows.find((r) => String(r.id) === openId);
-    if (match) { setEditing(match); setParams({}, { replace: true }); }
-  }, [params, rows]);
+    if (!openId) return;
+    setParams({}, { replace: true });
+    nav(`/admin/questions/${openId}`);
+  }, [params, nav]);
 
   const refresh = () => {
     load();
@@ -83,8 +79,17 @@ export function QuestionBank() {
     catch (e: any) { toast.error(e.message); }
   };
 
-  const duplicate = (row: any) =>
-    setEditing({ ...row, id: undefined, code: `${row.code}-copy`, title: `${row.title} (copy)` });
+  const duplicate = async (row: any) => {
+    // Copying through the API rather than opening a pre-filled form: the copy
+    // exists straight away, and its page is the one you land on.
+    const body = { ...row, id: undefined, code: `${row.code}-copy`,
+                   title: `${row.title} (copy)` };
+    try {
+      const made = await api.post<any>("/admin/questions", body);
+      toast.success("Question duplicated");
+      nav(`/admin/questions/${made.id}`);
+    } catch (e: any) { toast.error(e.message); }
+  };
 
   const counts = useMemo(() => {
     const byType: Record<string, number> = {};
@@ -109,7 +114,7 @@ export function QuestionBank() {
                     <Button variant="secondary" icon="filter" onClick={() => setMatrix((v) => !v)}>
                       {matrix ? "Hide coverage" : "Coverage"}
                     </Button>
-                    <Button icon="plus" onClick={() => setEditing({ ...BLANK })}>New question</Button>
+                    <Button icon="plus" onClick={() => nav("/admin/questions/new")}>New question</Button>
                   </>} />
 
       {matrix && (
@@ -196,19 +201,19 @@ export function QuestionBank() {
                                  filter.level, filter.tag && `tag "${filter.tag}"`,
                                  filter.search && `"${filter.search}"`]
                                  .filter(Boolean).join(" · ") || "Nothing in the bank yet."}
-                          action={<Button icon="plus" onClick={() => setEditing({ ...BLANK })}>
+                          action={<Button icon="plus" onClick={() => nav("/admin/questions/new")}>
                             New question</Button>} />
             </div>
           ) : (
             <Table head={<tr>
                      <th className="th">Question</th><th className="th">Type</th>
                      <th className="th">Tags</th><th className="th">Level</th>
-                     <th className="th">Marks</th><th className="th">Used in</th>
+                     <th className="th">Marks</th>
                      <th className="th sr-only">Actions</th></tr>}>
               {rows.map((r) => {
                 const used = usage[String(r.id)];
                 return (
-                  <Row key={r.id} onClick={() => setEditing(r)}>
+                  <Row key={r.id} onClick={() => nav(`/admin/questions/${r.id}`)}>
                     <td className="td">
                       <p className="font-medium text-ink">{r.title}</p>
                       <p className="mt-0.5 font-mono text-xs text-ink-faint">{r.code}</p>
@@ -241,16 +246,6 @@ export function QuestionBank() {
                     </td>
                     <td className="td"><LevelPill level={r.difficulty} /></td>
                     <td className="td tabular-nums">{r.marks}</td>
-                    <td className="td">
-                      {/* A question on a live exam is one nobody should be
-                          editing, so the bank says so where the edit starts. */}
-                      {!used?.exams ? <span className="text-xs text-ink-faint">—</span>
-                        : used.live
-                          ? <Badge tone="green" dot>live</Badge>
-                          : <span className="text-[13px] text-ink-muted tabular-nums">
-                              {used.exams} exam{used.exams === 1 ? "" : "s"}
-                            </span>}
-                    </td>
                     <td className="td whitespace-nowrap text-right">
                       <IconButton icon="copy" label="Duplicate"
                                   onClick={(e) => { e.stopPropagation(); duplicate(r); }} />
@@ -266,11 +261,6 @@ export function QuestionBank() {
         </Card>
       </div>
 
-      {editing && (
-        <QuestionEditor question={editing} envs={envs} tags={tags} languages={languages}
-                        onClose={() => setEditing(null)}
-                        onSaved={() => { setEditing(null); refresh(); }} />
-      )}
     </>
   );
 }

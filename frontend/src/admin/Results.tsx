@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useLive } from "../lib/live";
+import { downloadFile } from "../lib/download";
 import { percent, when } from "../lib/format";
 import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, EmptyState, ErrorState, Loading, Row, Stat, Table } from "../components/ui";
@@ -29,15 +30,16 @@ export function Results() {
   useLive(load, 15000);
   useCrumb(data?.exam?.title);
 
-  const download = async () => {
+  const slug = (data?.exam?.title ?? `exam-${examId}`)
+    .replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 40);
+
+  const download = async (kind: "csv" | "full") => {
     try {
-      const res = await api.raw(`/admin/exams/${examId}/results.csv`);
-      if (!res.ok) throw new Error("Export failed");
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement("a");
-      a.href = url; a.download = `exam-${examId}-results.csv`; a.click();
-      URL.revokeObjectURL(url);
-      toast.success("Results exported");
+      await downloadFile(
+        kind === "csv" ? `/admin/exams/${examId}/results.csv`
+                       : `/admin/exams/${examId}/export`,
+        kind === "csv" ? `${slug}-results.csv` : `${slug}-full-export.json`);
+      toast.success(kind === "csv" ? "Results exported" : "Full record exported");
     } catch (e: any) { toast.error(e.message); }
   };
 
@@ -58,7 +60,9 @@ export function Results() {
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>
             Review queue
           </Button>
-          <Button onClick={download} disabled={!rows.length}>Export CSV</Button>
+          <Button variant="secondary" icon="download" onClick={() => download("csv")}
+                  disabled={!rows.length}>Results CSV</Button>
+          <Button icon="download" onClick={() => download("full")}>Export everything</Button>
         </>} />
 
       <div className="grid gap-4 sm:grid-cols-4">

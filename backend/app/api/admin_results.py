@@ -6,6 +6,8 @@ import csv
 import io
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -406,6 +408,111 @@ def results(
             for r in rows
         ],
     }
+
+
+@router.get("/exams/{exam_id}/export")
+def export_everything(
+    exam_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Everything recorded about this exam, in one JSON document.
+
+    The results CSV is a summary for a spreadsheet. This is the record: the
+    paper as it was set, every candidate's details, every answer they gave with
+    what was expected and what it scored, every manual override with its
+    reason, and the integrity events. Deleting an exam is permanent, so there
+    has to be something to take away first.
+    """
+    exam = db.get(Exam, exam_id)
+    if not exam:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+
+    links = db.scalars(
+        select(ExamCandidate).where(ExamCandidate.exam_id == exam_id)
+        .options(selectinload(ExamCandidate.user))
+    ).all()
+    attempts = db.scalars(
+        select(ExamAttempt).where(ExamAttempt.exam_id == exam_id)
+        .options(selectinload(ExamAttempt.user))
+    ).all()
+    by_user: dict[int, list[ExamAttempt]] = {}
+    for attempt in attempts:
+        by_user.setdefault(attempt.user_id, []).append(attempt)
+
+    candidates = []
+    for link in links:
+        user = link.user
+        candidates.append({
+            "candidate_id": user.candidate_id,
+            "name": user.full_name,
+            "email": user.email,
+            "phone": user.phone,
+            "registered_at": link.created_at,
+            "acknowledged_at": link.acknowledged_at,
+            # Reuses the attempt page's own shaping, so the export cannot drift
+            # from what a reviewer saw on screen.
+            "attempts": [attempt_detail(a.id, db, admin) for a in by_user.get(user.id, [])],
+        })
+
+    audit.record(db, actor_id=admin.id, action="exam.export", entity="exam",
+                 entity_id=exam.id,
+                 payload={"title": exam.title, "candidates": len(candidates)},
+                 ip=client_ip(request))
+    db.commit()
+
+    questions = db.scalars(
+        select(ExamQuestion).where(ExamQuestion.exam_id == exam_id)
+        .options(selectinload(ExamQuestion.question))
+        .order_by(ExamQuestion.position)
+    ).all()
+
+    document = {
+        "exported_at": svc.now(),
+        "exported_by": admin.email,
+        "exam": {
+            "id": exam.id, "title": exam.title, "description": exam.description,
+            "registration_code": exam.registration_code,
+            "status": exam.status.value,
+            "duration_minutes": exam.duration_minutes,
+            "starts_at": exam.starts_at, "ends_at": exam.ends_at,
+            "passing_percent": exam.passing_percent,
+            "max_attempts": exam.max_attempts,
+            "negative_marking": exam.negative_marking,
+            "shuffle_questions": exam.shuffle_questions,
+            "shuffle_options": exam.shuffle_options,
+            "require_fullscreen": exam.require_fullscreen,
+            "violation_warn_at": exam.violation_warn_at,
+            "violation_flag_at": exam.violation_flag_at,
+            "violation_autosubmit_at": exam.violation_autosubmit_at,
+            "pool_counts": exam.pool_counts,
+            "created_at": exam.created_at,
+        },
+        "paper": [
+            {
+                "position": link.position,
+                "code": link.question.code,
+                "title": link.question.title,
+                "type": link.question.type.value,
+                "level": link.question.difficulty.value,
+                "tags": link.question.tags,
+                "marks": link.effective_marks,
+                "negative_marks": link.question.negative_marks,
+                "body_md": link.question.body_md,
+            }
+            for link in questions
+        ],
+        "candidates": candidates,
+    }
+
+    stamp = svc.now().strftime("%Y%m%d-%H%M")
+    safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in exam.title)[:40]
+    return JSONResponse(
+        content=jsonable_encoder(document),
+        headers={"Content-Disposition":
+                 f'attachment; filename="{safe}-{stamp}-full-export.json"'},
+    )
 
 
 @router.get("/exams/{exam_id}/results.csv")
