@@ -17,7 +17,7 @@ interface Question {
   has_hint?: boolean;
   group?: "theory" | "practical";
   options?: { id: number; text: string }[];
-  language?: string; starter_code?: string;
+  languages?: { key: string; label: string; starter: string }[];
   sample_tests?: { name: string; stdin: string; expected_stdout: string }[];
   hidden_test_count?: number;
 }
@@ -302,11 +302,12 @@ export function ExamRunner() {
           <CodeWorkspace
             attemptId={id} questionId={current.question_id}
             title={current.title} body={current.body_md} hint={current.has_hint}
-            language={current.language || "python"} marks={current.marks}
-            value={current.answer?.code ?? current.starter_code ?? ""}
+            marks={current.marks}
+            languages={current.languages ?? []}
+            answer={current.answer ?? {}}
             sampleTests={current.sample_tests ?? []}
             hiddenCount={current.hidden_test_count ?? 0}
-            onChange={(code) => answer(current.question_id, { code, language: current.language })}
+            onChange={(payload) => answer(current.question_id, payload)}
           />
         </div>
       ) : (

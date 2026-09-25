@@ -162,9 +162,28 @@ candidate management, submissions and every score override.
 
 ## 4a. Language runtimes
 
-`worker.py` holds one table entry per language: image, source filename, shell
-command, and a memory ceiling. Adding a language is that entry plus a Dockerfile;
-nothing else in the platform knows which languages exist.
+`app/core/languages.py` holds one entry per language: image, source filename,
+shell command, memory ceiling, compile allowance and a default starter. The
+worker reads it for the image and command; the API reads it to validate what a
+candidate submitted and to hand the editor a starter. Adding a language is that
+entry plus a Dockerfile.
+
+It lives in one module rather than two because the worker's list and the API's
+list have to agree, and two lists kept in step by hand agree right up until they
+do not.
+
+**A question does not name a language.** Test cases are stdin and expected
+stdout, so any runtime can satisfy them. `allowed_languages` is empty by default,
+meaning every supported one — storing the full list instead would freeze today's
+set into the question and quietly exclude a language added next month. An author
+can narrow it, and `languages_for()` resolves the question to its actual list.
+
+The candidate's choice is checked against that list when they press Run and again
+when the answer is graded. The dropdown is a convenience; the request is what
+decides which container image starts.
+
+Drafts are held per language in the answer payload, so switching languages does
+not discard work. `code` mirrors the active draft, which is what grading reads.
 
 Memory is per language because the numbers genuinely differ — a JVM will not
 start in the 256 MB that is ample for a Python script. Compiled languages also

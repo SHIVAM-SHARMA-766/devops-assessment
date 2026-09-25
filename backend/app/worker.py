@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from app.config import settings
+from app.core.languages import RUNTIMES as LANGUAGES
 from app.core.security import derive_flag
 from app.db import SessionLocal
 from app.models import (
@@ -29,38 +30,18 @@ from app.models import (
     SandboxSession,
 )
 from app.services import attempts as attempt_svc
-from app.services.evaluation import evaluate
+from app.services.evaluation import evaluate, languages_for
 from app.services import queue, sandbox
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("worker")
 
-# One entry per supported language. Adding another is this table plus an image;
-# nothing else in the platform knows which languages exist.
-#
-# `memory_mb` is per language because a JVM will not start in the 256 MB that is
-# plenty for a Python script, and a compile step needs its own headroom.
+# Runtime details live in app.core.languages so the API can validate against
+# the same list rather than a copy that drifts.
 RUNTIMES = {
-    "python": {
-        "image": "assessment/runner-python:1", "file": "main.py",
-        "cmd": "python3 /code/main.py < /code/stdin.txt", "memory_mb": 256,
-    },
-    "bash": {
-        "image": "assessment/runner-bash:1", "file": "main.sh",
-        "cmd": "bash /code/main.sh < /code/stdin.txt", "memory_mb": 256,
-    },
-    "javascript": {
-        "image": "assessment/runner-node:1", "file": "main.js",
-        "cmd": "node /code/main.js < /code/stdin.txt", "memory_mb": 320,
-    },
-    "java": {
-        "image": "assessment/runner-java:1", "file": "Main.java",
-        # Compile first and stop there on failure, so a compile error is
-        # reported as such rather than as a mysterious missing class.
-        "cmd": ("cd /code && javac Main.java && "
-                "java -XX:TieredStopAtLevel=1 -Xshare:auto Main < stdin.txt"),
-        "memory_mb": 640, "extra_seconds": 10,
-    },
+    key: {"image": r.image, "file": r.filename, "cmd": r.command,
+          "memory_mb": r.memory_mb, "extra_seconds": r.extra_seconds}
+    for key, r in LANGUAGES.items()
 }
 
 SUPPORTED_LANGUAGES = sorted(RUNTIMES)
@@ -132,7 +113,7 @@ def run_tests(question: Question, code: str, language: str, hidden: bool) -> dic
 def handle_run(db, job: ExecutionJob) -> ExecutionResult:
     question = db.get(Question, job.question_id)
     outcome = run_tests(question, job.payload.get("code", ""),
-                        job.payload.get("language", question.language or "python"),
+                        job.payload.get("language") or languages_for(question)[0],
                         hidden=False)
     return ExecutionResult(
         job_id=job.id, stdout=outcome["stdout"], stderr=outcome["stderr"],
@@ -145,7 +126,7 @@ def handle_run(db, job: ExecutionJob) -> ExecutionResult:
 def handle_grade(db, job: ExecutionJob) -> ExecutionResult:
     question = db.get(Question, job.question_id)
     outcome = run_tests(question, job.payload.get("code", ""),
-                        job.payload.get("language", question.language or "python"),
+                        job.payload.get("language") or languages_for(question)[0],
                         hidden=True)
 
     # Write the outcome back onto the answer and re-score the attempt. Without

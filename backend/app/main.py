@@ -50,6 +50,10 @@ COLUMN_PATCHES = [
     # while the application stops writing to it.
     "ALTER TABLE questions ALTER COLUMN module DROP NOT NULL",
     "ALTER TABLE exams ADD COLUMN IF NOT EXISTS pool_counts JSONB NOT NULL DEFAULT '{}'::jsonb",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS allowed_languages JSONB "
+    "NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS starters JSONB "
+    "NOT NULL DEFAULT '{}'::jsonb",
 ]
 
 

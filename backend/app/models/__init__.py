@@ -183,6 +183,11 @@ class Question(Base, TimestampMixin):
     static_answer: Mapped[str | None] = mapped_column(String(255))
 
     # programming
+    # The question is the problem, not the language. Test cases are stdin and
+    # stdout, so any runtime can satisfy them and the candidate picks.
+    allowed_languages: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    starters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # Legacy single-language fields, kept so existing rows still read.
     language: Mapped[str | None] = mapped_column(String(32))
     starter_code: Mapped[str | None] = mapped_column(Text)
     reference_solution: Mapped[str | None] = mapped_column(Text)

@@ -3,12 +3,26 @@ import CodeMirror from "@uiw/react-codemirror";
 import { python } from "@codemirror/lang-python";
 import { StreamLanguage } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { javascript } from "@codemirror/legacy-modes/mode/javascript";
+import { java } from "@codemirror/legacy-modes/mode/clike";
 import { api } from "../lib/api";
 import { Badge, Button, Spinner } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { useToast } from "../lib/toast";
 
+interface LanguageOption { key: string; label: string; short?: string; starter: string }
 interface SampleTest { name: string; stdin: string; expected_stdout: string }
+
+/** Highlighting per runtime. Legacy modes for the ones without a dedicated
+ *  CodeMirror 6 package — they are good enough for an editor you type into for
+ *  twenty minutes, and they avoid two more dependencies. */
+function highlighterFor(key: string) {
+  if (key === "python") return [python()];
+  if (key === "bash") return [StreamLanguage.define(shell)];
+  if (key === "javascript") return [StreamLanguage.define(javascript)];
+  if (key === "java") return [StreamLanguage.define(java)];
+  return [];
+}
 interface TestResult {
   name: string; passed: boolean; hidden: boolean; timed_out: boolean;
   stdin?: string; expected?: string; actual?: string; stderr?: string;
@@ -21,14 +35,37 @@ interface TestResult {
  * scroll between the two.
  */
 export function CodeWorkspace({
-  attemptId, questionId, title, body, hint, language, marks,
-  value, onChange, sampleTests, hiddenCount,
+  attemptId, questionId, title, body, hint, marks,
+  languages, answer, onChange, sampleTests, hiddenCount,
 }: {
   attemptId: number; questionId: number; title: string; body: string;
-  hint?: boolean; language: string; marks: number;
-  value: string; onChange: (code: string) => void;
+  hint?: boolean; marks: number;
+  languages: LanguageOption[];
+  answer: Record<string, any>;
+  onChange: (payload: Record<string, any>) => void;
   sampleTests: SampleTest[]; hiddenCount: number;
 }) {
+  // Drafts are kept per language. Someone who tries an idea in Python, switches
+  // to Java and comes back should find their Python where they left it — losing
+  // it to a dropdown would be its own small disaster mid-exam.
+  const language: string = answer.language || languages[0]?.key || "python";
+  const drafts: Record<string, string> = answer.drafts || {};
+  const value = drafts[language] ?? answer.code ??
+                languages.find((l) => l.key === language)?.starter ?? "";
+
+  const write = (code: string, key: string = language) => {
+    const next = { ...drafts, [key]: code };
+    onChange({ language: key, drafts: next, code: next[key] ?? "" });
+  };
+
+  const switchTo = (key: string) => {
+    const next = { ...drafts };
+    if (next[key] === undefined) {
+      next[key] = languages.find((l) => l.key === key)?.starter ?? "";
+    }
+    onChange({ language: key, drafts: next, code: next[key] ?? "" });
+  };
+
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<TestResult[] | null>(null);
   const [message, setMessage] = useState("");
@@ -39,7 +76,7 @@ export function CodeWorkspace({
   const dragging = useRef(false);
   const toast = useToast();
 
-  const extensions = language === "bash" ? [StreamLanguage.define(shell)] : [python()];
+
 
   useEffect(() => {
     const move = (e: MouseEvent) => {
@@ -89,8 +126,12 @@ export function CodeWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
             <Badge tone="indigo">{marks} mark{marks === 1 ? "" : "s"}</Badge>
-            <Badge tone="slate">{language}</Badge>
           </div>
+          <p className="mt-1.5 text-xs text-slate-500">
+            Answer in {languages.length === 1 ? languages[0].label
+              : `any of ${languages.map((l) => l.label).join(", ")}`}. Your solution
+            is judged on what it prints, not on how it is written.
+          </p>
           <Markdown source={body} className="mt-3" />
 
           {hint && (
@@ -145,8 +186,29 @@ export function CodeWorkspace({
 
       {/* ---------------------------------------------- editor + console - */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
-          <span className="text-xs font-medium text-slate-500">Your solution</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-500">Language</span>
+            {languages.length === 1 ? (
+              <Badge tone="slate">{languages[0].label}</Badge>
+            ) : (
+              <div className="flex gap-1">
+                {languages.map((l) => (
+                  <button key={l.key} onClick={() => switchTo(l.key)}
+                          aria-pressed={language === l.key}
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                            language === l.key
+                              ? "bg-slate-800 text-white"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
+                    {l.short ?? l.label}
+                    {drafts[l.key]?.trim() && language !== l.key && (
+                      <span className="ml-1 text-emerald-500" title="You have code here">•</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             {running && <span className="flex items-center gap-1.5 text-xs text-slate-500">
               <Spinner className="h-3 w-3" />running</span>}
@@ -157,8 +219,9 @@ export function CodeWorkspace({
         </div>
 
         <div className="min-h-0 flex-1 overflow-hidden">
-          <CodeMirror value={value} height="100%" theme="dark" extensions={extensions}
-                      onChange={onChange} className="h-full text-[13px]"
+          <CodeMirror value={value} height="100%" theme="dark"
+                      extensions={highlighterFor(language)}
+                      onChange={(code) => write(code)} className="h-full text-[13px]"
                       basicSetup={{ lineNumbers: true, highlightActiveLine: true,
                                     autocompletion: false }} />
         </div>

@@ -30,6 +30,7 @@ from app.models import (
 )
 from app.schemas import RunCodeIn
 from app.services import attempts as svc
+from app.services.evaluation import languages_for
 from app.services import queue
 
 router = APIRouter(prefix="/execution", tags=["execution"])
@@ -148,6 +149,13 @@ def run_code(
     attempt, question = _attempt_question(db, attempt_id, question_id, user)
     if question.type is not QuestionType.PROGRAMMING:
         raise HTTPException(422, "This question is not a programming question")
+
+    # Checked here, not only in the editor's dropdown: the request is the thing
+    # that decides which runtime a container is started with.
+    allowed = languages_for(question)
+    if body.language not in allowed:
+        raise HTTPException(422, f"This question accepts: {', '.join(allowed)}")
+
     if not rate_limit.hit(f"run:{user.id}", settings.rate_limit_execute):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many runs, wait a moment")
 

@@ -5,23 +5,6 @@ import { Markdown } from "../components/Markdown";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../lib/toast";
 
-export const LANGUAGES = [
-  { value: "python", label: "Python 3" },
-  { value: "javascript", label: "JavaScript (Node)" },
-  { value: "java", label: "Java 21" },
-  { value: "bash", label: "Bash" },
-];
-
-/** Per-language starter so a candidate is not stuck on how to read stdin. */
-const STARTERS: Record<string, string> = {
-  python: "import sys\n\ndata = sys.stdin.read().split()\n",
-  javascript: "const input = require('fs').readFileSync(0, 'utf8').trim();\n",
-  java: "import java.util.*;\n\npublic class Main {\n" +
-        "    public static void main(String[] args) {\n" +
-        "        Scanner sc = new Scanner(System.in);\n\n    }\n}\n",
-  bash: "#!/bin/bash\n\nwhile read -r line; do\n  :\ndone\n",
-};
-
 export const TYPES = [
   { value: "mcq", label: "Multiple choice", blurb: "One correct option.",
     detail: "Auto-graded on an exact option match.", tone: "blue" as const,
@@ -45,7 +28,8 @@ export const BLANK = {
   marks: 2, negative_marks: 0, tags: [] as string[], accepted_answers: [] as string[],
   case_sensitive: false, msq_scoring: "all_or_nothing", environment_id: null as number | null,
   per_candidate_flag: true, static_answer: null as string | null,
-  language: "python", starter_code: STARTERS.python, reference_solution: "",
+  allowed_languages: [] as string[], starters: {} as Record<string, string>,
+  reference_solution: "",
   time_limit_seconds: 10,
   options: [{ text: "", is_correct: true }, { text: "", is_correct: false },
             { text: "", is_correct: false }, { text: "", is_correct: false }],
@@ -85,8 +69,9 @@ function problems(form: any): string[] {
   return out;
 }
 
-export function QuestionEditor({ question, envs, tags = [], onClose, onSaved }: {
+export function QuestionEditor({ question, envs, tags = [], languages = [], onClose, onSaved }: {
   question: any; envs: any[]; tags?: { tag: string; count: number }[];
+  languages?: { key: string; label: string; starter: string }[];
   onClose: () => void; onSaved: () => void;
 }) {
   const isNew = !question?.id;
@@ -100,7 +85,10 @@ export function QuestionEditor({ question, envs, tags = [], onClose, onSaved }: 
       : BLANK.options,
     test_cases: question?.test_cases?.length ? question.test_cases : BLANK.test_cases,
     accepted_answers: question?.accepted_answers ?? [],
+    allowed_languages: question?.allowed_languages ?? [],
+    starters: question?.starters ?? {},
   }));
+  const [starterFor, setStarterFor] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showPreview, setShowPreview] = useState(false);
@@ -132,7 +120,7 @@ export function QuestionEditor({ question, envs, tags = [], onClose, onSaved }: 
       ? body.test_cases.filter((t: any) => t.expected_stdout.trim()) : [];
     if (body.type !== "short") body.accepted_answers = [];
     if (body.type !== "practical") body.environment_id = null;
-    if (body.type !== "programming") { body.language = null; body.starter_code = null; }
+    if (body.type !== "programming") { body.allowed_languages = []; body.starters = {}; }
     if (!body.hint?.trim()) body.hint = null;
 
     try {
@@ -349,30 +337,84 @@ export function QuestionEditor({ question, envs, tags = [], onClose, onSaved }: 
 
         {form.type === "programming" && (
           <Section title="Code and tests">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Language">
-                <select className="input" value={form.language}
-                        onChange={(e) => set({
-                          language: e.target.value,
-                          // Swap the starter unless the author has edited it.
-                          starter_code: Object.values(STARTERS).includes(form.starter_code ?? "")
-                            ? STARTERS[e.target.value] : form.starter_code,
-                        })}>
-                  {LANGUAGES.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-                </select>
-              </Field>
-              <Field label="Time limit per test (seconds)"
-                     hint="Compiled languages get extra time for compilation automatically.">
-                <input className="input" type="number" min={1} max={60}
-                       value={form.time_limit_seconds ?? 10}
-                       onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
-              </Field>
-            </div>
-            <Field label="Starter code" hint="What the candidate finds in the editor.">
-              <textarea className="input min-h-[110px] font-mono text-[13px]"
-                        value={form.starter_code ?? ""}
-                        onChange={(e) => set({ starter_code: e.target.value })} />
+            <Field label="Languages a candidate may answer in"
+                   hint="Tests compare what the program prints, so the same question works in any of them. Leave all ticked unless the question is genuinely about one language.">
+              <div className="flex flex-wrap gap-2">
+                {languages.map((l) => {
+                  const all = form.allowed_languages.length === 0;
+                  const on = all || form.allowed_languages.includes(l.key);
+                  return (
+                    <button key={l.key} type="button"
+                            onClick={() => {
+                              // An empty list means "all", so the first click
+                              // has to materialise the full set before removing.
+                              const current = all ? languages.map((x) => x.key)
+                                                  : [...form.allowed_languages];
+                              const next = current.includes(l.key)
+                                ? current.filter((k) => k !== l.key)
+                                : [...current, l.key];
+                              set({ allowed_languages:
+                                next.length === languages.length ? [] : next });
+                            }}
+                            className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
+                              on ? "border-brand-400 bg-brand-50 text-brand-700"
+                                 : "border-slate-300 bg-white text-slate-500 hover:bg-slate-50"}`}>
+                      {on ? "✓ " : ""}{l.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {form.allowed_languages.length === 0 && (
+                <p className="mt-2 text-xs text-emerald-700">
+                  Every language, including any added to the platform later.
+                </p>
+              )}
+              {form.allowed_languages.length > 0 &&
+               form.allowed_languages.length < languages.length && (
+                <p className="mt-2 text-xs text-amber-700">
+                  Candidates who do not know {form.allowed_languages.length === 1
+                    ? "this language" : "one of these"} cannot answer this question.
+                </p>
+              )}
             </Field>
+
+            <Field label="Time limit per test (seconds)"
+                   hint="Compiled languages get extra time for compilation automatically.">
+              <input className="input max-w-[160px]" type="number" min={1} max={60}
+                     value={form.time_limit_seconds ?? 10}
+                     onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
+            </Field>
+
+            <div className="rounded-lg border border-slate-200 p-3">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <p className="text-sm font-medium text-slate-700">Starter code</p>
+                <span className="text-xs text-slate-500">
+                  optional — each language already has a sensible default
+                </span>
+              </div>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {languages
+                  .filter((l) => form.allowed_languages.length === 0 ||
+                                 form.allowed_languages.includes(l.key))
+                  .map((l) => (
+                    <button key={l.key} type="button"
+                            onClick={() => setStarterFor(starterFor === l.key ? "" : l.key)}
+                            className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                              starterFor === l.key ? "bg-slate-800 text-white"
+                                                   : "bg-slate-100 text-slate-600"}`}>
+                      {l.label}
+                      {form.starters[l.key]?.trim() && <span className="ml-1 text-emerald-500">•</span>}
+                    </button>
+                  ))}
+              </div>
+              {starterFor && (
+                <textarea className="input min-h-[120px] font-mono text-[13px]"
+                          placeholder={languages.find((l) => l.key === starterFor)?.starter}
+                          value={form.starters[starterFor] ?? ""}
+                          onChange={(e) => set({
+                            starters: { ...form.starters, [starterFor]: e.target.value } })} />
+              )}
+            </div>
 
             <div>
               <div className="mb-2 flex items-center justify-between">

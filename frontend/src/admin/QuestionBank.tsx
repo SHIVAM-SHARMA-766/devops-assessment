@@ -13,6 +13,7 @@ export function QuestionBank() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [envs, setEnvs] = useState<any[]>([]);
   const [tags, setTags] = useState<{ tag: string; count: number }[]>([]);
+  const [languages, setLanguages] = useState<{ key: string; label: string; starter: string }[]>([]);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState({ tag: "", type: "", search: "" });
   const [editing, setEditing] = useState<any | null>(null);
@@ -30,6 +31,7 @@ export function QuestionBank() {
   useEffect(() => {
     api.get<any[]>("/admin/environments").then(setEnvs).catch(() => {});
     api.get<any[]>("/admin/tags").then(setTags).catch(() => {});
+    api.get<any[]>("/admin/languages").then(setLanguages).catch(() => {});
   }, []);
 
   const remove = async (row: any) => {
@@ -128,8 +130,12 @@ export function QuestionBank() {
                   <Badge tone={TONE[r.type]}>
                     {TYPES.find((t) => t.value === r.type)?.label ?? r.type}
                   </Badge>
-                  {r.type === "programming" && r.language && (
-                    <span className="ml-1.5 text-xs text-slate-500">{r.language}</span>
+                  {r.type === "programming" && (
+                    <span className="ml-1.5 text-xs text-slate-500">
+                      {(r.allowed_languages ?? []).length === 0
+                        ? "any language"
+                        : r.allowed_languages.join(", ")}
+                    </span>
                   )}
                 </td>
                 <td className="td">
@@ -160,7 +166,7 @@ export function QuestionBank() {
       </Card>
 
       {editing && (
-        <QuestionEditor question={editing} envs={envs} tags={tags}
+        <QuestionEditor question={editing} envs={envs} tags={tags} languages={languages}
                         onClose={() => setEditing(null)}
                         onSaved={() => {
                           setEditing(null); load();

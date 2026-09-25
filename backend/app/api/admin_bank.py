@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_admin
 from app.core import audit
+from app.core.languages import catalogue, is_supported
 from app.db import get_db
 from app.models import (
     Difficulty,
@@ -56,10 +57,16 @@ def _validate(body: QuestionIn) -> None:
             raise HTTPException(422, "Set a static answer or enable per-candidate flags")
 
     if qtype is QuestionType.PROGRAMMING:
-        if not body.language:
-            raise HTTPException(422, "A programming question needs a language")
         if not body.test_cases:
             raise HTTPException(422, "A programming question needs at least one test case")
+        for key in body.allowed_languages:
+            if not is_supported(key):
+                raise HTTPException(422, f"Unknown language '{key}'")
+        for key in body.starters:
+            if not is_supported(key):
+                raise HTTPException(422, f"Starter code given for unknown language '{key}'")
+        if body.allowed_languages is not None and len(body.allowed_languages) == 0:
+            pass   # empty means "every supported language", which is the default
 
 
 def _apply(question: Question, body: QuestionIn) -> None:
@@ -79,8 +86,10 @@ def _apply(question: Question, body: QuestionIn) -> None:
     question.environment_id = body.environment_id
     question.per_candidate_flag = body.per_candidate_flag
     question.static_answer = body.static_answer
-    question.language = body.language
-    question.starter_code = body.starter_code
+    # Empty means every supported runtime; storing the full list would freeze
+    # today's set into the question and quietly exclude one added later.
+    question.allowed_languages = list(body.allowed_languages)
+    question.starters = {k: v for k, v in body.starters.items() if v.strip()}
     question.reference_solution = body.reference_solution
 
     question.options = [
@@ -98,6 +107,12 @@ def _apply(question: Question, body: QuestionIn) -> None:
         )
         for i, t in enumerate(body.test_cases)
     ]
+
+
+@router.get("/languages")
+def list_languages(_: User = Depends(require_admin)):
+    """Every runtime a programming question can be answered in."""
+    return catalogue()
 
 
 @router.get("/tags")

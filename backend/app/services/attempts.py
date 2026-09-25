@@ -24,7 +24,7 @@ from app.models import (
     QuestionType,
 )
 from app.services import queue
-from app.services.evaluation import evaluate
+from app.services.evaluation import evaluate, languages_for
 
 
 def eval_payload(answer: CandidateAnswer) -> dict:
@@ -306,13 +306,15 @@ def queue_programming_grading(db: Session, attempt: ExamAttempt) -> int:
         code = (answer.payload or {}).get("code") or ""
         if not code.strip():
             continue
+        # Whatever the candidate wrote in, falling back to the first language
+        # the question allows rather than a hardcoded one.
+        chosen = (answer.payload or {}).get("language")
+        allowed = languages_for(answer.question)
         job = ExecutionJob(
             attempt_id=attempt.id,
             question_id=answer.question_id,
             kind=JobKind.GRADE,
-            payload={"code": code,
-                     "language": (answer.payload or {}).get("language")
-                     or answer.question.language or "python"},
+            payload={"code": code, "language": chosen if chosen in allowed else allowed[0]},
         )
         db.add(job)
         queued.append(job)

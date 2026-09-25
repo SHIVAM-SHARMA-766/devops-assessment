@@ -132,9 +132,14 @@ before they reached anyone.
    missing is listed at the bottom and Save stays disabled until it is fixed, so
    an ungradeable question cannot reach an exam.
 
-   Programming questions support **Python, JavaScript, Java and Bash**. Leave at
-   least one test case visible: those become the worked examples a candidate can
-   run against their own code before submitting.
+   Programming questions are **language-neutral by default**: the candidate
+   answers in Python, JavaScript, Java or Bash, and the same test cases judge
+   all of them. Only restrict the list when the question is genuinely about one
+   language — the editor warns you that it narrows who can answer.
+
+   Leave at least one test case visible: those become the worked examples a
+   candidate runs against their own code before submitting. Write them in terms
+   of stdin and stdout only, which is what keeps the question portable.
 2. **Exams → New exam** → set duration, window, passing score and the violation
    policy.
 3. **Add from bank** to build the paper.

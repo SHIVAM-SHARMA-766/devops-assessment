@@ -28,7 +28,9 @@ from app.models import (
     User,
 )
 from app.schemas import AnswerIn, EventIn, FeedbackIn
+from app.core.languages import RUNTIMES
 from app.services import attempts as svc
+from app.services.evaluation import languages_for
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
 
@@ -85,8 +87,14 @@ def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: Can
         # is_correct is deliberately absent. The client never receives the key.
         payload["options"] = options
     if question.type is QuestionType.PROGRAMMING:
-        payload["language"] = question.language
-        payload["starter_code"] = question.starter_code or ""
+        allowed = languages_for(question)
+        payload["languages"] = [
+            {"key": key, "label": RUNTIMES[key].label, "short": RUNTIMES[key].short,
+             # The question's own starter if the author wrote one, else the
+             # runtime's, so no candidate faces an empty editor.
+             "starter": (question.starters or {}).get(key) or RUNTIMES[key].starter}
+            for key in allowed
+        ]
         payload["sample_tests"] = [
             {"name": t.name, "stdin": t.stdin, "expected_stdout": t.expected_stdout}
             for t in question.test_cases if not t.is_hidden

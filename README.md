@@ -31,7 +31,7 @@ rules, and Start appears, or a countdown if the exam has not opened yet.
 | Short answer | Normalised comparison against accepted answers |
 | Practical | A per-candidate flag planted in an isolated Linux container |
 | — | Question text is Markdown: headings, fenced code, lists, bold, inline code. Each question can carry an optional hint, revealed on request and recorded. |
-| Programming | Python, JavaScript, Java or Bash run against visible and hidden test cases |
+| Programming | The **candidate** picks Python, JavaScript, Java or Bash; the same test cases judge all of them |
 
 ## The parts that matter
 
@@ -65,6 +65,13 @@ half the configured threshold.
 first, then practical, whatever order the questions were added in and however
 they shuffle. The question palette is split into Part A and Part B so a candidate
 can see at a glance what is left of each.
+
+**A programming question is a problem, not a language.** Test cases compare what
+a program prints, so the same question is satisfiable in any runtime — the
+candidate picks. Drafts are kept per language, so trying an idea in Python,
+switching to Java and coming back does not lose the Python. An author can still
+restrict the list where the question is genuinely about one language, and that
+restriction is enforced on the request, not just in the dropdown.
 
 **Coding questions get their own workspace.** Problem on the left, editor and
 console on the right, with a draggable split — the layout every
@@ -131,7 +138,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-466 checks across fifteen suites, run against the live stack:
+486 checks across sixteen suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -139,6 +146,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_exam_flow` | 65 | authoring validation, scheduling, attempts, navigation states, autosave, evaluation, withheld results, feedback |
 | `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
 | `test_languages` | 28 | all four runtimes run, grade and stay contained |
+| `test_language_choice` | 18 | one question answered in any language, and the restriction enforced server-side |
 | `test_review_queue` | 25 | only free-text answers queue; bulk decisions and audit |
 | `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |

@@ -99,8 +99,10 @@ class QuestionIn(BaseModel):
     per_candidate_flag: bool = True
     static_answer: str | None = None
 
-    language: Literal["python", "bash", "javascript", "java"] | None = None
-    starter_code: str | None = None
+    # Which runtimes a candidate may answer in. Empty means every supported one.
+    allowed_languages: list[str] = Field(default_factory=list)
+    # Optional per-language starter; anything missing falls back to the runtime's.
+    starters: dict[str, str] = Field(default_factory=dict)
     reference_solution: str | None = None
 
     options: list[OptionIn] = Field(default_factory=list)
@@ -138,8 +140,8 @@ class QuestionAdminOut(ORMModel):
     environment_id: int | None
     per_candidate_flag: bool
     static_answer: str | None
-    language: str | None
-    starter_code: str | None
+    allowed_languages: list
+    starters: dict
     is_active: bool
     options: list[OptionAdminOut] = []
     test_cases: list[TestCaseOut] = []
@@ -266,4 +268,5 @@ class FeedbackIn(BaseModel):
 
 class RunCodeIn(BaseModel):
     code: str = Field(max_length=200_000)
-    language: Literal["python", "bash", "javascript", "java"]
+    # Validated against the question's allowed list, not just this enum.
+    language: str = Field(min_length=1, max_length=32)

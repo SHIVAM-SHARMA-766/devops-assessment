@@ -101,7 +101,7 @@ QUESTIONS = [
          options=[{"text": "Deploy"}, {"text": "Build", "is_correct": True},
                   {"text": "Release"}, {"text": "Rollback"}]),
     dict(code="scr-01", type="programming", difficulty="medium",
-         title="Second largest number", marks=10, language="python",
+         title="Second largest number", marks=10,
          body_md=("Read an integer **N** on the first line, then **N** integers on "
                   "the next line.\n\n"
                   "Print the **second largest distinct value**.\n\n"
@@ -110,11 +110,12 @@ QUESTIONS = [
                   "`2, 7, 9`, so the answer is `7`\n"
                   "- If every value is the same, print that value\n"
                   "- Values may be negative\n\n"
+                  "Answer in any language you like — your program is judged on what "
+                  "it prints.\n\n"
                   "Use the examples on the right to check your solution before you "
                   "submit. Hidden tests also run when you submit the exam."),
          hint="Put the values in a set first, then sort descending and take index 1.",
-         starter_code="import sys\n\ndata = sys.stdin.read().split()\n",
-         tags=["python", "algorithms", "scripting"],
+         tags=["algorithms", "scripting"],
          test_cases=[
              # Two visible examples: enough for a candidate to check their own
              # work before submitting, without giving away the edge cases.
@@ -130,16 +131,15 @@ QUESTIONS = [
                   is_hidden=True, weight=1),
          ]),
     dict(code="scr-03", type="programming", difficulty="easy",
-         title="Reverse the words", marks=8, language="javascript",
+         title="Reverse the words", marks=8,
          body_md=("Read one line and print its words in **reverse order**, separated "
                   "by single spaces.\n\n"
                   "### Rules\n\n"
                   "- Collapse runs of whitespace to one space\n"
                   "- Print nothing extra\n\n"
                   "Use the examples on the right to check your solution before you submit."),
-         hint="`readFileSync(0, 'utf8')` reads all of stdin in Node.",
-         starter_code="const input = require('fs').readFileSync(0, 'utf8').trim();\n",
-         tags=["javascript", "scripting"],
+         hint="Split the line on whitespace, reverse the list, join with single spaces.",
+         tags=["strings", "scripting"],
          test_cases=[
              dict(name="Example 1", stdin="deploy the app now\n",
                   expected_stdout="now app the deploy", is_hidden=False, weight=1),
@@ -149,15 +149,15 @@ QUESTIONS = [
                   is_hidden=True, weight=1),
          ]),
     dict(code="scr-04", type="programming", difficulty="medium",
-         title="Count distinct values", marks=8, language="java",
+         title="Count distinct values", marks=8,
          body_md=("Read an integer **N**, then **N** integers.\n\n"
                   "Print how many **distinct** values there were.\n\n"
                   "Use the examples on the right to check your solution before you submit."),
-         hint="A HashSet ignores duplicates for you; print its size.",
+         hint="Put the values in a set, then print how many are in it.",
          starter_code=("import java.util.*;\n\npublic class Main {\n"
                        "    public static void main(String[] args) {\n"
                        "        Scanner sc = new Scanner(System.in);\n\n    }\n}\n"),
-         tags=["java", "scripting"],
+         tags=["collections", "scripting"],
          test_cases=[
              dict(name="Example 1", stdin="5\n1 2 2 3 3\n", expected_stdout="3",
                   is_hidden=False, weight=1),
@@ -167,18 +167,19 @@ QUESTIONS = [
                   is_hidden=True, weight=1),
          ]),
     dict(code="scr-02", type="programming", difficulty="easy",
-         title="Count matching lines", marks=6, language="bash",
+         title="Count matching lines", marks=6,
          body_md=("Read lines from standard input and print **how many of them "
                   "contain the word `ERROR`**.\n\n"
                   "### Rules\n\n"
                   "- Match is case sensitive: `error` does not count\n"
                   "- Print only the number, nothing else\n"
                   "- Empty input should print `0`\n\n"
+                  "Answer in any language you like — your program is judged on what "
+                  "it prints.\n\n"
                   "Use the examples on the right to check your solution before you "
                   "submit. Hidden tests also run when you submit the exam."),
-         hint="`grep -c` counts matching lines and is happy reading from stdin.",
-         starter_code="#!/bin/bash\n",
-         tags=["bash", "scripting"],
+         hint="Count the lines that contain the word, then print the count.",
+         tags=["text", "scripting"],
          test_cases=[
              dict(name="Example 1", stdin="ok\nERROR disk\nfine\nERROR net\n",
                   expected_stdout="2", is_hidden=False, weight=1),

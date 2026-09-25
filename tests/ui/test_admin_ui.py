@@ -109,17 +109,28 @@ def main():
         dialog_button(d, "Cancel").click()
         time.sleep(1)
 
-        section("programming questions offer every language")
+        section("programming questions are language-neutral by default")
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
         dialog_button(d, "Programming").click()
         drv.wait_text(d, "Code and tests", timeout=15)
-        langs = d.find_element(By.XPATH, "//div[@role='dialog']//select[option[contains(., 'Python')]]").text
+
+        body = d.find_element(By.CSS_SELECTOR, "[role=dialog]").text
         for expected in ("Python", "JavaScript", "Java", "Bash"):
-            check(f"{expected} is offered", expected in langs, True)
-        check("starter code is prefilled", "sys.stdin" in d.page_source, True)
+            check(f"{expected} can be allowed", expected in body, True)
+        check("every language is on by default",
+              "Every language, including any added" in body, True)
+        check("the author is told why that is the default",
+              "same question works in any of them" in body, True)
         check("visible and hidden tests are prepared",
               "Visible to candidate" in d.page_source, True)
+
+        # Turning one off warns that it narrows who can answer.
+        d.find_element(By.XPATH, "//div[@role='dialog']//button[contains(., 'Bash')]").click()
+        time.sleep(0.5)
+        check("removing a language warns about who is excluded",
+              "cannot answer this question" in
+              d.find_element(By.CSS_SELECTOR, "[role=dialog]").text, True)
         drv.shot(d, "admin-question-programming")
         dialog_button(d, "Cancel").click()
         time.sleep(1)

@@ -10,7 +10,23 @@ import hmac
 import re
 from dataclasses import dataclass, field
 
+from app.core.languages import RUNTIMES
 from app.core.security import derive_flag
+
+
+def languages_for(question) -> list[str]:
+    """The runtimes this question accepts.
+
+    An empty allowed list means every supported one, so a language added later
+    is offered by questions written before it existed. A legacy single-language
+    question keeps its restriction.
+    """
+    allowed = [k for k in (question.allowed_languages or []) if k in RUNTIMES]
+    if allowed:
+        return allowed
+    if question.language and question.language in RUNTIMES:
+        return [question.language]
+    return list(RUNTIMES)
 from app.models import MSQScoring, Question, QuestionType
 
 
