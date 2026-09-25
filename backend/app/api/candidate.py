@@ -86,6 +86,11 @@ def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: Can
     if question.type is QuestionType.MCQ or question.type is QuestionType.MSQ:
         # is_correct is deliberately absent. The client never receives the key.
         payload["options"] = options
+    if question.type is QuestionType.MSQ:
+        # How a partly-right answer is treated changes how the candidate plays
+        # it, so telling them is fairer than making them guess. It reveals
+        # nothing about which options are correct.
+        payload["msq_scoring"] = question.msq_scoring.value
     if question.type is QuestionType.PROGRAMMING:
         allowed = languages_for(question)
         payload["languages"] = [

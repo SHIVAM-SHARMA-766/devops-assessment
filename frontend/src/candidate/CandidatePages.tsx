@@ -262,7 +262,7 @@ function ResultBreakdown({ data }: { data: any }) {
                   <span className="font-medium capitalize text-ink">{s.module}</span>
                   <span className="tabular-nums text-ink-muted">{s.score} / {s.max_score}</span>
                 </div>
-                <ProgressBar value={pct} tone={pct >= 50 ? "emerald" : "amber"} />
+                <ProgressBar value={pct} tone={pct >= 50 ? "ok" : "warn"} />
               </div>
             );
           })}

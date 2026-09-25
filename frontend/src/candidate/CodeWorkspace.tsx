@@ -6,7 +6,7 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { javascript } from "@codemirror/legacy-modes/mode/javascript";
 import { java } from "@codemirror/legacy-modes/mode/clike";
 import { api } from "../lib/api";
-import { Badge, Button, Spinner } from "../components/ui";
+import { Badge, Button, Icon, Spinner } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { useToast } from "../lib/toast";
 
@@ -36,7 +36,7 @@ interface TestResult {
  */
 export function CodeWorkspace({
   attemptId, questionId, title, body, hint, marks,
-  languages, answer, onChange, sampleTests, hiddenCount,
+  languages, answer, onChange, sampleTests, hiddenCount, header,
 }: {
   attemptId: number; questionId: number; title: string; body: string;
   hint?: boolean; marks: number;
@@ -44,6 +44,7 @@ export function CodeWorkspace({
   answer: Record<string, any>;
   onChange: (payload: Record<string, any>) => void;
   sampleTests: SampleTest[]; hiddenCount: number;
+  header?: React.ReactNode;
 }) {
   // Drafts are kept per language. Someone who tries an idea in Python, switches
   // to Java and comes back should find their Python where they left it — losing
@@ -116,10 +117,18 @@ export function CodeWorkspace({
     } finally { setRunning(false); }
   };
 
+  const resetCode = () => {
+    const starter = languages.find((l) => l.key === language)?.starter ?? "";
+    write(starter);
+  };
+
   const passedCount = results?.filter((r) => r.passed).length ?? 0;
 
   return (
-    <div className="flex h-[calc(100vh-132px)] overflow-hidden rounded-xl border border-line bg-surface">
+    <div className="flex h-[calc(100vh-190px)] min-h-[520px] flex-col overflow-hidden
+                    rounded-xl border border-line bg-surface">
+      {header && <div className="border-b border-line px-4 py-3">{header}</div>}
+      <div className="flex min-h-0 flex-1">
       {/* -------------------------------------------------- problem ------ */}
       <div className="overflow-y-auto border-r border-line" style={{ width: `${split}%` }}>
         <div className="p-5">
@@ -208,11 +217,15 @@ export function CodeWorkspace({
                 ))}
               </div>
             )}
+            {languages.length > 1 && (
+              <span className="hidden text-xs text-ink-faint lg:inline">
+                kept per language
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
-            {running && <span className="flex items-center gap-1.5 text-xs text-ink-muted">
-              <Spinner className="h-3 w-3" />running</span>}
-            <Button size="sm" variant="secondary" onClick={run} loading={running}>
+            <Button size="sm" variant="ghost" onClick={resetCode}>Reset code</Button>
+            <Button size="sm" variant="secondary" onClick={run} loading={running} icon="play">
               Run examples
             </Button>
           </div>
@@ -271,9 +284,24 @@ export function CodeWorkspace({
 
             {tab === "result" && (
               <>
-                {running && <p className="flex items-center gap-2 text-sm text-ink-muted">
-                  <Spinner className="h-4 w-4" />Running in an isolated container…</p>}
-                {message && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{message}</p>}
+                {running && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-line bg-raised px-3 py-2.5">
+                    <Spinner className="mt-0.5 h-4 w-4 text-ink-muted" />
+                    <div>
+                      <p className="text-sm text-ink">Running in an isolated container…</p>
+                      {/* Two hundred people press Run at the same moment; a frozen
+                          button makes them press it again. */}
+                      <p className="text-xs text-ink-muted">You can keep editing. Results appear here.</p>
+                    </div>
+                  </div>
+                )}
+                {message && (
+                  <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5">
+                    <p className="text-sm font-semibold text-danger">Your code didn't run</p>
+                    <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded bg-slate-900
+                                    p-2 font-mono text-xs text-slate-100">{message}</pre>
+                  </div>
+                )}
                 {!running && !message && !results && (
                   <p className="text-sm text-ink-muted">
                     Press <span className="font-medium">Run examples</span> to check your code
@@ -286,7 +314,11 @@ export function CodeWorkspace({
                       <div key={i} className={`rounded-lg border px-3 py-2 text-xs ${
                         r.passed ? "border-ok/30 bg-ok-soft" : "border-danger/30 bg-danger-soft"}`}>
                         <div className="flex items-center justify-between">
-                          <span className="font-medium">{r.name || `Case ${i + 1}`}</span>
+                          <span className="flex items-center gap-1.5 font-medium">
+                            <Icon name={r.passed ? "check" : "close"}
+                                  className={`h-3.5 w-3.5 ${r.passed ? "text-ok" : "text-danger"}`} />
+                            {r.name || `Example ${i + 1}`}
+                          </span>
                           <Badge tone={r.passed ? "green" : "red"}>
                             {r.timed_out ? "timed out" : r.passed ? "passed" : "failed"}
                           </Badge>
@@ -309,6 +341,7 @@ export function CodeWorkspace({
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

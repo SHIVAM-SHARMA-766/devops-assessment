@@ -42,7 +42,6 @@ export function Monitor() {
   return (
     <div className="space-y-5">
       <PageHeader title={data.exam.title}
-        breadcrumb={<>Live monitor{live && <span className="ml-2 text-ok">● updating</span>}</>}
         subtitle={`${data.exam.duration_minutes} minutes · ${data.exam.status}`}
         actions={<>
           <Button variant="secondary" onClick={() => setLive((v) => !v)}>
@@ -76,7 +75,7 @@ export function Monitor() {
                 <td className="td">
                   {c.total > 0 ? (
                     <div className="flex items-center gap-2">
-                      <div className="w-28"><ProgressBar value={c.progress} tone="emerald" /></div>
+                      <div className="w-28"><ProgressBar value={c.progress} tone="ok" /></div>
                       <span className="tabular-nums text-xs text-ink-muted">{c.answered}/{c.total}</span>
                     </div>
                   ) : <span className="text-xs text-ink-faint">—</span>}

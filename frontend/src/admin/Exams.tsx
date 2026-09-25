@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { when } from "../lib/format";
 import { PageHeader } from "../components/Layout";
 import { TYPES } from "./QuestionEditor";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, IconButton, Loading, Modal, Row, Stat, Table, Tabs, useConfirm } from "../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Loading, Modal, Row, Stat, Table, Tabs, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 
 const STATUS_TONE: Record<string, any> = {
@@ -237,7 +237,9 @@ export function ExamBuilder() {
   const [questions, setQuestions] = useState<any[]>([]);
   const [overview, setOverview] = useState<any>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("questions");
+  const [tab, setTab] = useState("overview");
+  const [pool, setPool] = useState<any>(null);
+  const [deleting, setDeleting] = useState(false);
   const [picker, setPicker] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -247,12 +249,13 @@ export function ExamBuilder() {
 
   const load = async () => {
     try {
-      const [e, q, o] = await Promise.all([
+      const [e, q, o, p] = await Promise.all([
         api.get<any>(`/admin/exams/${id}`),
         api.get<any[]>(`/admin/exams/${id}/questions`),
         api.get<any>(`/admin/exams/${id}/overview`),
+        api.get<any>(`/admin/exams/${id}/pool`).catch(() => null),
       ]);
-      setExam(e); setQuestions(q); setOverview(o);
+      setExam(e); setQuestions(q); setOverview(o); setPool(p);
     } catch (e: any) { setError(e.message); }
   };
   useEffect(() => { load(); }, [id]);
@@ -275,33 +278,12 @@ export function ExamBuilder() {
     } catch (e: any) { toast.error(e.message); }
   };
 
-  const removeExam = async () => {
-    let impact: any = null;
-    try { impact = await api.get<any>(`/admin/exams/${id}/deletion-impact`); }
-    catch { /* fall back to a generic warning */ }
-    const detail = impact
-      ? `${impact.registrations} registration(s) and ${impact.attempts} attempt(s) ` +
-        `(${impact.submitted} submitted) will be deleted permanently. ` +
-        `The ${impact.questions_kept} questions stay in the bank.`
-      : "Everything recorded against this exam will be deleted permanently.";
-    const ok = await confirm({
-      title: `Delete "${exam.title}"?`,
-      body: `${detail} This cannot be undone.`,
-      confirmLabel: "Delete exam", danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api.del(`/admin/exams/${id}`);
-      toast.success("Exam deleted");
-      nav("/admin/exams");
-    } catch (e: any) { toast.error(e.message); }
-  };
-
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!exam) return <Loading />;
 
   const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
   const registered = overview?.summary?.registered ?? 0;
+  const blockers = poolBlockers(pool, questions.length);
 
   return (
     <>
@@ -327,7 +309,7 @@ export function ExamBuilder() {
           <Button variant={exam.status === "live" ? "danger" : "success"} size="sm" onClick={publish}>
             {exam.status === "live" ? "Close exam" : "Publish"}
           </Button>
-          <IconButton icon="trash" label="Delete exam" onClick={removeExam}
+          <IconButton icon="trash" label="Delete exam" onClick={() => setDeleting(true)}
                       className="hover:bg-danger-soft hover:text-danger" />
         </>} />
 
@@ -344,6 +326,8 @@ export function ExamBuilder() {
 
       <div className="mb-5">
         <Tabs active={tab} onChange={setTab} tabs={[
+          { key: "overview", label: "Overview",
+            badge: blockers.length > 0 ? "attention" : undefined },
           { key: "questions", label: "Questions", count: questions.length },
           { key: "pool", label: "Question pool" },
           { key: "registration", label: "Registration",
@@ -351,6 +335,11 @@ export function ExamBuilder() {
           { key: "candidates", label: "Candidates", count: registered },
         ]} />
       </div>
+
+      {tab === "overview" && (
+        <Readiness exam={exam} questions={questions} pool={pool} blockers={blockers}
+                   onGo={setTab} onPublish={publish} />
+      )}
 
       {tab === "questions" && (
         <Card title="Questions on this exam"
@@ -417,7 +406,250 @@ export function ExamBuilder() {
                                      onAdded={() => { setAssigning(false); load(); }} />}
       {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
                              onSaved={() => { setSettings(false); load(); }} />}
+      <DeleteExamDialog open={deleting} exam={exam} onClose={() => setDeleting(false)}
+                        onDeleted={() => nav("/admin/exams")} />
     </>
+  );
+}
+
+/**
+ * What still stands between this exam and being published.
+ *
+ * The person setting up an exam does it once a month, so the page tells them
+ * what is left rather than making them remember. Everything here is derived
+ * from the exam itself — there is no separate "readiness" state to drift out of
+ * step with reality.
+ */
+function poolBlockers(pool: any, questionCount: number): string[] {
+  const out: string[] = [];
+  if (questionCount === 0) out.push("This exam has no questions on it yet.");
+  for (const row of pool?.types ?? []) {
+    if (row.served > row.available) {
+      out.push(`${TYPE_LABEL[row.type] ?? row.type}: serving ${row.served}, ` +
+               `exam holds ${row.available}.`);
+    }
+  }
+  return out;
+}
+
+/**
+ * What a candidate's paper is actually worth.
+ *
+ * Not the exam's total: a pooled exam holds more than it serves, so the paper
+ * in front of one candidate is worth less than the bank behind it. When a
+ * pooled type carries more than one mark value the total also differs between
+ * candidates, and the range says so. `marks` from the API is the set of
+ * distinct values for a type, not one entry per question.
+ */
+function marksServed(pool: any): { lo: number; hi: number; varies: boolean } | null {
+  if (!pool?.types?.length) return null;
+  let lo = 0, hi = 0, varies = false;
+  for (const row of pool.types) {
+    const ms: number[] = row.marks ?? [];
+    if (!ms.length) continue;
+    const n = Math.min(row.served, row.available);
+    const min = Math.min(...ms), max = Math.max(...ms);
+    if (row.pooled && min !== max) varies = true;
+    lo += n * min;
+    hi += n * max;
+  }
+  return { lo, hi, varies: varies && hi !== lo };
+}
+
+function Readiness({ exam, questions, pool, blockers, onGo, onPublish }: {
+  exam: any; questions: any[]; pool: any; blockers: string[];
+  onGo: (tab: string) => void; onPublish: () => void;
+}) {
+  const served = (pool?.types ?? []).reduce(
+    (sum: number, r: any) => sum + Math.min(r.served, r.available), 0) || questions.length;
+  const marks = marksServed(pool);
+  const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
+
+  const items: { ok: boolean | null; label: string; detail?: string; tab?: string; fix?: string }[] = [
+    { ok: true, label: "Title, duration, pass mark",
+      detail: `${exam.duration_minutes} min · pass at ${exam.passing_percent}%`, fix: "Settings" },
+    { ok: exam.starts_at ? true : null,
+      label: exam.starts_at ? `Window: ${when(exam.starts_at)} → ${when(exam.ends_at)}` : "No fixed window",
+      detail: exam.starts_at ? undefined : "Candidates can start any time after it is published.",
+      fix: "Settings" },
+    { ok: true, label: "Integrity rules",
+      detail: `${exam.require_fullscreen ? "Full screen required" : "Full screen not required"} · ` +
+              `warn at ${exam.violation_warn_at} · flag at ${exam.violation_flag_at} · ` +
+              (exam.violation_autosubmit_at > 0
+                ? `auto-submit at ${exam.violation_autosubmit_at}` : "never auto-submits"),
+      fix: "Settings" },
+    { ok: questions.length > 0, label: `${questions.length} question${questions.length === 1 ? "" : "s"} added`,
+      detail: questions.length ? `${totalMarks} marks on the exam` : "An exam cannot be published empty.",
+      tab: "questions" },
+    { ok: blockers.filter((b) => !b.startsWith("This exam has no")).length === 0,
+      label: pool?.types?.length
+        ? `Pool: each candidate is served ${served} of ${pool.total_available}`
+        : "Pool",
+      detail: blockers.find((b) => !b.startsWith("This exam has no")),
+      tab: "pool" },
+    { ok: exam.registration_open ? true : null,
+      label: exam.registration_open
+        ? `Registration open · code ${exam.registration_code}`
+        : "Registration closed",
+      detail: exam.registration_open ? undefined : "Candidates cannot enrol until this is open.",
+      tab: "registration" },
+  ];
+
+  const done = items.filter((i) => i.ok === true).length;
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
+      <Card title="Ready to publish?" subtitle={`${done} of ${items.length} done`} padded={false}>
+        <div className="px-5 pt-4">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
+            <div className="h-full rounded-full bg-ink transition-[width] duration-500"
+                 style={{ width: `${(done / items.length) * 100}%` }} />
+          </div>
+        </div>
+        <ul className="divide-y divide-line px-5 py-2">
+          {items.map((item) => (
+            <li key={item.label} className="flex items-start gap-3 py-3">
+              <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border text-xs
+                                ${item.ok === true ? "border-ok bg-ok-soft text-ok"
+                                  : item.ok === false ? "border-danger bg-danger-soft text-danger"
+                                  : "border-dashed border-line-strong text-ink-faint"}`}>
+                {item.ok === true ? <Icon name="check" className="h-3 w-3" />
+                 : item.ok === false ? <Icon name="close" className="h-3 w-3" /> : "·"}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className={`text-sm ${item.ok === false ? "text-danger" : "text-ink"}`}>{item.label}</p>
+                {item.detail && (
+                  <p className={`mt-0.5 text-xs ${item.ok === false ? "text-danger" : "text-ink-muted"}`}>
+                    {item.detail}
+                  </p>
+                )}
+              </div>
+              {item.tab && (
+                <Button variant="ghost" size="xs" onClick={() => onGo(item.tab!)}>
+                  {item.ok === false ? "Fix" : "Open"}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
+
+      <div className="space-y-3">
+        <Card title="Each candidate gets">
+          <p className="text-4xl font-semibold tabular-nums text-ink">{served}</p>
+          <p className="mt-1 text-sm text-ink-muted">
+            of {pool?.total_available ?? questions.length} on this exam
+          </p>
+          <dl className="mt-4 space-y-1.5 border-t border-line pt-3 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-ink-muted">Marks</dt>
+              <dd className="tabular-nums text-ink">
+                {!marks ? totalMarks : marks.varies ? `${marks.lo}–${marks.hi}` : marks.lo}
+              </dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-ink-muted">Duration</dt>
+              <dd className="tabular-nums text-ink">{exam.duration_minutes} min</dd>
+            </div>
+          </dl>
+          {/* Pooling questions of different marks means two candidates sit
+              papers worth different totals. Percentages still compare, but the
+              person setting it up should know it is happening. */}
+          {marks?.varies && (
+            <p className="mt-3 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">
+              Totals range {marks.lo}–{marks.hi}: pooled questions carry different marks, so
+              candidates sit papers worth different amounts. Pass is a percentage, so it still
+              compares — but even marks are easier to defend.
+            </p>
+          )}
+        </Card>
+
+        {blockers.length > 0 && (
+          <Card title={`${blockers.length} blocker${blockers.length === 1 ? "" : "s"}`}>
+            <ul className="space-y-1.5 text-sm text-danger">
+              {blockers.map((b) => <li key={b}>{b}</li>)}
+            </ul>
+          </Card>
+        )}
+
+        {exam.status !== "live" && (
+          <Button className="w-full" size="lg" disabled={blockers.length > 0} onClick={onPublish}>
+            Publish
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Deleting an exam, with the damage stated before it is done.
+ *
+ * Refused outright while anyone is still sitting it — the API says so too, and
+ * the message names the two ways out rather than just failing.
+ */
+function DeleteExamDialog({ open, exam, onClose, onDeleted }: {
+  open: boolean; exam: any; onClose: () => void; onDeleted: () => void;
+}) {
+  const [impact, setImpact] = useState<any>(null);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
+  const toast = useToast();
+
+  useEffect(() => {
+    if (!open) { setTyped(""); setRefused(""); return; }
+    api.get<any>(`/admin/exams/${exam.id}/deletion-impact`).then(setImpact).catch(() => setImpact(null));
+  }, [open, exam?.id]);
+
+  const code = exam?.registration_code ?? "";
+  const remove = async () => {
+    setBusy(true); setRefused("");
+    try {
+      await api.del(`/admin/exams/${exam.id}`);
+      toast.success("Exam deleted");
+      onDeleted();
+    } catch (e: any) {
+      if (e.status === 409) setRefused(e.message);
+      else toast.error(e.message);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={`Delete "${exam?.title}"?`}>
+      {impact ? (
+        <p className="text-sm text-ink-muted">
+          This removes {impact.registrations} candidate record{impact.registrations === 1 ? "" : "s"},{" "}
+          {impact.attempts} attempt{impact.attempts === 1 ? "" : "s"}
+          {impact.submitted > 0 && ` (${impact.submitted} submitted)`}.{" "}
+          The {impact.questions_kept} question{impact.questions_kept === 1 ? "" : "s"} stay in the bank.
+        </p>
+      ) : (
+        <p className="text-sm text-ink-muted">
+          Everything recorded against this exam will be deleted permanently.
+        </p>
+      )}
+
+      {refused ? (
+        <p className="mt-4 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-sm text-danger">
+          {refused}
+        </p>
+      ) : (
+        <div className="mt-4">
+          <label className="label">Type the exam code to confirm</label>
+          <input className="input font-mono" placeholder={code} value={typed} autoFocus
+                 onChange={(e) => setTyped(e.target.value)} />
+        </div>
+      )}
+
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button variant="danger" loading={busy} onClick={remove}
+                disabled={!!refused || typed.trim().toUpperCase() !== code.toUpperCase()}>
+          Delete exam
+        </Button>
+      </div>
+    </Modal>
   );
 }
 

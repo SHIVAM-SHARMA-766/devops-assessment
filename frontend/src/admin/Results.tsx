@@ -49,7 +49,6 @@ export function Results() {
   return (
     <div className="space-y-5">
       <PageHeader title={data.exam.title}
-        breadcrumb="Results"
         subtitle={`Passing score ${data.exam.passing_percent}%`}
         actions={<>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/monitor`)}>Live monitor</Button>
