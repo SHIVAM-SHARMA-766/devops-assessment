@@ -17,12 +17,41 @@ export const TYPES = [
   { value: "short", label: "Short answer", blurb: "A word or a command.",
     detail: "The only type queued for human review.", tone: "slate" as const,
     icon: "M4 7h16M4 12h10M4 17h7" },
+  // Authoring a lab is a bigger job than authoring a question: machines,
+  // internet allow-lists, setup scripts, per-candidate secrets and grading
+  // checks. Until that exists, labs are built by hand and the type is shown
+  // here so the plan is visible, not so it can be half-used.
   { value: "practical", label: "Practical lab", blurb: "A real Linux terminal.",
-    detail: "Graded on a flag unique to each candidate.", tone: "amber" as const,
+    detail: "Built for you on request — self-service authoring is coming.",
+    tone: "amber" as const, soon: true,
     icon: "M4 17l6-6-6-6M12 19h8" },
   { value: "programming", label: "Programming", blurb: "Code run against tests.",
     detail: "Python, JavaScript, Java or Bash.", tone: "green" as const,
     icon: "M16 18l6-6-6-6M8 6l-6 6 6 6" },
+];
+
+/**
+ * What a lab can run on, now and later.
+ *
+ * Only the first is real: one throwaway Linux container per candidate, on an
+ * isolated network. The rest are named because they are the plan — a Windows
+ * host needs licensing, a cluster per candidate needs a cluster per candidate,
+ * and an AWS sandbox needs an account to burn. None of that is free, so none
+ * of it is offered yet.
+ */
+export const ENVIRONMENT_KINDS = [
+  { name: "Linux container", available: true,
+    blurb: "One throwaway container per candidate, no internet. Web terminal." },
+  { name: "Docker host", available: false,
+    blurb: "Ubuntu with Docker and Compose, for container tasks." },
+  { name: "Multi-machine network", available: false,
+    blurb: "Two to five machines on one private subnet." },
+  { name: "Kubernetes cluster", available: false,
+    blurb: "A control plane and workers, with kubectl." },
+  { name: "Windows Server", available: false,
+    blurb: "AD, IIS and PowerShell over a browser RDP session." },
+  { name: "Cloud sandbox account", available: false,
+    blurb: "An isolated cloud account, wiped after the exam." },
 ];
 
 export const BLANK = {
@@ -141,22 +170,39 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                     subtitle="The type decides how the question is graded, so it is chosen first and only the fields that type needs are shown afterwards."
                     actions={<Button variant="secondary" onClick={onClose}>Cancel</Button>} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {TYPES.map((t) => (
-            <button key={t.value} onClick={() => pickType(t.value)}
-                    className="group flex items-start gap-3 rounded-xl border border-line p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40">
-              <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sunken text-ink-muted group-hover:bg-brand-100 group-hover:text-brand-700">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}
-                     strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
-                  <path d={t.icon} />
-                </svg>
-              </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-ink">{t.label}</span>
-                <span className="block text-sm text-ink-muted">{t.blurb}</span>
-                <span className="mt-1 block text-xs text-ink-faint">{t.detail}</span>
-              </span>
-            </button>
-          ))}
+          {TYPES.map((t) => {
+            const soon = (t as any).soon;
+            return (
+              <button key={t.value} disabled={soon}
+                      onClick={() => !soon && pickType(t.value)}
+                      title={soon ? "Ask for a lab to be built for this exam" : undefined}
+                      className={`group flex items-start gap-3 rounded-xl border p-4 text-left transition
+                                  ${soon
+                                    ? "cursor-not-allowed border-dashed border-line bg-raised opacity-70"
+                                    : "border-line hover:border-brand-400 hover:bg-brand-50/40"}`}>
+                <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg
+                                  ${soon ? "bg-sunken text-ink-faint"
+                                         : "bg-sunken text-ink-muted group-hover:bg-brand-100 group-hover:text-brand-700"}`}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}
+                       strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
+                    <path d={t.icon} />
+                  </svg>
+                </span>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-ink">{t.label}</span>
+                    {soon && (
+                      <span className="rounded bg-warn-soft px-1.5 py-0.5 text-2xs font-medium text-warn">
+                        Coming soon
+                      </span>
+                    )}
+                  </span>
+                  <span className="block text-sm text-ink-muted">{t.blurb}</span>
+                  <span className="mt-1 block text-xs text-ink-faint">{t.detail}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
       </>
     );
@@ -292,6 +338,31 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
         {form.type === "practical" && (
           <Section title="Lab environment">
+            {/* The machine kinds a lab will eventually be able to ask for.
+                Listed, not offered: each one is a different runtime to build
+                and pay for, and naming them is how the plan stays visible
+                instead of living in someone's head. */}
+            <div>
+              <p className="label">Machine</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {ENVIRONMENT_KINDS.map((kind) => (
+                  <div key={kind.name}
+                       className={`rounded-lg border p-3 ${kind.available
+                         ? "border-line bg-surface" : "border-dashed border-line bg-raised opacity-70"}`}>
+                    <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                      {kind.name}
+                      {!kind.available && (
+                        <span className="rounded bg-warn-soft px-1.5 py-0.5 text-2xs font-medium text-warn">
+                          Coming soon
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-xs text-ink-muted">{kind.blurb}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Environment" hint="The image the candidate gets a shell in.">
                 <select className="input" value={form.environment_id ?? ""}

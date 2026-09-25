@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.api import (admin_bank, admin_exams, admin_forms, admin_results, auth, candidate,
+from app.api import (admin_bank, admin_exams, admin_forms, admin_results, admin_rows,
+                     auth, candidate,
                      execution, public)
 from app.config import settings
 from app.core.security import decode_access_token, hash_password
@@ -64,6 +65,14 @@ COLUMN_PATCHES = [
     # case, which only works if what is stored is already folded.
     "ALTER TABLE exams ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT TRUE",
     "ALTER TABLE exams ADD COLUMN IF NOT EXISTS form_id INTEGER",
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS freshness_exams INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS skip_retaker_seen BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS row_id INTEGER",
+    # Tags are filtered by containment. As plain json that operator does not
+    # exist in Postgres and the bank's tag filter answered every request with
+    # a 500; as jsonb it is native and indexable.
+    "ALTER TABLE questions ALTER COLUMN tags TYPE JSONB USING tags::jsonb",
+    "CREATE INDEX IF NOT EXISTS ix_questions_tags ON questions USING gin (tags)",
     "UPDATE exams SET registration_code = UPPER(registration_code) "
     "WHERE registration_code IS NOT NULL AND registration_code <> UPPER(registration_code)",
 ]
@@ -163,6 +172,7 @@ app.include_router(public.router, prefix=API)
 app.include_router(admin_bank.router, prefix=API)
 app.include_router(admin_exams.router, prefix=API)
 app.include_router(admin_forms.router, prefix=API)
+app.include_router(admin_rows.router, prefix=API)
 app.include_router(admin_results.router, prefix=API)
 app.include_router(candidate.router, prefix=API)
 app.include_router(execution.router, prefix=API)

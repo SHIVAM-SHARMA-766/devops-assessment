@@ -200,6 +200,23 @@ class FormOut(ORMModel):
     fields: list[FormFieldOut] = []
 
 
+class RowIn(BaseModel):
+    id: int | None = None
+    tags: list[str] = Field(default_factory=list)
+    type: str
+    # Null means any level.
+    level: str | None = None
+    pick_count: int = Field(default=1, gt=0, le=200)
+    serve_count: int = Field(default=1, gt=0, le=200)
+    marks: float = Field(default=1.0, gt=0, le=100)
+
+
+class RowsIn(BaseModel):
+    rows: list[RowIn] = Field(default_factory=list)
+    freshness_exams: int = Field(default=0, ge=0, le=20)
+    skip_retaker_seen: bool = True
+
+
 class ExamIn(BaseModel):
     title: str = Field(min_length=3, max_length=255)
     description: str = ""
@@ -222,6 +239,8 @@ class ExamIn(BaseModel):
     # exam to each candidate. A type left out serves all of them.
     pool_counts: dict[str, int] = Field(default_factory=dict)
     registration_open: bool = False
+    freshness_exams: int = Field(default=0, ge=0, le=20)
+    skip_retaker_seen: bool = True
     # Optional extra details collected at registration.
     form_id: int | None = None
     # Left blank on create, the server allocates a unique one.
@@ -250,6 +269,8 @@ class ExamOut(ORMModel):
     violation_autosubmit_at: int
     pool_counts: dict
     registration_open: bool
+    freshness_exams: int
+    skip_retaker_seen: bool
     form_id: int | None
     registration_code: str | None
     created_at: datetime

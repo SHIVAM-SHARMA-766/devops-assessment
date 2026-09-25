@@ -15,6 +15,7 @@ from app.models import (
     Exam,
     ExamAttempt,
     ExamQuestion,
+    ExamRow,
     ExamStatus,
     ExecutionJob,
     JobKind,
@@ -128,6 +129,35 @@ def paper_shape(db: Session, exam: Exam) -> dict:
         .options(selectinload(ExamQuestion.question))
     ).all()
 
+    rows = db.scalars(
+        select(ExamRow).where(ExamRow.exam_id == exam.id).order_by(ExamRow.position)
+    ).all()
+    if rows:
+        # Rows fix the marks, so every candidate's paper is worth the same even
+        # when the questions differ.
+        by_row: dict[int, list[ExamQuestion]] = {}
+        for link in links:
+            if link.row_id:
+                by_row.setdefault(link.row_id, []).append(link)
+        types, served, total = [], 0, 0.0
+        grouped: dict[str, dict] = {}
+        for row in rows:
+            count = min(row.serve_count, len(by_row.get(row.id, [])))
+            key = row.question_type.value
+            entry = grouped.setdefault(key, {
+                "type": key,
+                "group": "theory" if row.question_type in THEORY_TYPES else "practical",
+                "count": 0, "held": 0, "marks_low": 0.0, "marks_high": 0.0})
+            entry["count"] += count
+            entry["held"] += len(by_row.get(row.id, []))
+            entry["marks_low"] += count * row.marks
+            entry["marks_high"] += count * row.marks
+            served += count
+            total += count * row.marks
+        types = sorted(grouped.values(), key=lambda t: (GROUP_ORDER[t["group"]], t["type"]))
+        return {"types": types, "question_count": served,
+                "marks_low": total, "marks_high": total}
+
     by_type: dict[str, list[ExamQuestion]] = {}
     for link in links:
         by_type.setdefault(link.question.type.value, []).append(link)
@@ -174,8 +204,29 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
     # Draw the pool first. An exam can hold sixty multiple-choice questions and
     # serve forty of them, different forty per candidate, so that two people
     # sitting side by side are not answering the same paper.
+    #
+    # Rows win when the exam has them: a row draws from its own shortlist, so
+    # "two basic Linux questions and one networking one" holds for everybody.
+    # pool_counts is the older, per-type version and still runs the exams that
+    # were built on it.
+    rows = db.scalars(
+        select(ExamRow).where(ExamRow.exam_id == exam.id).order_by(ExamRow.position)
+    ).all()
+    if rows:
+        by_row: dict[int, list[ExamQuestion]] = {}
+        loose: list[ExamQuestion] = []
+        for link in links:
+            (by_row.setdefault(link.row_id, []) if link.row_id else loose).append(link)
+
+        drawn = list(loose)
+        for row in rows:
+            bucket = sorted(by_row.get(row.id, []), key=lambda l: l.id)
+            take = min(row.serve_count, len(bucket))
+            drawn.extend(rng.sample(bucket, take) if take < len(bucket) else bucket)
+        links = drawn
+
     pool_counts = exam.pool_counts or {}
-    if pool_counts:
+    if not rows and pool_counts:
         by_type: dict[str, list[ExamQuestion]] = {}
         for link in links:
             by_type.setdefault(link.question.type.value, []).append(link)

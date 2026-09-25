@@ -25,6 +25,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -177,7 +178,7 @@ class Question(Base, TimestampMixin):
     # Free-form tags instead of a fixed module list: a bank outgrows any
     # enumeration an admin picks on day one, and a question is usually about
     # more than one thing.
-    tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     time_limit_seconds: Mapped[int | None] = mapped_column(Integer)
 
     # short answer
@@ -283,11 +284,15 @@ class Exam(Base, TimestampMixin):
     # again at sign-in, which is what scopes their session to this exam.
     registration_code: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
 
-    # How many questions of each type each candidate is served, e.g.
-    # {"mcq": 40}. A type absent here means "serve every one on the exam".
-    # This is what lets a 60-question bank produce a different 40-question
-    # paper for each candidate.
+    # Superseded by exam_rows. Kept so an exam built before rows existed still
+    # serves the paper it was built to serve; rows win when both are present.
     pool_counts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    # Keeping a paper fresh. A question that was on last month's exam is a
+    # question the internet may already have, and one a retaker has already
+    # seen is worth nothing at all.
+    freshness_exams: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # 0 = off
+    skip_retaker_seen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # Whether the negative marks questions carry apply on this exam at all.
     # The same bank is used for a screening round and a final; one of them
@@ -335,6 +340,48 @@ class ExamSection(Base):
     exam: Mapped[Exam] = relationship(back_populates="sections")
 
 
+class ExamRow(Base):
+    """One line of the paper's blueprint.
+
+    "Two basic Linux multiple-choice questions, worth two marks each, drawn at
+    random from a shortlist of eight." The row says what to look for and how
+    many to serve; the questions shortlisted against it are ExamQuestion rows
+    pointing back here.
+
+    This replaces pool_counts, which could only say "forty multiple choice" for
+    a whole exam — no tags, no level, and no way to guarantee that everyone got
+    one networking question.
+    """
+
+    __tablename__ = "exam_rows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    # Tags a question must carry ALL of to be eligible. Empty means any.
+    tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    question_type: Mapped[QuestionType] = mapped_column(
+        Enum(QuestionType, native_enum=False), nullable=False)
+    # Null means any level. A mixed-level random row is allowed but warned
+    # about: two candidates can draw work of different difficulty.
+    difficulty: Mapped[Difficulty | None] = mapped_column(Enum(Difficulty, native_enum=False))
+    # How many are shortlisted into the row, and how many of those each
+    # candidate is served. serve == pick means everyone gets all of them.
+    pick_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    serve_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Every question served from this row is worth this, whatever the bank
+    # says, so a random draw cannot change what the paper is out of.
+    marks: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    exam: Mapped[Exam] = relationship()
+
+    __table_args__ = (
+        CheckConstraint("pick_count > 0", name="ck_exam_rows_pick_positive"),
+        CheckConstraint("serve_count > 0", name="ck_exam_rows_serve_positive"),
+        CheckConstraint("serve_count <= pick_count", name="ck_exam_rows_serve_le_pick"),
+    )
+
+
 class ExamQuestion(Base):
     __tablename__ = "exam_questions"
 
@@ -342,6 +389,8 @@ class ExamQuestion(Base):
     exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
     section_id: Mapped[int | None] = mapped_column(ForeignKey("exam_sections.id", ondelete="SET NULL"))
     question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    # Which blueprint row shortlisted it. Null on exams built before rows.
+    row_id: Mapped[int | None] = mapped_column(ForeignKey("exam_rows.id", ondelete="CASCADE"), index=True)
     position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     marks_override: Mapped[float | None] = mapped_column(Float)
 
