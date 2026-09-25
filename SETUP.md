@@ -98,27 +98,36 @@ docker exec <lab-container> timeout 3 bash -c 'cat </dev/null >/dev/tcp/db/5432'
 docker exec <lab-container> timeout 3 bash -c 'cat </dev/null >/dev/tcp/1.1.1.1/53'; echo $?  # non-zero
 ```
 
-## 5. Seed a demo exam
+## 5. Seed an exam
+
+A ready-made 60-minute basic paper — 29 questions across Linux, networking, Git,
+scripting, Docker, cloud and security, plus one terminal task and one programming
+question:
 
 ```bash
-ADMIN_PASSWORD='<from .env>' python3 scripts/seed_demo.py
+ADMIN_PASSWORD='<from .env>' python3 scripts/seed_basic_exam.py
 ```
 
-Creates twelve questions across the syllabus, one published exam, and two
-candidates (`asha@example.com` / `rahul@example.com`, password `CandPass12345`).
+It prints the exam code. Candidates register with it at `/register`.
+
+`scripts/seed_demo.py` is the smaller mixed-level sample if you want one.
 
 Open <http://localhost:3000>.
 
 ## 6. Run the tests
 
 ```bash
-./tests/run_all.sh                       # 179 checks
+./tests/run_all.sh                       # the whole suite
 SKIP_UI=1 ./tests/run_all.sh             # skip the browser suite
 python3 tests/test_practical.py          # one suite
 ```
 
 Run these after any change. They are the reason several real bugs were caught
 before they reached anyone.
+
+The runner cleans up after itself: it notes the highest id before starting and
+removes anything above it at the end, so a test run leaves the database as it
+found it. `KEEP_TEST_DATA=1` keeps the fixtures when you want to look at them.
 
 ## 7. Running a real exam
 

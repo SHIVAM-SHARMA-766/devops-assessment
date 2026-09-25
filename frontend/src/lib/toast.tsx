@@ -35,15 +35,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ push }}>
       {children}
-      {/* Bottom-LEFT is the only corner nothing else claims. Bottom-right sits
-          on the exam's Next button; top-right sits on the question palette.
-          Both were found by driving the real UI, not by reading the CSS.
-          pointer-events-none on the stack keeps clicks passing through anyway. */}
+      {/* Toasts are never clickable — not the stack, not the toast itself.
+          They carry no action, and every position tried collided with
+          something: bottom-right with the exam's Next button, top-right with
+          the question palette, bottom-left with a tall dialog's footer. Making
+          them inert ends the game instead of moving the pieces around. */}
       <div className="pointer-events-none fixed bottom-5 left-5 z-[100] flex w-80 flex-col gap-2">
         {items.map((t) => (
           <div key={t.id}
                role="status"
-               className={`pointer-events-auto flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg animate-[fadeIn_.15s_ease-out] ${STYLES[t.kind]}`}>
+               className={`pointer-events-none flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg animate-[fadeIn_.15s_ease-out] ${STYLES[t.kind]}`}>
             <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/70 text-xs font-bold">
               {ICONS[t.kind]}
             </span>

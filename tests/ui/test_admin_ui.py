@@ -38,8 +38,12 @@ def main():
         drv.wait_text(d, "Dashboard")
 
         section("admin shell")
-        check("navigation is a sidebar",
-              len(d.find_elements(By.CSS_SELECTOR, "aside nav a")) >= 5, True)
+        links = [e.text for e in d.find_elements(By.CSS_SELECTOR, "aside nav a")]
+        check("navigation is a sidebar", len(links) >= 4, True)
+        check("it covers the admin's work",
+              {"Dashboard", "Exams", "Question bank", "Audit log"} <= set(links), True)
+        check("there is no global candidate directory",
+              any("Candidate" in l for l in links), False)
         check("the signed-in admin is shown", "Administrator" in d.page_source, True)
         drv.shot(d, "admin-dashboard")
 
@@ -92,7 +96,8 @@ def main():
         drv.shot(d, "admin-question-editor")
 
         dialog_button(d, "Create question").click()
-        time.sleep(2.5)
+        drv.wait_no_dialog(d)
+        drv.wait_rows(d, 1)
         check("the question is created", code in d.page_source, True)
 
         section("validation guides rather than fails")
@@ -107,7 +112,7 @@ def main():
         check("short answers are called out as the reviewed type",
               "only type sent for human review" in d.page_source, True)
         dialog_button(d, "Cancel").click()
-        time.sleep(1)
+        drv.wait_no_dialog(d)
 
         section("programming questions are language-neutral by default")
         drv.click_text(d, "New question")
@@ -133,7 +138,7 @@ def main():
               d.find_element(By.CSS_SELECTOR, "[role=dialog]").text, True)
         drv.shot(d, "admin-question-programming")
         dialog_button(d, "Cancel").click()
-        time.sleep(1)
+        drv.wait_no_dialog(d)
 
         section("review queue is scoped to free text")
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/review")

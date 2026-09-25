@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
 import { PageHeader } from "../components/Layout";
+import { TYPES } from "./QuestionEditor";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -232,6 +233,32 @@ export function ExamBuilder() {
     } catch (e: any) { toast.error(e.message); }
   };
 
+  const removeExam = async () => {
+    // Say what will be lost before asking. "Are you sure" is not a useful
+    // question when the answer depends on how much work is about to go.
+    let impact: any = null;
+    try { impact = await api.get<any>(`/admin/exams/${id}/deletion-impact`); }
+    catch { /* fall back to a generic warning */ }
+
+    const detail = impact
+      ? `${impact.registrations} registration(s) and ${impact.attempts} attempt(s) ` +
+        `(${impact.submitted} submitted) will be deleted permanently. ` +
+        `The ${impact.questions_kept} questions stay in the bank.`
+      : "Everything recorded against this exam will be deleted permanently.";
+
+    const ok = await confirm({
+      title: `Delete "${exam.title}"?`,
+      body: `${detail} This cannot be undone.`,
+      confirmLabel: "Delete exam", danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.del(`/admin/exams/${id}`);
+      toast.success("Exam deleted");
+      nav("/admin/exams");
+    } catch (e: any) { toast.error(e.message); }
+  };
+
   const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
@@ -251,6 +278,7 @@ export function ExamBuilder() {
           <Button variant={exam.status === "live" ? "danger" : "success"} onClick={publish}>
             {exam.status === "live" ? "Close exam" : "Publish"}
           </Button>
+          <Button variant="ghost" className="text-rose-600" onClick={removeExam}>Delete</Button>
         </>} />
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -458,10 +486,28 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
 function CandidatesCard({ examId }: { examId: number }) {
   const [data, setData] = useState<any>(null);
   const nav = useNavigate();
+  const confirm = useConfirm();
+  const toast = useToast();
 
   const load = () => api.get<any>(`/admin/exams/${examId}/overview`)
     .then(setData).catch(() => setData(null));
   useEffect(() => { load(); }, [examId]);
+
+  const removeCandidate = async (c: any) => {
+    const ok = await confirm({
+      title: `Remove ${c.name} from this exam?`,
+      body: c.attempt_id
+        ? "Their registration and their attempt, including every answer, will be deleted. Their account survives and they can register again."
+        : "Their registration will be deleted. Their account survives and they can register again.",
+      confirmLabel: "Remove record", danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.del(`/admin/exams/${examId}/candidates/${c.user_id}/record`);
+      toast.success("Record removed");
+      load();
+    } catch (e: any) { toast.error(e.message); }
+  };
 
   if (!data) return <Card title="Candidates"><Loading /></Card>;
   const s = data.summary;
@@ -529,11 +575,13 @@ function CandidatesCard({ examId }: { examId: number }) {
                 {c.violations > 0 ? <Badge tone={c.flagged ? "red" : "amber"}>{c.violations}</Badge>
                                   : <span className="text-slate-300">0</span>}
               </td>
-              <td className="td text-right">
+              <td className="td whitespace-nowrap text-right">
                 {c.attempt_id && (
                   <Button variant="ghost" size="sm"
                           onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>Review</Button>
                 )}
+                <Button variant="ghost" size="sm" className="text-rose-600"
+                        onClick={() => removeCandidate(c)}>Remove</Button>
               </td>
             </tr>
           ))}
@@ -627,11 +675,16 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
   examId: number; existing: number[]; onClose: () => void; onAdded: () => void;
 }) {
   const [rows, setRows] = useState<any[] | null>(null);
+  const [tags, setTags] = useState<{ tag: string; count: number }[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState({ search: "", tag: "", type: "", level: "" });
   const toast = useToast();
 
-  useEffect(() => { api.get<any[]>("/admin/questions").then(setRows).catch(() => setRows([])); }, []);
+  useEffect(() => {
+    api.get<any[]>("/admin/questions?limit=500").then(setRows).catch(() => setRows([]));
+    api.get<any[]>("/admin/tags").then(setTags).catch(() => {});
+  }, []);
 
   const add = async () => {
     setBusy(true);
@@ -643,7 +696,25 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
     finally { setBusy(false); }
   };
 
+  // Filtering happens here rather than by re-querying: the whole bank is
+  // already loaded, and a round trip per keystroke would make it feel slower
+  // than it is.
   const available = (rows ?? []).filter((r) => !existing.includes(r.id));
+  const shown = available.filter((r) => {
+    if (filter.type && r.type !== filter.type) return false;
+    if (filter.level && r.difficulty !== filter.level) return false;
+    if (filter.tag && !(r.tags ?? []).includes(filter.tag)) return false;
+    if (filter.search) {
+      const needle = filter.search.toLowerCase();
+      if (!r.title.toLowerCase().includes(needle) &&
+          !r.code.toLowerCase().includes(needle)) return false;
+    }
+    return true;
+  });
+
+  const allShownPicked = shown.length > 0 && shown.every((r) => picked.includes(r.id));
+  const marks = shown.filter((r) => picked.includes(r.id))
+                     .reduce((sum, r) => sum + r.marks, 0);
 
   return (
     <Modal open onClose={onClose} wide title="Add questions from the bank"
@@ -653,20 +724,75 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
       {!rows ? <Loading /> : available.length === 0 ? (
         <EmptyState title="Nothing left to add" body="Every question in the bank is already on this exam." />
       ) : (
-        <div className="space-y-1.5">
-          {available.map((q) => (
-            <label key={q.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50">
-              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={picked.includes(q.id)}
-                     onChange={(e) => setPicked(e.target.checked ? [...picked, q.id] : picked.filter((x) => x !== q.id))} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{q.title}</p>
-                <p className="text-xs text-slate-500">
-                  {(q.tags ?? []).join(", ") || "untagged"} · {q.difficulty} · {q.marks} marks
-                </p>
-              </div>
-              <Badge tone="slate">{q.type}</Badge>
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <input className="input max-w-[220px]" placeholder="Search title or code"
+                   value={filter.search} autoFocus
+                   onChange={(e) => setFilter({ ...filter, search: e.target.value })} />
+            <select className="input max-w-[170px]" value={filter.type}
+                    onChange={(e) => setFilter({ ...filter, type: e.target.value })}>
+              <option value="">All types</option>
+              {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+            <select className="input max-w-[140px]" value={filter.level}
+                    onChange={(e) => setFilter({ ...filter, level: e.target.value })}>
+              <option value="">All levels</option>
+              <option value="basic">Basic</option>
+              <option value="medium">Medium</option>
+              <option value="advanced">Advanced</option>
+            </select>
+            <select className="input max-w-[160px]" value={filter.tag}
+                    onChange={(e) => setFilter({ ...filter, tag: e.target.value })}>
+              <option value="">All tags</option>
+              {tags.map((t) => <option key={t.tag} value={t.tag}>{t.tag} ({t.count})</option>)}
+            </select>
+            {(filter.search || filter.type || filter.level || filter.tag) && (
+              <Button variant="ghost" size="sm"
+                      onClick={() => setFilter({ search: "", tag: "", type: "", level: "" })}>
+                Clear
+              </Button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+            <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+              <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
+                     checked={allShownPicked}
+                     onChange={(e) => setPicked(e.target.checked
+                       ? Array.from(new Set([...picked, ...shown.map((r) => r.id)]))
+                       : picked.filter((id) => !shown.some((r) => r.id === id)))} />
+              Select all {shown.length} shown
             </label>
-          ))}
+            <span className="text-slate-500">
+              {picked.length} selected{marks > 0 && ` · ${marks} marks`}
+            </span>
+          </div>
+
+          {shown.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">
+              No questions match these filters.
+            </p>
+          ) : (
+            <div className="max-h-[46vh] space-y-1.5 overflow-y-auto pr-1">
+              {shown.map((q) => (
+                <label key={q.id}
+                       className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50">
+                  <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-600"
+                         checked={picked.includes(q.id)}
+                         onChange={(e) => setPicked(e.target.checked
+                           ? [...picked, q.id] : picked.filter((x) => x !== q.id))} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{q.title}</p>
+                    <p className="text-xs text-slate-500">
+                      <span className="font-mono">{q.code}</span> · {q.difficulty} · {q.marks} marks
+                      {(q.tags ?? []).length > 0 && ` · ${q.tags.join(", ")}`}
+                    </p>
+                  </div>
+                  <Badge tone="slate">{TYPES.find((t) => t.value === q.type)?.label ?? q.type}</Badge>
+                </label>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </Modal>

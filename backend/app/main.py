@@ -54,12 +54,29 @@ COLUMN_PATCHES = [
     "NOT NULL DEFAULT '[]'::jsonb",
     "ALTER TABLE questions ADD COLUMN IF NOT EXISTS starters JSONB "
     "NOT NULL DEFAULT '{}'::jsonb",
+    # Levels renamed to read the way people describe them out loud. The column
+    # has to be widened first: SQLAlchemy sizes a non-native Enum to its longest
+    # member, and "ADVANCED" does not fit the six characters "MEDIUM" needed.
+    "ALTER TABLE questions ALTER COLUMN difficulty TYPE VARCHAR(16)",
+    "UPDATE questions SET difficulty = 'BASIC' WHERE difficulty = 'EASY'",
+    "UPDATE questions SET difficulty = 'ADVANCED' WHERE difficulty = 'HARD'",
 ]
 
 
-def patch_schema(conn) -> None:
+def patch_schema(engine_) -> None:
+    """Apply each patch in its own transaction.
+
+    One statement failing must not abort the ones after it: Postgres aborts the
+    whole transaction on error, so a single bad patch used to silently skip
+    every later one. Each runs alone, and a failure is logged loudly rather than
+    taking the application down.
+    """
     for statement in COLUMN_PATCHES:
-        conn.execute(text(statement))
+        try:
+            with engine_.begin() as conn:
+                conn.execute(text(statement))
+        except Exception as exc:  # noqa: BLE001
+            log.error("schema patch failed: %s -- %s", statement, exc)
 
 
 def bootstrap() -> None:
@@ -72,11 +89,14 @@ def bootstrap() -> None:
         conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": BOOTSTRAP_LOCK})
         try:
             Base.metadata.create_all(bind=conn)
-            patch_schema(conn)
             conn.commit()
         finally:
             conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": BOOTSTRAP_LOCK})
             conn.commit()
+
+    # After create_all and outside its transaction, so a failing patch cannot
+    # roll back the schema that was just created.
+    patch_schema(engine)
 
     db = SessionLocal()
     try:

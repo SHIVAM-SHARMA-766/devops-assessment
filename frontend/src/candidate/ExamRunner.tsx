@@ -71,6 +71,15 @@ export function ExamRunner() {
 
   useEffect(() => { load(); }, [load]);
 
+  // The exam is over, so the browser should stop behaving like it is not.
+  // Guarded because exiting when not in fullscreen throws. Defined above the
+  // effects that list it as a dependency: a useCallback referenced earlier in
+  // the render is a temporal dead zone error, which the bundler does not catch.
+  const leaveFullscreen = useCallback(async () => {
+    if (!document.fullscreenElement) return;
+    try { await document.exitFullscreen(); } catch { /* nothing useful to do */ }
+  }, []);
+
   // ------------------------------------------------- server-owned clock ----
   useEffect(() => {
     // Ticking locally keeps the display smooth; the server is re-read often so
@@ -82,13 +91,14 @@ export function ExamRunner() {
           `/candidate/attempts/${id}/time`);
         setRemaining(t.remaining_seconds);
         if (t.status !== "in_progress") {
+          await leaveFullscreen();
           toast.info("Time is up — your exam has been submitted");
           nav(`/attempts/${id}/result`, { replace: true });
         }
       } catch { /* transient network problems are not fatal */ }
     }, 15000);
     return () => { clearInterval(tick); clearInterval(sync); };
-  }, [id, nav, toast]);
+  }, [id, nav, toast, leaveFullscreen]);
 
   // ------------------------------------------------------ anti-cheat -------
   const violations = data?.attempt.violation_count ?? 0;
@@ -216,6 +226,7 @@ export function ExamRunner() {
     setSubmitting(true);
     try {
       await api.post(`/candidate/attempts/${id}/submit`);
+      await leaveFullscreen();
       toast.success("Exam submitted");
       nav(`/attempts/${id}/result`, { replace: true });
     } catch (e: any) {
@@ -366,21 +377,28 @@ export function ExamRunner() {
                 )}
 
                 {current.type === "short" && (
-                  <input className="input max-w-xl font-mono" placeholder="Type your answer"
-                         value={current.answer?.text ?? ""}
-                         onChange={(e) => answer(current.question_id, { text: e.target.value })} />
+                  <AnswerBox
+                    label="Your answer" placeholder="Type your answer"
+                    value={current.answer?.text ?? ""}
+                    saved={current.state === "answered" || current.state === "answered_marked"}
+                    onChange={(text) => answer(current.question_id, { text })}
+                    onSubmit={() => persist(current.question_id,
+                                            { text: current.answer?.text ?? "" })}
+                  />
                 )}
 
                 {current.type === "practical" && (
                   <div className="space-y-4">
                     <LabTerminal attemptId={id} questionId={current.question_id} />
-                    <div>
-                      <label className="label">Flag</label>
-                      <input className="input max-w-md font-mono" placeholder="FLAG{...}"
-                             value={current.answer?.text ?? ""}
-                             onChange={(e) => answer(current.question_id, { text: e.target.value })} />
-                      <p className="hint">Your flag is unique to you. Copying someone else's will not score.</p>
-                    </div>
+                    <AnswerBox
+                      label="Flag" placeholder="FLAG{...}" mono
+                      value={current.answer?.text ?? ""}
+                      hint="Your flag is unique to you. Copying someone else's will not score."
+                      saved={current.state === "answered" || current.state === "answered_marked"}
+                      onChange={(text) => answer(current.question_id, { text })}
+                      onSubmit={() => persist(current.question_id,
+                                              { text: current.answer?.text ?? "" })}
+                    />
                   </div>
                 )}
 
@@ -408,6 +426,56 @@ export function ExamRunner() {
       <Modal open={showPalette} onClose={() => setShowPalette(false)} title="Questions">
         <Palette data={data} index={index} onPick={(i) => { setIndex(i); setShowPalette(false); }} />
       </Modal>
+    </div>
+  );
+}
+
+/**
+ * A text answer with a Submit button.
+ *
+ * Answers autosave anyway, but a candidate typing into a box and navigating
+ * away has no way of knowing that. The button does not do anything the
+ * autosave has not already done — it exists so that the person can see it
+ * happen and stop worrying about it.
+ */
+function AnswerBox({ label, placeholder, value, hint, mono, saved, onChange, onSubmit }: {
+  label: string; placeholder: string; value: string; hint?: string; mono?: boolean;
+  saved: boolean; onChange: (v: string) => void; onSubmit: () => Promise<void> | void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+
+  const submit = async () => {
+    if (!value.trim()) return;
+    setBusy(true);
+    try {
+      await onSubmit();
+      setJustSaved(true);
+      setTimeout(() => setJustSaved(false), 2500);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div>
+      <label className="label">{label}</label>
+      <div className="flex flex-wrap items-start gap-2">
+        <input className={`input max-w-xl ${mono ? "font-mono" : ""}`} placeholder={placeholder}
+               value={value} onChange={(e) => onChange(e.target.value)}
+               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
+        <Button onClick={submit} loading={busy} disabled={!value.trim()}>
+          Submit answer
+        </Button>
+      </div>
+      <div className="mt-1.5 flex items-center gap-2">
+        {justSaved ? (
+          <span className="text-xs font-medium text-emerald-600">✓ Answer saved</span>
+        ) : saved ? (
+          <span className="text-xs text-slate-500">Saved. You can change it until you submit the exam.</span>
+        ) : (
+          <span className="text-xs text-slate-400">Not answered yet.</span>
+        )}
+      </div>
+      {hint && <p className="hint">{hint}</p>}
     </div>
   );
 }

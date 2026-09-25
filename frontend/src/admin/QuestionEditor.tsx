@@ -24,7 +24,7 @@ export const TYPES = [
 ];
 
 export const BLANK = {
-  code: "", type: "", difficulty: "easy", title: "", body_md: "", hint: "",
+  code: "", type: "", difficulty: "basic", title: "", body_md: "", hint: "",
   marks: 2, negative_marks: 0, tags: [] as string[], accepted_answers: [] as string[],
   case_sensitive: false, msq_scoring: "all_or_nothing", environment_id: null as number | null,
   per_candidate_flag: true, static_answer: null as string | null,
@@ -188,12 +188,12 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
               <input className="input font-mono" value={form.code}
                      onChange={(e) => set({ code: e.target.value })} />
             </Field>
-            <Field label="Difficulty">
+            <Field label="Level" >
               <select className="input" value={form.difficulty}
                       onChange={(e) => set({ difficulty: e.target.value })}>
-                <option value="easy">Easy</option>
+                <option value="basic">Basic</option>
                 <option value="medium">Medium</option>
-                <option value="hard">Hard</option>
+                <option value="advanced">Advanced</option>
               </select>
             </Field>
           </div>

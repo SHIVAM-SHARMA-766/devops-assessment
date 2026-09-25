@@ -15,7 +15,7 @@ def make_questions(a: Api) -> dict:
     ids = {}
 
     r = a.post("/admin/questions", json={
-        "code": f"lin-mcq-{tag}", "type": "mcq", "difficulty": "easy",
+        "code": f"lin-mcq-{tag}", "type": "mcq", "difficulty": "basic",
         "title": "Current working directory",
         "body_md": "Which command displays the current working directory?",
         "marks": 2, "negative_marks": 0.5, "tags": ["linux", "commands"],
@@ -46,7 +46,7 @@ def make_questions(a: Api) -> dict:
     ids["msq_options"] = {o["text"]: o["id"] for o in r.json()["options"]}
 
     r = a.post("/admin/questions", json={
-        "code": f"git-short-{tag}", "type": "short", "difficulty": "easy",
+        "code": f"git-short-{tag}", "type": "short", "difficulty": "basic",
         "title": "New branch", "body_md": "Which git command creates and switches to a branch?",
         "marks": 2, "accepted_answers": ["git checkout -b", "git switch -c"],
         "tags": ["git"],

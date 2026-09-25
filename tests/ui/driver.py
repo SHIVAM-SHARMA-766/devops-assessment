@@ -66,6 +66,16 @@ def login(d, identifier, password, exam_code=None):
     WebDriverWait(d, 25).until(lambda x: "/login" not in x.current_url)
 
 
+def wait_no_dialog(d, timeout=15):
+    """Wait for any modal to be gone before clicking what was behind it.
+
+    A closing dialog's backdrop still intercepts clicks for a moment, which
+    looks exactly like a broken button if you only see the stack trace.
+    """
+    WebDriverWait(d, timeout).until(
+        lambda x: len(x.find_elements(By.CSS_SELECTOR, "[role=dialog]")) == 0)
+
+
 def wait_rows(d, minimum=1, timeout=25):
     """Tables load asynchronously; waiting on the text alone races the fetch."""
     WebDriverWait(d, timeout).until(

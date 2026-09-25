@@ -30,7 +30,7 @@ rules, and Start appears, or a countdown if the exam has not opened yet.
 | MSQ | Set comparison, all-or-nothing or partial credit |
 | Short answer | Normalised comparison against accepted answers |
 | Practical | A per-candidate flag planted in an isolated Linux container |
-| — | Question text is Markdown: headings, fenced code, lists, bold, inline code. Each question can carry an optional hint, revealed on request and recorded. |
+| — | Question text is Markdown: headings, fenced code, lists, bold, inline code. Each question carries tags, a level (basic, medium, advanced) and an optional hint. |
 | Programming | The **candidate** picks Python, JavaScript, Java or Bash; the same test cases judge all of them |
 
 ## The parts that matter
@@ -79,6 +79,17 @@ competitive-programming site uses, because reading a spec while writing code
 should not mean scrolling. Each coding question ships with visible example tests
 the candidate can run themselves before submitting, plus hidden tests that only
 run on submit.
+
+**An exam owns its candidates.** There is no global candidate directory in the
+admin console: a candidate exists in the context of an exam they registered for,
+and a flat list of everyone who ever sat anything is a phone book, not an
+operational view. Registrations, progress and results live on the exam page.
+
+**Records can be deleted, and the console says what that costs.** Deleting an
+exam shows how many registrations and attempts go with it before asking, and is
+refused outright while someone is still sitting it. One candidate's record can be
+removed on its own, leaving their account intact so they can be asked to sit it
+again.
 
 **Only free-text answers are queued for review.** A multiple choice either
 matched the correct option or it did not; code either passed the test cases or it
@@ -138,7 +149,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-486 checks across sixteen suites, run against the live stack:
+496 checks across seventeen suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -152,6 +163,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
 | `test_registration` | 25 | codes, opening registration, the admin overview, hints |
 | `test_pooling` | 29 | drawing a random subset per candidate, and refusing to promise more than the exam holds |
+| `test_records` | 28 | question levels, deleting an exam or one candidate's record, and what that destroys |
 | `test_public_flow` | 41 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 10 | clock authority, window capping, auto-expiry |
 | `tests/ui/test_ui` | 40 | registration, the coding workspace and the whole exam, in a real Chromium |
@@ -160,9 +172,15 @@ score is never overwritten, so you can always see what the machine decided.
 | `tests/ui/test_lockout` | 19 | the lockout overlay, de-duplication, flagging |
 
 ```bash
-./tests/run_all.sh          # everything, including the browser suite
-SKIP_UI=1 ./tests/run_all.sh
+./tests/run_all.sh                    # everything, including the browser suites
+SKIP_UI=1 ./tests/run_all.sh          # skip the browser suites
+KEEP_TEST_DATA=1 ./tests/run_all.sh   # leave the fixtures behind to inspect
 ```
+
+The suites create exams, questions and candidates as they run. Rather than
+marking each one, the runner notes the highest id that exists before it starts
+and deletes anything above that afterwards — precise, and it cannot reach data
+that was already there. It prints what was left behind, which should be nothing.
 
 The containment checks are adversarial: they run code that tries to read
 `/etc/shadow`, open a socket to the internet, write to the root filesystem and

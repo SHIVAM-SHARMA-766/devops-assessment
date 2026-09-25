@@ -114,17 +114,17 @@ export function Results() {
 export function AdminDashboard() {
   const [exams, setExams] = useState<any[] | null>(null);
   const [questions, setQuestions] = useState<any[]>([]);
-  const [candidates, setCandidates] = useState<any[]>([]);
+
   const nav = useNavigate();
 
   useEffect(() => {
     api.get<any[]>("/admin/exams").then(setExams).catch(() => setExams([]));
     api.get<any[]>("/admin/questions").then(setQuestions).catch(() => {});
-    api.get<any[]>("/admin/candidates").then(setCandidates).catch(() => {});
   }, []);
 
   if (!exams) return <Loading />;
   const live = exams.filter((e) => e.status === "live");
+  const basic = questions.filter((q) => q.difficulty === "basic").length;
 
   return (
     <div className="space-y-6">
@@ -134,7 +134,7 @@ export function AdminDashboard() {
         <Stat label="Exams" value={exams.length} />
         <Stat label="Live now" value={live.length} tone={live.length ? "green" : "slate"} />
         <Stat label="Questions in bank" value={questions.length} />
-        <Stat label="Candidates" value={candidates.length} />
+        <Stat label="Questions by level" value={`${basic} basic`} hint={`${questions.length} in total`} />
       </div>
 
       <Card title="Live exams" subtitle="Open the monitor to watch candidates in real time." padded={false}>
@@ -164,7 +164,6 @@ export function AdminDashboard() {
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => nav("/admin/questions")}>Question bank</Button>
             <Button variant="secondary" onClick={() => nav("/admin/exams")}>Exams</Button>
-            <Button variant="secondary" onClick={() => nav("/admin/candidates")}>Candidates</Button>
             <Button variant="secondary" onClick={() => nav("/admin/audit")}>Audit log</Button>
           </div>
         </Card>
@@ -190,59 +189,10 @@ export function AdminDashboard() {
   );
 }
 
-export function Candidates() {
-  const [rows, setRows] = useState<any[] | null>(null);
-  const [search, setSearch] = useState("");
-  const toast = useToast();
-
-  const load = () => api.get<any[]>(`/admin/candidates${search ? `?search=${encodeURIComponent(search)}` : ""}`)
-    .then(setRows).catch(() => setRows([]));
-  useEffect(() => { load(); }, []);
-
-  const toggle = async (c: any) => {
-    try {
-      await api.post(`/admin/candidates/${c.id}/active?active=${!c.is_active}`);
-      toast.success(c.is_active ? "Candidate disabled" : "Candidate enabled");
-      load();
-    } catch (e: any) { toast.error(e.message); }
-  };
-
-  return (
-    <div className="space-y-5">
-      <PageHeader title="Candidates" subtitle="Everyone who has registered or been created." />
-      <Card padded={false}>
-        <div className="flex gap-2 border-b border-slate-200 p-4">
-          <input className="input max-w-sm" placeholder="Search name or email" value={search}
-                 onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} />
-          <Button variant="secondary" onClick={load}>Search</Button>
-        </div>
-        {!rows ? <Loading /> : rows.length === 0 ? (
-          <div className="p-6"><EmptyState title="No candidates"
-            body="Candidates appear here as soon as they register." /></div>
-        ) : (
-          <Table head={<tr><th className="th">Name</th><th className="th">Email</th>
-                          <th className="th">Status</th><th className="th">Registered</th>
-                          <th className="th sr-only">Actions</th></tr>}>
-            {rows.map((c) => (
-              <tr key={c.id} className="hover:bg-slate-50">
-                <td className="td font-medium">{c.full_name}</td>
-                <td className="td text-slate-500">{c.email}</td>
-                <td className="td"><Badge tone={c.is_active ? "green" : "slate"}>
-                  {c.is_active ? "Active" : "Disabled"}</Badge></td>
-                <td className="td text-xs text-slate-500">{when(c.created_at)}</td>
-                <td className="td text-right">
-                  <Button variant="ghost" size="sm" onClick={() => toggle(c)}>
-                    {c.is_active ? "Disable" : "Enable"}
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </Card>
-    </div>
-  );
-}
+// The global candidate list is gone on purpose. A candidate only exists in the
+// context of an exam they registered for, and a flat list of everyone who ever
+// sat anything is a directory of people, not an operational view. Candidate
+// details live on the exam page they belong to.
 
 export function AuditLog() {
   const [rows, setRows] = useState<any[] | null>(null);

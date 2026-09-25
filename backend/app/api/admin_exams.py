@@ -146,14 +146,81 @@ def set_status(
     return exam
 
 
+@router.get("/exams/{exam_id}/deletion-impact")
+def deletion_impact(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """What deleting this exam would destroy.
+
+    Shown before the confirmation, because "are you sure" is not a useful
+    question when the answer depends on how much work is about to be lost.
+    """
+    exam = _get_exam(db, exam_id)
+    attempts = db.scalars(select(ExamAttempt).where(ExamAttempt.exam_id == exam_id)).all()
+    return {
+        "title": exam.title,
+        "registrations": db.scalar(
+            select(func.count(ExamCandidate.id)).where(ExamCandidate.exam_id == exam_id)),
+        "attempts": len(attempts),
+        "submitted": sum(1 for a in attempts if a.status is not AttemptStatus.IN_PROGRESS),
+        "in_progress": sum(1 for a in attempts if a.status is AttemptStatus.IN_PROGRESS),
+        # The bank is untouched: an exam references questions, it does not own them.
+        "questions_kept": len(exam.exam_questions),
+    }
+
+
 @router.delete("/exams/{exam_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_exam(
     exam_id: int, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_admin)
 ):
+    """Delete an exam and everything recorded against it.
+
+    Refused while someone is still sitting it: the candidate would lose their
+    work mid-answer with no explanation.
+    """
     exam = _get_exam(db, exam_id)
+    live = db.scalar(
+        select(func.count(ExamAttempt.id)).where(
+            ExamAttempt.exam_id == exam_id,
+            ExamAttempt.status == AttemptStatus.IN_PROGRESS))
+    if live:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{live} candidate(s) are sitting this exam right now. Close it and wait "
+            "for them to finish, or end their attempts first.")
+
     audit.record(db, actor_id=admin.id, action="exam.delete", entity="exam",
-                 entity_id=exam.id, payload={"title": exam.title}, ip=client_ip(request))
+                 entity_id=exam.id,
+                 payload={"title": exam.title, "code": exam.registration_code},
+                 ip=client_ip(request))
     db.delete(exam)
+    db.commit()
+
+
+@router.delete("/exams/{exam_id}/candidates/{user_id}/record", status_code=204)
+def delete_candidate_record(
+    exam_id: int, user_id: int, request: Request,
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """Remove one candidate's registration and attempts from this exam.
+
+    Their account survives — they may be registered for other exams — but
+    everything they did on this one goes, so they can be asked to sit it again.
+    """
+    _get_exam(db, exam_id)
+    link = db.scalar(select(ExamCandidate).where(
+        ExamCandidate.exam_id == exam_id, ExamCandidate.user_id == user_id))
+    attempts = db.scalars(select(ExamAttempt).where(
+        ExamAttempt.exam_id == exam_id, ExamAttempt.user_id == user_id)).all()
+    if not link and not attempts:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No record for that candidate")
+
+    audit.record(db, actor_id=admin.id, action="exam.delete_candidate_record",
+                 entity="exam", entity_id=exam_id,
+                 payload={"user_id": user_id, "attempts": len(attempts)},
+                 ip=client_ip(request))
+    for attempt in attempts:
+        db.delete(attempt)
+    if link:
+        db.delete(link)
     db.commit()
 
 

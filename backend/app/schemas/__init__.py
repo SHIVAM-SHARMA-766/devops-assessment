@@ -82,7 +82,7 @@ class TestCaseOut(ORMModel):
 class QuestionIn(BaseModel):
     code: str = Field(min_length=2, max_length=64)
     type: Literal["mcq", "msq", "short", "practical", "programming"]
-    difficulty: Literal["easy", "medium", "hard"] = "easy"
+    difficulty: Literal["basic", "medium", "advanced"] = "basic"
     title: str = Field(min_length=3, max_length=255)
     body_md: str = ""
     hint: str | None = None

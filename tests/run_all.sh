@@ -3,6 +3,41 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 fail=0
+
+# The suites create exams, questions and candidates as they go. Rather than
+# marking each one, note the highest id that exists now and delete anything
+# above it afterwards — precise, and it cannot touch data that was already here.
+psql() { docker compose exec -T db psql -U assessment -d assessment -tAc "$1"; }
+BEFORE_EXAM=$(psql "SELECT COALESCE(MAX(id),0) FROM exams")
+BEFORE_QUESTION=$(psql "SELECT COALESCE(MAX(id),0) FROM questions")
+BEFORE_USER=$(psql "SELECT COALESCE(MAX(id),0) FROM users")
+BEFORE_ENV=$(psql "SELECT COALESCE(MAX(id),0) FROM question_environments")
+
+cleanup() {
+    if [ "${KEEP_TEST_DATA:-0}" = "1" ]; then
+        echo; echo "Test data kept (KEEP_TEST_DATA=1)."
+        return
+    fi
+    echo
+    echo "Removing what the suites created…"
+    # Sandbox containers first: they outlive the rows that point at them.
+    ids=$(docker ps -aq --filter "label=assessment=sandbox" || true)
+    # shellcheck disable=SC2086
+    [ -n "$ids" ] && docker rm -f $ids >/dev/null 2>&1
+    docker compose exec -T db psql -U assessment -d assessment -q >/dev/null <<SQL
+BEGIN;
+DELETE FROM exams WHERE id > ${BEFORE_EXAM};
+DELETE FROM questions WHERE id > ${BEFORE_QUESTION};
+DELETE FROM question_environments WHERE id > ${BEFORE_ENV};
+DELETE FROM users WHERE id > ${BEFORE_USER} AND role <> 'ADMIN';
+DELETE FROM audit_logs WHERE id > 0 AND actor_id IS NULL;
+COMMIT;
+SQL
+    psql "SELECT 'left behind: exams=' || (SELECT count(*) FROM exams WHERE id > ${BEFORE_EXAM})
+       || ' questions=' || (SELECT count(*) FROM questions WHERE id > ${BEFORE_QUESTION})
+       || ' candidates=' || (SELECT count(*) FROM users WHERE id > ${BEFORE_USER} AND role <> 'ADMIN')"
+}
+trap cleanup EXIT
 for suite in tests/test_*.py; do
     python3 "$suite" || fail=1
 done

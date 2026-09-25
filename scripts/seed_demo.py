@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from client import Api  # noqa: E402
 
 QUESTIONS = [
-    dict(code="lin-01", type="mcq", difficulty="easy",
+    dict(code="lin-01", type="mcq", difficulty="basic",
          title="Current working directory", marks=2, negative_marks=0.5,
          body_md=("You have just opened a shell on an unfamiliar server and you are "
                   "not sure where you are in the filesystem.\n\n"
@@ -36,7 +36,7 @@ QUESTIONS = [
          tags=["linux", "permissions"],
          options=[{"text": "Owner", "is_correct": True}, {"text": "Group", "is_correct": True},
                   {"text": "Others", "is_correct": True}, {"text": "Root"}]),
-    dict(code="net-01", type="mcq", difficulty="easy",
+    dict(code="net-01", type="mcq", difficulty="basic",
          title="HTTPS port", marks=2,
          body_md=("A service is refusing connections and you are checking whether it "
                   "is listening on the expected port.\n\n"
@@ -53,7 +53,7 @@ QUESTIONS = [
          tags=["networking", "tcp"],
          options=[{"text": "UDP"}, {"text": "TCP", "is_correct": True},
                   {"text": "ICMP"}, {"text": "ARP"}]),
-    dict(code="git-01", type="short", difficulty="easy",
+    dict(code="git-01", type="short", difficulty="basic",
          title="Create and switch branch", marks=2,
          body_md=("You are on `main` and want to start work on a fix, on a new branch "
                   "called `hotfix/login`, without running two separate commands.\n\n"
@@ -61,7 +61,7 @@ QUESTIONS = [
                   "Write only the command and its flag, not the branch name."),
          hint="There are two accepted answers: one uses `checkout`, the newer one uses `switch`.",
          accepted_answers=["git checkout -b", "git switch -c"], tags=["git", "branching"]),
-    dict(code="dok-01", type="mcq", difficulty="easy",
+    dict(code="dok-01", type="mcq", difficulty="basic",
          title="Image versus container", marks=2,
          body_md=("```\n$ docker run -d --name web nginx:1.27\n```\n\n"
                   "**In the command above, what is the relationship between "
@@ -71,7 +71,7 @@ QUESTIONS = [
                   {"text": "An image is a running instance of a container"},
                   {"text": "They are the same thing"},
                   {"text": "An image can only run one container ever"}]),
-    dict(code="cld-01", type="mcq", difficulty="easy",
+    dict(code="cld-01", type="mcq", difficulty="basic",
          title="Service models", marks=2,
          body_md=("Your team provisions virtual machines and is responsible for the "
                   "operating system, patching and everything above it. The provider is "
@@ -91,7 +91,7 @@ QUESTIONS = [
                   {"text": "Environment variables injected at deploy time", "is_correct": True},
                   {"text": "Committed to the repository"},
                   {"text": "Hardcoded in the Dockerfile"}]),
-    dict(code="cicd-01", type="mcq", difficulty="easy",
+    dict(code="cicd-01", type="mcq", difficulty="basic",
          title="Pipeline order", marks=2,
          body_md=("A pipeline runs on every push to `main`:\n\n"
                   "```yaml\njobs:\n  ???:\n    runs-on: ubuntu-latest\n"
@@ -130,7 +130,7 @@ QUESTIONS = [
              dict(name="two values", stdin="2\n8 3\n", expected_stdout="3",
                   is_hidden=True, weight=1),
          ]),
-    dict(code="scr-03", type="programming", difficulty="easy",
+    dict(code="scr-03", type="programming", difficulty="basic",
          title="Reverse the words", marks=8,
          body_md=("Read one line and print its words in **reverse order**, separated "
                   "by single spaces.\n\n"
@@ -166,7 +166,7 @@ QUESTIONS = [
              dict(name="all distinct", stdin="3\n5 9 -2\n", expected_stdout="3",
                   is_hidden=True, weight=1),
          ]),
-    dict(code="scr-02", type="programming", difficulty="easy",
+    dict(code="scr-02", type="programming", difficulty="basic",
          title="Count matching lines", marks=6,
          body_md=("Read lines from standard input and print **how many of them "
                   "contain the word `ERROR`**.\n\n"

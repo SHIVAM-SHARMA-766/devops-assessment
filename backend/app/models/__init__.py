@@ -60,9 +60,9 @@ class QuestionType(str, enum.Enum):
 
 
 class Difficulty(str, enum.Enum):
-    EASY = "easy"
+    BASIC = "basic"
     MEDIUM = "medium"
-    HARD = "hard"
+    ADVANCED = "advanced"
 
 
 class MSQScoring(str, enum.Enum):
@@ -154,7 +154,7 @@ class Question(Base, TimestampMixin):
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     type: Mapped[QuestionType] = mapped_column(Enum(QuestionType, native_enum=False), nullable=False, index=True)
     difficulty: Mapped[Difficulty] = mapped_column(
-        Enum(Difficulty, native_enum=False), default=Difficulty.EASY, nullable=False
+        Enum(Difficulty, native_enum=False), default=Difficulty.BASIC, nullable=False
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     body_md: Mapped[str] = mapped_column(Text, nullable=False, default="")

@@ -9,7 +9,7 @@ import { Layout } from "./components/Layout";
 import { ConfirmProvider, Loading } from "./components/ui";
 import { ToastProvider } from "./lib/toast";
 
-import { AdminDashboard, AuditLog, Candidates, Results } from "./admin/Results";
+import { AdminDashboard, AuditLog, Results } from "./admin/Results";
 import { ExamBuilder, ExamList } from "./admin/Exams";
 import { Monitor } from "./admin/Monitor";
 import { QuestionBank } from "./admin/QuestionBank";
@@ -63,7 +63,6 @@ function App() {
         <Route path="/admin/exams/:examId/review" element={<Guard role="admin"><ReviewQueue /></Guard>} />
         <Route path="/admin/attempts/:attemptId" element={<Guard role="admin"><AttemptReview /></Guard>} />
         <Route path="/admin/questions" element={<Guard role="admin"><QuestionBank /></Guard>} />
-        <Route path="/admin/candidates" element={<Guard role="admin"><Candidates /></Guard>} />
         <Route path="/admin/audit" element={<Guard role="admin"><AuditLog /></Guard>} />
       </Route>
 

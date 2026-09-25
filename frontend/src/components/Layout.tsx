@@ -19,8 +19,6 @@ const NAV = [
     icon: "M4 4h16v16H4zM8 9h8M8 13h8M8 17h5" },
   { to: "/admin/questions", label: "Question bank",
     icon: "M12 3l9 4.5-9 4.5-9-4.5L12 3zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5" },
-  { to: "/admin/candidates", label: "Candidates",
-    icon: "M16 19v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 9a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87M16 1.13a4 4 0 010 7.75" },
   { to: "/admin/audit", label: "Audit log",
     icon: "M12 8v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z" },
 ];
