@@ -71,6 +71,8 @@ services:
     # The worker is the ONLY service with Docker access. It creates sandboxes.
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Shared with the API so the sweeper can remove documents nobody claimed.
+      - uploads:/srv/uploads
     depends_on:
       db: {condition: service_healthy}
       cache: {condition: service_healthy}

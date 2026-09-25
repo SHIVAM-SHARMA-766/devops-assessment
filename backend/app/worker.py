@@ -11,7 +11,7 @@ import logging
 import signal
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -30,10 +30,11 @@ from app.models import (
     JobStatus,
     Question,
     SandboxSession,
+    UploadedFile,
 )
 from app.services import attempts as attempt_svc
 from app.services.evaluation import evaluate, languages_for
-from app.services import queue, sandbox
+from app.services import queue, sandbox, uploads
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("worker")
@@ -233,10 +234,46 @@ def process(job_id: int) -> None:
         db.close()
 
 
+def sweep_uploads(db) -> None:
+    """Drop documents nobody finished attaching, and files nothing points at.
+
+    A candidate who uploads a CV and then abandons the form leaves bytes on a
+    volume with no row that will ever claim them, and deleting an exam takes
+    its rows without taking its files. Neither is dangerous, but both are
+    somebody's personal data sitting somewhere indefinitely.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=6)
+    stale = db.scalars(
+        select(UploadedFile).where(UploadedFile.claimed.is_(False),
+                                   UploadedFile.created_at < cutoff)
+    ).all()
+    for record in stale:
+        uploads.remove(record.stored_name)
+        db.delete(record)
+    if stale:
+        db.commit()
+        log.info("removed %s unclaimed upload(s)", len(stale))
+
+    # Files with no row at all: the row went with its exam, the bytes did not.
+    known = {name for (name,) in db.execute(select(UploadedFile.stored_name)).all()}
+    orphans = 0
+    for path in uploads.root().iterdir():
+        if path.is_file() and path.name not in known:
+            path.unlink(missing_ok=True)
+            orphans += 1
+    if orphans:
+        log.info("removed %s orphaned upload file(s)", orphans)
+
+
 def sweep() -> None:
     """Expire overdue attempts and remove sandboxes for finished attempts."""
     db = SessionLocal()
     try:
+        try:
+            sweep_uploads(db)
+        except Exception:  # noqa: BLE001 - never let tidying stop the worker
+            log.exception("upload sweep failed")
+            db.rollback()
         closed = attempt_svc.expire_overdue(db)
         if closed:
             log.info("expired %s attempt(s)", closed)

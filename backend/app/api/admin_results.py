@@ -25,14 +25,17 @@ from app.models import (
     ExamCandidate,
     ExamEvent,
     ExamQuestion,
+    FormSubmission,
     ManualReview,
     Question,
     QuestionState,
     QuestionType,
+    UploadedFile,
     User,
 )
 from app.schemas import ReviewIn
 from app.services import attempts as svc
+from app.services import workbook
 
 router = APIRouter(prefix="/admin", tags=["admin:results"])
 
@@ -410,13 +413,7 @@ def results(
     }
 
 
-@router.get("/exams/{exam_id}/export")
-def export_everything(
-    exam_id: int,
-    request: Request,
-    db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
-):
+def _full_export(exam_id: int, request: Request, db: Session, admin: User) -> dict:
     """Everything recorded about this exam, in one JSON document.
 
     The results CSV is a summary for a spreadsheet. This is the record: the
@@ -441,9 +438,37 @@ def export_everything(
     for attempt in attempts:
         by_user.setdefault(attempt.user_id, []).append(attempt)
 
+    submissions = {
+        s.user_id: s for s in db.scalars(
+            select(FormSubmission).where(FormSubmission.exam_id == exam_id)).all()
+    }
+    documents = {
+        f.id: f for f in db.scalars(
+            select(UploadedFile).where(UploadedFile.exam_id == exam_id)).all()
+    }
+
     candidates = []
     for link in links:
         user = link.user
+        submission = submissions.get(user.id)
+        form_answers = []
+        for entry in (submission.schema_snapshot if submission else []) or []:
+            value = (submission.values or {}).get(entry["key"])
+            record = documents.get(value) if entry["type"] == "file" else None
+            form_answers.append({
+                "key": entry["key"], "label": entry["label"], "type": entry["type"],
+                "value": value,
+                # What a person reads: a filename rather than an id, a yes
+                # rather than a true.
+                "display": record.filename if record
+                           else ("Yes" if value is True else
+                                 "No" if value is False else
+                                 "" if value is None else str(value)),
+                "file": {"id": record.id, "filename": record.filename,
+                         "content_type": record.content_type,
+                         "size_bytes": record.size_bytes} if record else None,
+            })
+
         candidates.append({
             "candidate_id": user.candidate_id,
             "name": user.full_name,
@@ -451,6 +476,7 @@ def export_everything(
             "phone": user.phone,
             "registered_at": link.created_at,
             "acknowledged_at": link.acknowledged_at,
+            "form": form_answers,
             # Reuses the attempt page's own shaping, so the export cannot drift
             # from what a reviewer saw on screen.
             "attempts": [attempt_detail(a.id, db, admin) for a in by_user.get(user.id, [])],
@@ -506,12 +532,41 @@ def export_everything(
         "candidates": candidates,
     }
 
+    return document
+
+
+def _filename(document: dict, suffix: str) -> str:
     stamp = svc.now().strftime("%Y%m%d-%H%M")
-    safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in exam.title)[:40]
+    safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in document["exam"]["title"])[:40]
+    return f"{safe}-{stamp}{suffix}"
+
+
+@router.get("/exams/{exam_id}/export")
+def export_everything(exam_id: int, request: Request, db: Session = Depends(get_db),
+                      admin: User = Depends(require_admin)):
+    """Everything recorded about this exam, in one JSON document."""
+    document = _full_export(exam_id, request, db, admin)
     return JSONResponse(
         content=jsonable_encoder(document),
         headers={"Content-Disposition":
-                 f'attachment; filename="{safe}-{stamp}-full-export.json"'},
+                 f'attachment; filename="{_filename(document, "-full-export.json")}"'},
+    )
+
+
+@router.get("/exams/{exam_id}/export.xlsx")
+def export_workbook(exam_id: int, request: Request, db: Session = Depends(get_db),
+                    admin: User = Depends(require_admin)):
+    """The same record as a spreadsheet: summary, candidates, answers, paper.
+
+    The registration form's questions become columns on the candidate sheet, so
+    a roll number sorts beside a score instead of living in another file.
+    """
+    document = _full_export(exam_id, request, db, admin)
+    return Response(
+        content=workbook.build(document),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition":
+                 f'attachment; filename="{_filename(document, ".xlsx")}"'},
     )
 
 

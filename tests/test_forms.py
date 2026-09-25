@@ -160,6 +160,32 @@ def main():
     check("the submission keeps its own questions", len(again["answers"]), 5)
     check("and its own answers", {x["label"]: x["value"] for x in again["answers"]}["Passing year"], "2026")
 
+    section("the exam exports as a spreadsheet")
+    import io
+    from openpyxl import load_workbook
+    book = a.get(f"/admin/exams/{exam_id}/export.xlsx")
+    check("a workbook comes back", book.status_code, 200)
+    check("and it is one",
+          book.headers.get("content-type"),
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    check("named after the exam", ".xlsx" in book.headers.get("content-disposition", ""), True)
+    wb = load_workbook(io.BytesIO(book.content))
+    check("it has a sheet per thing you would sort",
+          wb.sheetnames, ["Exam", "Candidates", "Answers", "Paper"])
+    headers = [c.value for c in wb["Candidates"][1]]
+    check("the form's questions become columns",
+          all(h in headers for h in ["Roll number", "Passing year", "Resume"]), True)
+    check("beside the score", all(h in headers for h in ["Score", "Result", "Violations"]), True)
+    names = [row[1] for row in wb["Candidates"].iter_rows(min_row=2, values_only=True) if row[1]]
+    check("every registered candidate is a row", "Asha Verma" in names, True)
+    roll = headers.index("Roll number")
+    values = [row[roll] for row in wb["Candidates"].iter_rows(min_row=2, values_only=True) if row[1]]
+    check("with what they answered", "21CS042" in values, True)
+    check("a document reads as its filename",
+          "asha-cv.pdf" in [row[headers.index("Resume")]
+                            for row in wb["Candidates"].iter_rows(min_row=2, values_only=True)
+                            if row[1]], True)
+
     section("a form in use cannot simply vanish")
     check("deleting it while an exam asks for it is refused",
           a.delete(f"/admin/forms/{form['id']}").status_code, 409)

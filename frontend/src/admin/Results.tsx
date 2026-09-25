@@ -33,14 +33,16 @@ export function Results() {
   const slug = (data?.exam?.title ?? `exam-${examId}`)
     .replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 40);
 
-  const download = async (kind: "csv" | "full") => {
-    try {
-      await downloadFile(
-        kind === "csv" ? `/admin/exams/${examId}/results.csv`
-                       : `/admin/exams/${examId}/export`,
-        kind === "csv" ? `${slug}-results.csv` : `${slug}-full-export.json`);
-      toast.success(kind === "csv" ? "Results exported" : "Full record exported");
-    } catch (e: any) { toast.error(e.message); }
+  const EXPORTS = {
+    xlsx: [`/admin/exams/${examId}/export.xlsx`, `${slug}.xlsx`, "Spreadsheet exported"],
+    csv: [`/admin/exams/${examId}/results.csv`, `${slug}-results.csv`, "Results exported"],
+    full: [`/admin/exams/${examId}/export`, `${slug}-full-export.json`, "Full record exported"],
+  } as const;
+
+  const download = async (kind: keyof typeof EXPORTS) => {
+    const [path, filename, done] = EXPORTS[kind];
+    try { await downloadFile(path, filename); toast.success(done); }
+    catch (e: any) { toast.error(e.message); }
   };
 
   if (error) return <ErrorState message={error} onRetry={load} />;
@@ -60,9 +62,10 @@ export function Results() {
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>
             Review queue
           </Button>
-          <Button variant="secondary" icon="download" onClick={() => download("csv")}
-                  disabled={!rows.length}>Results CSV</Button>
-          <Button icon="download" onClick={() => download("full")}>Export everything</Button>
+          <Button variant="secondary" size="sm" onClick={() => download("csv")}
+                  disabled={!rows.length}>CSV</Button>
+          <Button variant="secondary" size="sm" onClick={() => download("full")}>JSON</Button>
+          <Button icon="download" onClick={() => download("xlsx")}>Export spreadsheet</Button>
         </>} />
 
       <div className="grid gap-4 sm:grid-cols-4">
