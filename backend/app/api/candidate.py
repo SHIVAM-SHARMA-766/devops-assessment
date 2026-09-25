@@ -135,6 +135,7 @@ def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candida
         seconds_until_start = (
             max(0, int((starts - svc.now()).total_seconds())) if starts else 0
         )
+        shape = svc.paper_shape(db, exam)
         out.append({
             "id": exam.id,
             "title": exam.title,
@@ -151,8 +152,15 @@ def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candida
             "require_fullscreen": exam.require_fullscreen,
             "acknowledged": link.acknowledged_at is not None if link else False,
             "seconds_until_start": seconds_until_start,
-            "question_count": len(exam.exam_questions),
-            "total_marks": sum(q.effective_marks for q in exam.exam_questions),
+            # What this candidate is served, not what the exam holds: a pooled
+            # exam that promises sixty questions and hands out forty would
+            # otherwise have the candidate budgeting their hour for the wrong
+            # paper.
+            "question_count": shape["question_count"],
+            "total_marks": shape["marks_low"],
+            "marks_high": shape["marks_high"],
+            "held_count": len(exam.exam_questions),
+            "breakdown": shape["types"],
             "passing_percent": exam.passing_percent,
             "violation_flag_at": exam.violation_flag_at,
         })
@@ -171,6 +179,7 @@ def instructions(exam_id: int, db: Session = Depends(get_db),
 
     open_now, reason = svc.exam_is_open(exam)
     starts = svc._aware(exam.starts_at)
+    shape = svc.paper_shape(db, exam)
     attempts = db.scalars(select(ExamAttempt).where(
         ExamAttempt.exam_id == exam_id, ExamAttempt.user_id == user.id)).all()
     live = next((a for a in attempts if a.status is AttemptStatus.IN_PROGRESS), None)
@@ -180,8 +189,11 @@ def instructions(exam_id: int, db: Session = Depends(get_db),
             "id": exam.id, "title": exam.title, "description": exam.description,
             "duration_minutes": exam.duration_minutes,
             "starts_at": exam.starts_at, "ends_at": exam.ends_at,
-            "question_count": len(exam.exam_questions),
-            "total_marks": sum(q.effective_marks for q in exam.exam_questions),
+            "question_count": shape["question_count"],
+            "total_marks": shape["marks_low"],
+            "marks_high": shape["marks_high"],
+            "held_count": len(exam.exam_questions),
+            "breakdown": shape["types"],
             "passing_percent": exam.passing_percent,
             "require_fullscreen": exam.require_fullscreen,
             "violation_flag_at": exam.violation_flag_at,

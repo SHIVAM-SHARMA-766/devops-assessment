@@ -112,6 +112,50 @@ def pool_shortfall(db: Session, exam: Exam) -> dict[str, tuple[int, int]]:
     }
 
 
+def paper_shape(db: Session, exam: Exam) -> dict:
+    """What one candidate is actually served, by type.
+
+    An exam that holds sixty and serves forty must not tell the candidate they
+    are sitting sixty. The draw rule here is the same one build_paper applies,
+    kept next to it so the two cannot drift: a type absent from pool_counts, or
+    asking for at least as many as the exam holds, serves all of them.
+
+    Marks are a range because pooled questions of a type may carry different
+    marks, in which case two candidates sit papers worth different totals.
+    """
+    links = db.scalars(
+        select(ExamQuestion).where(ExamQuestion.exam_id == exam.id)
+        .options(selectinload(ExamQuestion.question))
+    ).all()
+
+    by_type: dict[str, list[ExamQuestion]] = {}
+    for link in links:
+        by_type.setdefault(link.question.type.value, []).append(link)
+
+    pool_counts = exam.pool_counts or {}
+    types, served, lo, hi = [], 0, 0.0, 0.0
+    for qtype, bucket in sorted(by_type.items()):
+        take = int(pool_counts.get(qtype, 0))
+        count = take if (take and take < len(bucket)) else len(bucket)
+        marks = sorted(l.effective_marks for l in bucket)
+        low = sum(marks[:count])
+        high = sum(marks[len(marks) - count:])
+        types.append({
+            "type": qtype,
+            "group": "theory" if QuestionType(qtype) in THEORY_TYPES else "practical",
+            "count": count,
+            "held": len(bucket),
+            "marks_low": low,
+            "marks_high": high,
+        })
+        served += count
+        lo += low
+        hi += high
+
+    types.sort(key=lambda t: (GROUP_ORDER[t["group"]], t["type"]))
+    return {"types": types, "question_count": served, "marks_low": lo, "marks_high": hi}
+
+
 def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
     """Freeze this candidate's questions, their order, and their option order.
 

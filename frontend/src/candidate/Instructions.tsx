@@ -1,9 +1,25 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { countdown as formatWait, when } from "../lib/format";
-import { Badge, Button, Card, ErrorState, Loading } from "../components/ui";
+import { Badge, Button, Card, ErrorState, Icon, Loading } from "../components/ui";
 import { useToast } from "../lib/toast";
+
+const TYPE_LABEL: Record<string, string> = {
+  mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
+  practical: "Practical lab", programming: "Programming",
+};
+
+/**
+ * Roughly how long each type takes, for the "you have enough time" sum.
+ *
+ * Deliberately generous and deliberately approximate: the point is to stop
+ * someone spending forty minutes on the first five questions, not to predict
+ * anybody's pace.
+ */
+const MINUTES: Record<string, number> = {
+  mcq: 1, msq: 2, short: 2, practical: 20, programming: 20,
+};
 
 /**
  * The gate between logging in and sitting the exam.
@@ -53,6 +69,14 @@ export function Instructions() {
 
   const exam = data.exam;
   const waiting = !data.can_start && countdown > 0;
+  const breakdown: any[] = exam.breakdown ?? [];
+  const parts = [
+    { key: "theory", label: "Part 1 · Theory", rows: breakdown.filter((b) => b.group === "theory") },
+    { key: "practical", label: "Part 2 · Practical", rows: breakdown.filter((b) => b.group === "practical") },
+  ].filter((p) => p.rows.length > 0);
+  const estimate = breakdown.reduce((sum, b) => sum + b.count * (MINUTES[b.type] ?? 2), 0);
+  const marksLabel = exam.marks_high && exam.marks_high !== exam.total_marks
+    ? `${exam.total_marks}–${exam.marks_high}` : exam.total_marks;
 
   const begin = async () => {
     setBusy(true);
@@ -71,114 +95,183 @@ export function Instructions() {
     }
   };
 
-  const RULES: [string, string][] = [
-    ["The timer runs on our server",
-     `You have ${exam.duration_minutes} minutes from the moment you start. Refreshing, closing the tab or losing your connection does not pause it.`],
-    ["Your answers save as you go",
-     "Every answer is saved automatically. You can move between questions and change an answer until you submit."],
-    ["Stay in the exam window",
-     `Switching tab or leaving fullscreen blanks the screen and is recorded. After ${exam.violation_flag_at} such events your attempt is flagged for review.`],
-    ["Practical questions give you a real machine",
-     "You get a Linux terminal in the browser. It has no internet access, and your flag is unique to you — a flag copied from someone else will not score."],
-    ["Coding questions run your code",
-     "Run the worked examples as often as you like before submitting. Hidden tests run when you submit the exam."],
-    ["You will not see a score here",
-     "Submitting confirms we received your answers. The hiring team reviews every submission and will contact you."],
+  const ALLOWED = [
+    "Scratch paper and a pen",
+    "The terminal's own man pages",
+    "Anything already installed on your lab machine",
+  ];
+  const NOT_ALLOWED = [
+    "Leaving full screen or switching tab",
+    "Another person, phone or second screen",
+    "Searching the web for answers",
   ];
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <p className="text-sm text-ink-muted">Welcome, {data.candidate.name}</p>
-        <h1 className="mt-1 text-2xl font-semibold">{exam.title}</h1>
+    <div className="mx-auto max-w-5xl">
+      <div className="mb-6">
+        <p className="text-sm text-ink-muted">
+          {data.candidate.name}
+          {data.candidate.candidate_id && (
+            <span className="ml-2 font-mono text-xs text-ink-faint">{data.candidate.candidate_id}</span>
+          )}
+        </p>
+        <h1 className="mt-1 text-2xl font-semibold text-ink">{exam.title}</h1>
         {exam.description && <p className="mt-1 text-sm text-ink-muted">{exam.description}</p>}
       </div>
 
-      <Card>
-        <dl className="grid gap-4 text-center sm:grid-cols-4">
-          {[
-            ["Duration", `${exam.duration_minutes} min`],
-            ["Questions", exam.question_count],
-            ["Total marks", exam.total_marks],
-            ["Pass mark", `${exam.passing_percent}%`],
-          ].map(([label, value]) => (
-            <div key={label as string}>
-              <dt className="text-xs uppercase tracking-wide text-ink-faint">{label}</dt>
-              <dd className="mt-1 text-xl font-semibold tabular-nums text-ink">{value}</dd>
+      <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
+        {/* ------------------------------------------------------ the rules -- */}
+        <div className="space-y-5">
+          <Card title="How this exam works" padded={false}>
+            <div className="px-5 py-4">
+              {/* Named parts up front: the exam is not one undifferentiated run
+                  of questions, and the second half costs far more time per
+                  question than the first. */}
+              <p className="text-sm text-ink-muted">
+                {parts.map((p) => p.label).join(" → ")}
+              </p>
+
+              <table className="mt-3 w-full text-sm">
+                <tbody>
+                  {parts.map((part) => (
+                    <Fragment key={part.key}>
+                      <tr>
+                        <td colSpan={3} className="pb-1 pt-3 text-[11px] font-semibold uppercase
+                                                   tracking-wider text-ink-faint">
+                          {part.label}
+                        </td>
+                      </tr>
+                      {part.rows.map((row) => (
+                        <tr key={row.type} className="border-t border-line">
+                          <td className="py-1.5 text-ink">{TYPE_LABEL[row.type] ?? row.type}</td>
+                          <td className="py-1.5 text-right tabular-nums text-ink-muted">{row.count}</td>
+                          <td className="w-24 py-1.5 text-right tabular-nums text-ink-faint">
+                            ~{row.count * (MINUTES[row.type] ?? 2)} min
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                  <tr className="border-t-2 border-line-strong">
+                    <td className="py-2 font-medium text-ink">
+                      {exam.question_count} questions · {marksLabel} marks
+                    </td>
+                    <td />
+                    <td className="py-2 text-right tabular-nums text-ink-muted">~{estimate} min</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {exam.held_count > exam.question_count && (
+                <p className="mt-2 text-xs text-ink-faint">
+                  Drawn from {exam.held_count} questions, so no two candidates sit the same paper.
+                </p>
+              )}
             </div>
-          ))}
-        </dl>
-        {(exam.starts_at || exam.ends_at) && (
-          <p className="mt-4 border-t border-line pt-3 text-center text-sm text-ink-muted">
-            Window: {exam.starts_at ? when(exam.starts_at) : "open now"} → {exam.ends_at ? when(exam.ends_at) : "no fixed end"}
-          </p>
-        )}
-      </Card>
+          </Card>
 
-      <Card title="Instructions and rules" subtitle="Read these before you begin.">
-        <ol className="space-y-4">
-          {RULES.map(([heading, detail], i) => (
-            <li key={heading} className="flex gap-3">
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700">
-                {i + 1}
-              </span>
-              <div>
-                <p className="text-sm font-medium text-ink">{heading}</p>
-                <p className="mt-0.5 text-sm text-ink-muted">{detail}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+          <Card title="Allowed / not allowed" padded={false}>
+            <div className="grid gap-x-8 gap-y-2 px-5 py-4 sm:grid-cols-2">
+              <ul className="space-y-1.5">
+                {ALLOWED.map((t) => (
+                  <li key={t} className="flex items-start gap-2 text-sm text-ink">
+                    <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-ok" />{t}
+                  </li>
+                ))}
+              </ul>
+              <ul className="space-y-1.5">
+                {NOT_ALLOWED.map((t) => (
+                  <li key={t} className="flex items-start gap-2 text-sm text-ink">
+                    <Icon name="close" className="mt-0.5 h-4 w-4 shrink-0 text-danger" />{t}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Card>
 
-        <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-lg border border-line-strong bg-raised p-4 transition hover:bg-hover">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600"
-                 checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-          <span className="text-sm text-ink">
-            I have read and understood the instructions and rules above, and I agree
-            that leaving the exam window will be recorded.
-          </span>
-        </label>
-      </Card>
-
-      {waiting ? (
-        <Card>
-          <div className="text-center">
-            <p className="text-sm text-ink-muted">The exam opens in</p>
-            <p className="mt-1 font-mono text-4xl font-semibold tabular-nums text-brand-700">
-              {formatWait(countdown)}
-            </p>
-            <p className="mt-1 text-xs text-ink-faint">
-              Opens at {when(exam.starts_at)}
+          <Card title="If you leave the exam window">
+            <p className="text-sm text-ink-muted">
+              The paper hides and the clock keeps running. Switching tab, losing focus or
+              leaving full screen is recorded each time.
+              {" "}{exam.violation_flag_at} times flags your attempt for review
+              {exam.violation_autosubmit_at > 0
+                ? `, and ${exam.violation_autosubmit_at} submits it automatically.`
+                : "."}
             </p>
             <p className="mt-2 text-sm text-ink-muted">
-              Keep this page open. The Start button appears automatically.
+              Your answers save as you go, so nothing is lost when this happens — but the
+              time is.
             </p>
-          </div>
-        </Card>
-      ) : !data.can_start ? (
-        <Card>
-          <p className="text-center text-sm text-warn">
-            {data.blocked_reason || "This exam is not available to start."}
-          </p>
-        </Card>
-      ) : null}
+          </Card>
 
-      <div className="flex items-center justify-between gap-3">
-        <Link to="/exams"><Button variant="secondary">Back</Button></Link>
-        <div className="flex items-center gap-3">
-          {data.active_attempt_id && <Badge tone="amber">Attempt in progress</Badge>}
-          <Button size="lg" loading={busy}
-                  disabled={!agreed || !data.can_start}
-                  onClick={begin}>
-            {data.active_attempt_id ? "Resume exam" : "Start exam"}
-          </Button>
+          <Card title="What happens after you submit">
+            <p className="text-sm text-ink-muted">
+              You will not see a score here. Submitting confirms we received your answers.
+              A person reviews every written answer, and the hiring team will contact you.
+            </p>
+          </Card>
         </div>
+
+        {/* -------------------------------------------------- the start rail -- */}
+        <aside className="lg:sticky lg:top-[72px] lg:self-start">
+          <Card>
+            <p className="text-xs font-semibold uppercase tracking-wider text-ink-faint">Time</p>
+            <p className="mt-1 text-3xl font-semibold tabular-nums text-ink">
+              {exam.duration_minutes} min
+            </p>
+            {exam.ends_at && (
+              <p className="mt-1 text-xs text-ink-muted">Window closes {when(exam.ends_at)}</p>
+            )}
+
+            {waiting ? (
+              <div className="mt-4 border-t border-line pt-4 text-center">
+                <p className="text-xs text-ink-muted">Your exam opens in</p>
+                <p className="mt-1 font-mono text-3xl font-semibold tabular-nums text-ink">
+                  {formatWait(countdown)}
+                </p>
+                <p className="mt-1 text-xs text-ink-faint">Opens at {when(exam.starts_at)}</p>
+                <p className="mt-2 text-xs text-ink-muted">
+                  Keep this page open. Start appears by itself.
+                </p>
+              </div>
+            ) : !data.can_start ? (
+              <p className="mt-4 border-t border-line pt-4 text-sm text-warn">
+                {data.blocked_reason || "This exam is not available to start."}
+              </p>
+            ) : null}
+
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 border-t border-line pt-4">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent"
+                     checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+              <span className="text-[13px] text-ink">I've read the rules</span>
+            </label>
+
+            {data.active_attempt_id && <Badge tone="amber">Attempt in progress</Badge>}
+
+            <Button size="lg" className="mt-3 w-full" loading={busy}
+                    disabled={!agreed || !data.can_start} onClick={begin}>
+              {data.active_attempt_id ? "Resume exam" : "Start exam"}
+            </Button>
+
+            <p className="mt-2 text-center text-xs text-ink-faint">
+              {!agreed
+                // Said as a reason rather than left as a dead button, and read
+                // out to a screen reader for the same purpose.
+                ? "Tick the acknowledgement to start"
+                : exam.require_fullscreen ? "Starts full screen" : " "}
+            </p>
+            <span aria-live="polite" className="sr-only">
+              {!agreed ? "Tick the acknowledgement to start" : "Ready to start"}
+            </span>
+          </Card>
+
+          <div className="mt-3 text-center">
+            <Link to="/exams" className="text-xs text-ink-muted underline underline-offset-2">
+              Back to my exams
+            </Link>
+          </div>
+        </aside>
       </div>
-      {!agreed && data.can_start && (
-        <p className="text-right text-xs text-ink-muted">
-          Tick the box above to enable the Start button.
-        </p>
-      )}
     </div>
   );
 }
