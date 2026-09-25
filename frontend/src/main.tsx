@@ -8,6 +8,7 @@ import { LoginPage, RegisterPage } from "./auth/AuthPages";
 import { Layout } from "./components/Layout";
 import { ConfirmProvider, Loading, ThemeProvider } from "./components/ui";
 import { ToastProvider } from "./lib/toast";
+import { LiveProvider } from "./lib/live";
 
 import { AdminDashboard, AuditLog, Results } from "./admin/Results";
 import { ExamBuilder, ExamList } from "./admin/Exams";
@@ -77,7 +78,9 @@ createRoot(document.getElementById("root")!).render(
       <ThemeProvider>
         <ToastProvider>
           <ConfirmProvider>
-            <AuthProvider><App /></AuthProvider>
+            <LiveProvider>
+              <AuthProvider><App /></AuthProvider>
+            </LiveProvider>
           </ConfirmProvider>
         </ToastProvider>
       </ThemeProvider>

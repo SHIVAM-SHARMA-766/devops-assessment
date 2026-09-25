@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { useLive } from "../lib/live";
 import { percent, when } from "../lib/format";
-import { PageHeader } from "../components/Layout";
+import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, EmptyState, ErrorState, Loading, Row, Stat, Table } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -25,6 +26,8 @@ export function Results() {
     api.get<any>(`/admin/exams/${examId}/results?${params}`).then(setData).catch((e) => setError(e.message));
   };
   useEffect(() => { load(); }, [examId, filter.outcome, filter.flagged]);
+  useLive(load, 15000);
+  useCrumb(data?.exam?.title);
 
   const download = async () => {
     try {
@@ -120,11 +123,13 @@ export function AdminDashboard() {
   const [audit, setAudit] = useState<any[]>([]);
   const nav = useNavigate();
 
-  useEffect(() => {
-    api.get<any[]>("/admin/exams").then(setExams).catch(() => setExams([]));
-    api.get<any[]>("/admin/questions?limit=500").then(setQuestions).catch(() => {});
-    api.get<any[]>("/admin/audit?limit=12").then(setAudit).catch(() => {});
-  }, []);
+  const load = () => Promise.all([
+    api.get<any[]>("/admin/exams").then(setExams).catch(() => setExams([])),
+    api.get<any[]>("/admin/questions?limit=500").then(setQuestions).catch(() => {}),
+    api.get<any[]>("/admin/audit?limit=12").then(setAudit).catch(() => {}),
+  ]).then(() => {});
+  useEffect(() => { load(); }, []);
+  useLive(load, 20000);
 
   if (!exams) return <Loading />;
 
@@ -281,7 +286,9 @@ export function AdminDashboard() {
 
 export function AuditLog() {
   const [rows, setRows] = useState<any[] | null>(null);
-  useEffect(() => { api.get<any[]>("/admin/audit").then(setRows).catch(() => setRows([])); }, []);
+  const load = () => api.get<any[]>("/admin/audit").then(setRows).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+  useLive(load, 20000);
 
   return (
     <div className="space-y-5">

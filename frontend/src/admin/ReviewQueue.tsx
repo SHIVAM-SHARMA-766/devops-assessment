@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
-import { PageHeader } from "../components/Layout";
+import { PageHeader, useCrumb } from "../components/Layout";
 import { Button, Card, EmptyState, ErrorState, Field, Icon, Loading, Modal } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -48,6 +48,7 @@ export function ReviewQueue() {
     .then((d) => { setData(d); setDecisions({}); })
     .catch((e) => setError(e.message));
   useEffect(() => { load(); }, [examId]);
+  useCrumb(data?.exam?.title);
 
   const questions = useMemo(() => (data?.questions ?? []).map((q: any) => ({
     ...q, groups: groupAnswers(q.answers),

@@ -25,6 +25,7 @@ export const ICONS: Record<string, string> = {
   clock: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
   flag: "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7",
   copy: "M8 8h11v13H8zM16 8V3H5v13h3",
+  back: "M19 12H5M12 19l-7-7 7-7",
   lock: "M5 11h14v10H5zM8 11V7a4 4 0 118 0v4",
   alert: "M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L14.7 3.9a2 2 0 00-3.4 0z",
   filter: "M3 5h18M7 12h10M10 19h4",

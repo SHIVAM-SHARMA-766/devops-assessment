@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
-import { PageHeader } from "../components/Layout";
+import { PageHeader, useCrumb } from "../components/Layout";
+import { useLive } from "../lib/live";
 import { TYPES } from "./QuestionEditor";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Loading, Modal, Row, Stat, Table, Tabs, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
@@ -30,6 +31,7 @@ export function ExamList() {
 
   const load = () => api.get<any[]>("/admin/exams").then(setRows).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
+  useLive(load, 15000);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
 
@@ -259,6 +261,10 @@ export function ExamBuilder() {
     } catch (e: any) { setError(e.message); }
   };
   useEffect(() => { load(); }, [id]);
+  // Registrations and attempts arrive while this page is open; the counts on it
+  // are worthless if they are only true at the moment it was opened.
+  useLive(load, 10000);
+  useCrumb(exam?.title);
 
   const publish = async () => {
     const next = exam.status === "live" ? "closed" : "live";

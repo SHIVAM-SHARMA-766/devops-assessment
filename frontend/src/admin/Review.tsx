@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { percent, when } from "../lib/format";
-import { PageHeader } from "../components/Layout";
+import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, Stat } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -16,6 +16,7 @@ export function AttemptReview() {
   const load = () => api.get<any>(`/admin/attempts/${attemptId}`).then(setData)
     .catch((e) => setError(e.message));
   useEffect(() => { load(); }, [attemptId]);
+  useCrumb(data?.candidate?.name ?? data?.candidate?.email);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <Loading label="Loading submission" />;

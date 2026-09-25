@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { PageHeader } from "../components/Layout";
+import { useLive } from "../lib/live";
 import { Badge, Button, Card, EmptyState, ErrorState, Icon, IconButton, Loading, Row, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { BLANK, QuestionEditor, TYPES } from "./QuestionEditor";
@@ -40,6 +41,7 @@ export function QuestionBank() {
     api.get<any[]>(`/admin/questions?${q}`).then(setRows).catch((e) => setError(e.message));
   };
   useEffect(() => { load(); }, [filter.tag, filter.type, filter.level]);
+  useLive(load, 30000);
   useEffect(() => {
     // The unfiltered bank, once: the rail's counts and the coverage matrix have
     // to describe the whole bank, not whatever the current filter left behind.

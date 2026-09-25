@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { useLive } from "../lib/live";
 import { clock } from "../lib/format";
-import { PageHeader } from "../components/Layout";
+import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, ErrorState, Icon, Loading, ProgressBar, Table } from "../components/ui";
 
 const STATUS: Record<string, { tone: any; label: string }> = {
@@ -24,23 +25,20 @@ export function Monitor() {
   const { examId } = useParams();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
-  const [live, setLive] = useState(true);
   const [wall, setWall] = useState(false);
   const nav = useNavigate();
-  const timer = useRef<number>();
 
   const load = async () => {
     try { setData(await api.get<any>(`/admin/exams/${examId}/monitor`)); setError(""); }
     catch (e: any) { setError(e.message); }
   };
 
-  useEffect(() => {
-    load();
-    // Polling, not websockets: one cheap query every five seconds is plenty for
-    // an invigilator and has far fewer ways to fail mid-exam.
-    if (live) timer.current = window.setInterval(load, 5000);
-    return () => window.clearInterval(timer.current);
-  }, [examId, live]);
+  useEffect(() => { load(); }, [examId]);
+  // Polling, not websockets: one cheap query every five seconds is plenty for
+  // an invigilator and has far fewer ways to fail mid-exam. Pausing lives in
+  // the topbar, with every other page's.
+  useLive(load, 5000);
+  useCrumb(data?.exam?.title);
 
   /**
    * Who needs a human, and why.
@@ -120,9 +118,6 @@ export function Monitor() {
         subtitle={`${data.exam.duration_minutes} minutes · ${data.exam.status}`}
         actions={<>
           <Button variant="secondary" onClick={() => setWall(true)}>Wall mode</Button>
-          <Button variant="secondary" onClick={() => setLive((v) => !v)}>
-            {live ? "Pause updates" : "Resume updates"}
-          </Button>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>Review queue</Button>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/results`)}>Results</Button>
         </>} />
