@@ -197,6 +197,11 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
         )
         session.container_id = container_id
         session.internal_host = session.container_name
+        # Ready means "a candidate can use it", not "docker accepted the run".
+        if not sandbox.wait_ready(session.container_name, env.boot_timeout_seconds):
+            session.state, session.error = "failed", "the machine did not finish starting"
+            db.commit()
+            return
         session.state = "ready"
         session.error = None
         session.last_seen_at = datetime.now(timezone.utc)

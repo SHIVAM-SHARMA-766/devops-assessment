@@ -52,8 +52,27 @@ def list_rows(exam_id: int, db: Session = Depends(get_db), _: User = Depends(req
     ).all()
     shape = blueprint.exam_shape(db, exam)
     skip = blueprint.held_back(db, exam)
+
+    # Questions on the exam that no row asked for: everything on an exam built
+    # before blueprints existed, and anything added straight through the API.
+    # They are still served, so they are still shown.
+    loose = db.scalars(
+        select(ExamQuestion)
+        .where(ExamQuestion.exam_id == exam_id, ExamQuestion.row_id.is_(None))
+        .options(selectinload(ExamQuestion.question))
+        .order_by(ExamQuestion.position)
+    ).all()
+
     return {
         "rows": [blueprint.row_state(db, exam, r) for r in rows],
+        "loose": [
+            {"link_id": l.id, "question_id": l.question_id, "code": l.question.code,
+             "title": l.question.title, "type": l.question.type.value,
+             "level": l.question.difficulty.value, "tags": l.question.tags,
+             "marks": l.effective_marks,
+             "part": blueprint.part_of(l.question.type)}
+            for l in loose
+        ],
         "shape": shape,
         "freshness": {
             "exams": exam.freshness_exams,

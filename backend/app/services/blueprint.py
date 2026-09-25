@@ -216,6 +216,21 @@ def exam_shape(db: Session, exam: Exam) -> dict:
     ).all()
     parts: dict[str, dict] = {}
     served = marks = 0.0
+
+    # Questions no row asked for are served as they are, so they count.
+    loose = db.scalars(
+        select(ExamQuestion)
+        .where(ExamQuestion.exam_id == exam.id, ExamQuestion.row_id.is_(None))
+        .options(selectinload(ExamQuestion.question))
+    ).all()
+    for link in loose:
+        bucket = parts.setdefault(part_of(link.question.type),
+                                  {"questions": 0, "marks": 0.0, "rows": 0})
+        bucket["questions"] += 1
+        bucket["marks"] += link.effective_marks
+        served += 1
+        marks += link.effective_marks
+
     for row in rows:
         bucket = parts.setdefault(part_of(row.question_type),
                                   {"questions": 0, "marks": 0.0, "rows": 0})

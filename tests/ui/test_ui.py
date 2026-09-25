@@ -68,9 +68,14 @@ def main():
         check("the builder opens on what is still missing",
               "Ready to publish?" in d.page_source, True)
         drv.click_text(d, "Questions")
-        drv.wait_rows(d, 5)
-        check("exam builder shows the paper",
-              len(d.find_elements(By.CSS_SELECTOR, "tbody tr")) >= 5, True)
+        # This exam was built by adding questions straight to it rather than by
+        # a blueprint, so they appear as the ones no row asked for — and they
+        # still have to be visible, because they are still served.
+        drv.wait_text(d, "Not in a row", timeout=20)
+        check("questions added without a blueprint are still shown",
+              len(d.find_elements(By.XPATH, "//li[.//span[contains(@class,'font-mono')]]")) >= 5, True)
+        check("the blueprint is what the tab is for",
+              "Keep it fresh" in d.page_source, True)
         drv.shot(d, "ui-admin-exam-builder")
 
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")

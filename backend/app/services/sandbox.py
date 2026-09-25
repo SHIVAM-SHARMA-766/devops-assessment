@@ -192,6 +192,35 @@ def destroy(name: str) -> None:
         pass
 
 
+def wait_ready(name: str, timeout: float = 30.0) -> bool:
+    """Block until the container is actually serving a shell.
+
+    docker run returns when the container has started, not when it is usable:
+    the entrypoint still has to plant the flag and run the question's setup
+    script before it execs ttyd. Reporting "ready" at the earlier moment let a
+    candidate connect to a machine whose task had not been set up yet — which
+    only showed up once the UI stopped polling every two seconds.
+
+    ttyd is started last, so a port that accepts is a machine that is done.
+    """
+    client = get_client()
+    deadline = time.monotonic() + timeout
+    probe = ["bash", "-c", f"exec 3<>/dev/tcp/127.0.0.1/{TERMINAL_PORT}"]
+    while time.monotonic() < deadline:
+        try:
+            container = client.containers.get(name)
+            if container.status != "running":
+                container.reload()
+            if container.status == "running":
+                result = container.exec_run(probe, user="root")
+                if result.exit_code == 0:
+                    return True
+        except (NotFound, APIError):
+            return False
+        time.sleep(0.15)
+    return False
+
+
 def is_healthy(name: str) -> bool:
     try:
         return get_client().containers.get(name).status == "running"

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
 import { PageHeader, useCrumb } from "../components/Layout";
+import { ExamRows } from "./ExamRows";
 import { useLive } from "../lib/live";
 import { TYPES } from "./QuestionEditor";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Loading, Modal, Row, Stat, Table, Tabs, useConfirm } from "../components/ui";
@@ -276,7 +277,7 @@ export function ExamBuilder() {
         api.get<any>(`/admin/exams/${id}`),
         api.get<any[]>(`/admin/exams/${id}/questions`),
         api.get<any>(`/admin/exams/${id}/overview`),
-        api.get<any>(`/admin/exams/${id}/pool`).catch(() => null),
+        api.get<any>(`/admin/exams/${id}/rows`).catch(() => null),
       ]);
       setExam(e); setQuestions(q); setOverview(o); setPool(p);
     } catch (e: any) { setError(e.message); }
@@ -310,7 +311,7 @@ export function ExamBuilder() {
 
   const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
   const registered = overview?.summary?.registered ?? 0;
-  const blockers = poolBlockers(pool, questions.length);
+  const blockers = blueprintBlockers(pool);
 
   return (
     <>
@@ -341,8 +342,13 @@ export function ExamBuilder() {
         </>} />
 
       <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Questions on the exam" value={questions.length} icon="bank" />
-        <Stat label="Total marks" value={totalMarks} icon="check" />
+        {/* What a candidate sits, not what the bank behind it holds: a pooled
+            exam keeps more than it serves, and the larger number is the one
+            nobody is graded out of. */}
+        <Stat label="Questions per candidate"
+              value={pool?.shape?.question_count ?? questions.length} icon="bank"
+              hint={questions.length ? `${questions.length} on the exam` : undefined} />
+        <Stat label="Marks per candidate" value={pool?.shape?.marks ?? totalMarks} icon="check" />
         <Stat label="Registered" value={registered} icon="users"
               tone={registered ? "indigo" : "slate"} />
         <Stat label="Completed" value={overview?.summary?.completed ?? 0} icon="flag"
@@ -356,7 +362,6 @@ export function ExamBuilder() {
           { key: "overview", label: "Overview",
             badge: blockers.length > 0 ? "attention" : undefined },
           { key: "questions", label: "Questions", count: questions.length },
-          { key: "pool", label: "Question pool" },
           { key: "registration", label: "Registration",
             badge: exam.registration_open ? "open" : undefined },
           { key: "candidates", label: "Candidates", count: registered },
@@ -368,60 +373,8 @@ export function ExamBuilder() {
                    onGo={setTab} onPublish={publish} />
       )}
 
-      {tab === "questions" && (
-        <Card title="Questions on this exam"
-              subtitle="Order is used as-is unless shuffling is on."
-              actions={<>
-                <Button variant="secondary" size="sm"
-                        onClick={() => setAssigning(true)}>Assign manually</Button>
-                <Button size="sm" icon="plus" onClick={() => setPicker(true)}>Add from bank</Button>
-              </>}
-              padded={false}>
-          {questions.length === 0 ? (
-            <div className="p-5">
-              <EmptyState icon="bank" title="No questions on this exam"
-                          body="Add questions from the bank. An exam cannot be published while it is empty."
-                          action={<Button icon="plus" onClick={() => setPicker(true)}>Add from bank</Button>} />
-            </div>
-          ) : (
-            <Table head={<tr>
-                     <th className="th w-10">#</th><th className="th">Question</th>
-                     <th className="th">Type</th><th className="th">Tags</th>
-                     <th className="th">Level</th><th className="th">Marks</th>
-                     <th className="th sr-only">Remove</th></tr>}>
-              {questions.map((q, i) => (
-                <Row key={q.id}>
-                  <td className="td td-muted tabular-nums">{i + 1}</td>
-                  <td className="td">
-                    <span className="font-medium text-ink">{q.title}</span>
-                    <span className="ml-2 font-mono text-xs text-ink-faint">{q.code}</span>
-                  </td>
-                  <td className="td"><Badge tone={TYPE_TONE[q.type] ?? "slate"}>{q.type}</Badge></td>
-                  <td className="td">
-                    <div className="flex flex-wrap gap-1">
-                      {(q.tags ?? []).slice(0, 3).map((t: string) => (
-                        <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-ink-muted">{t}</span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="td capitalize td-muted">{q.difficulty}</td>
-                  <td className="td tabular-nums">{q.marks}</td>
-                  <td className="td text-right">
-                    <IconButton icon="trash" label="Remove from exam"
-                                className="hover:bg-danger-soft hover:text-danger"
-                                onClick={async () => {
-                                  await api.del(`/admin/exams/${id}/questions/${q.id}`);
-                                  toast.success("Removed"); load();
-                                }} />
-                  </td>
-                </Row>
-              ))}
-            </Table>
-          )}
-        </Card>
-      )}
+      {tab === "questions" && <ExamRows examId={id} onChanged={load} />}
 
-      {tab === "pool" && <PoolCard examId={id} onChanged={load} />}
       {tab === "registration" && <RegistrationCard exam={exam} onChanged={load} />}
       {tab === "candidates" && <CandidatesCard examId={id} />}
 
@@ -447,49 +400,24 @@ export function ExamBuilder() {
  * from the exam itself — there is no separate "readiness" state to drift out of
  * step with reality.
  */
-function poolBlockers(pool: any, questionCount: number): string[] {
+function blueprintBlockers(plan: any): string[] {
+  const rows = plan?.rows ?? [];
+  if (rows.length === 0) return ["This exam has no blueprint yet."];
   const out: string[] = [];
-  if (questionCount === 0) out.push("This exam has no questions on it yet.");
-  for (const row of pool?.types ?? []) {
-    if (row.served > row.available) {
-      out.push(`${TYPE_LABEL[row.type] ?? row.type}: serving ${row.served}, ` +
-               `exam holds ${row.available}.`);
+  for (const row of rows) {
+    if (row.picked < row.pick_count) {
+      out.push(`${row.type}: ${row.pick_count - row.picked} more to pick`);
     }
   }
   return out;
-}
-
-/**
- * What a candidate's paper is actually worth.
- *
- * Not the exam's total: a pooled exam holds more than it serves, so the paper
- * in front of one candidate is worth less than the bank behind it. When a
- * pooled type carries more than one mark value the total also differs between
- * candidates, and the range says so. `marks` from the API is the set of
- * distinct values for a type, not one entry per question.
- */
-function marksServed(pool: any): { lo: number; hi: number; varies: boolean } | null {
-  if (!pool?.types?.length) return null;
-  let lo = 0, hi = 0, varies = false;
-  for (const row of pool.types) {
-    const ms: number[] = row.marks ?? [];
-    if (!ms.length) continue;
-    const n = Math.min(row.served, row.available);
-    const min = Math.min(...ms), max = Math.max(...ms);
-    if (row.pooled && min !== max) varies = true;
-    lo += n * min;
-    hi += n * max;
-  }
-  return { lo, hi, varies: varies && hi !== lo };
 }
 
 function Readiness({ exam, questions, pool, blockers, onGo, onPublish }: {
   exam: any; questions: any[]; pool: any; blockers: string[];
   onGo: (tab: string) => void; onPublish: () => void;
 }) {
-  const served = (pool?.types ?? []).reduce(
-    (sum: number, r: any) => sum + Math.min(r.served, r.available), 0) || questions.length;
-  const marks = marksServed(pool);
+  const shape = pool?.shape;
+  const served = shape?.question_count ?? questions.length;
   const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
 
   const items: { ok: boolean | null; label: string; detail?: string; tab?: string; fix?: string }[] = [
@@ -508,12 +436,13 @@ function Readiness({ exam, questions, pool, blockers, onGo, onPublish }: {
     { ok: questions.length > 0, label: `${questions.length} question${questions.length === 1 ? "" : "s"} added`,
       detail: questions.length ? `${totalMarks} marks on the exam` : "An exam cannot be published empty.",
       tab: "questions" },
-    { ok: blockers.filter((b) => !b.startsWith("This exam has no")).length === 0,
-      label: pool?.types?.length
-        ? `Pool: each candidate is served ${served} of ${pool.total_available}`
-        : "Pool",
-      detail: blockers.find((b) => !b.startsWith("This exam has no")),
-      tab: "pool" },
+    { ok: blockers.length === 0,
+      label: shape?.row_count
+        ? `Blueprint: ${shape.row_count} row${shape.row_count === 1 ? "" : "s"}, ` +
+          `${served} question${served === 1 ? "" : "s"} per candidate`
+        : "Blueprint",
+      detail: blockers[0],
+      tab: "questions" },
     { ok: exam.registration_open ? true : null,
       label: exam.registration_open
         ? `Registration open · code ${exam.registration_code}`
@@ -570,9 +499,7 @@ function Readiness({ exam, questions, pool, blockers, onGo, onPublish }: {
           <dl className="mt-4 space-y-1.5 border-t border-line pt-3 text-sm">
             <div className="flex justify-between">
               <dt className="text-ink-muted">Marks</dt>
-              <dd className="tabular-nums text-ink">
-                {!marks ? totalMarks : marks.varies ? `${marks.lo}–${marks.hi}` : marks.lo}
-              </dd>
+              <dd className="tabular-nums text-ink">{shape?.marks ?? totalMarks}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-ink-muted">Duration</dt>
@@ -582,13 +509,6 @@ function Readiness({ exam, questions, pool, blockers, onGo, onPublish }: {
           {/* Pooling questions of different marks means two candidates sit
               papers worth different totals. Percentages still compare, but the
               person setting it up should know it is happening. */}
-          {marks?.varies && (
-            <p className="mt-3 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">
-              Totals range {marks.lo}–{marks.hi}: pooled questions carry different marks, so
-              candidates sit papers worth different amounts. Pass is a percentage, so it still
-              compares — but even marks are easier to defend.
-            </p>
-          )}
         </Card>
 
         {blockers.length > 0 && (
