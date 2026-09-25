@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_admin
@@ -12,6 +12,9 @@ from app.core.languages import catalogue, is_supported
 from app.db import get_db
 from app.models import (
     Difficulty,
+    Exam,
+    ExamQuestion,
+    ExamStatus,
     MSQScoring,
     Question,
     QuestionEnvironment,
@@ -128,6 +131,29 @@ def list_tags(db: Session = Depends(get_db), _: User = Depends(require_admin)):
             counts[tag] = counts.get(tag, 0) + 1
     return sorted(({"tag": t, "count": c} for t, c in counts.items()),
                   key=lambda r: (-r["count"], r["tag"]))
+
+
+@router.get("/questions/usage")
+def question_usage(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Which exams each question is on, and whether any of them is live.
+
+    Deleting a question removes it from every exam that uses it, so the bank
+    should be able to say what that means before anyone agrees to it — and a
+    question sitting in a live exam is one nobody should be editing at all.
+    """
+    rows = db.execute(
+        select(ExamQuestion.question_id, Exam.status, func.count())
+        .join(Exam, Exam.id == ExamQuestion.exam_id)
+        .group_by(ExamQuestion.question_id, Exam.status)
+    ).all()
+
+    out: dict[str, dict] = {}
+    for question_id, status_value, count in rows:
+        entry = out.setdefault(str(question_id), {"exams": 0, "live": False})
+        entry["exams"] += count
+        if status_value is ExamStatus.LIVE:
+            entry["live"] = True
+    return out
 
 
 @router.get("/questions", response_model=list[QuestionAdminOut])

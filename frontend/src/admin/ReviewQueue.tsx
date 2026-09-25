@@ -1,38 +1,96 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { PageHeader } from "../components/Layout";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal } from "../components/ui";
+import { Button, Card, EmptyState, ErrorState, Field, Icon, Loading, Modal } from "../components/ui";
 import { useToast } from "../lib/toast";
+
+interface Answer {
+  answer_id: number; attempt_id: number; given: string;
+  candidate: string; email: string; auto_score: number; max_score: number;
+}
+interface Group { key: string; given: string; answers: Answer[] }
+
+/** Identical answers are one decision, not many. */
+function groupAnswers(answers: Answer[]): Group[] {
+  const by = new Map<string, Group>();
+  for (const a of answers) {
+    const key = (a.given ?? "").trim().toLowerCase();
+    const existing = by.get(key);
+    if (existing) existing.answers.push(a);
+    else by.set(key, { key, given: (a.given ?? "").trim(), answers: [a] });
+  }
+  return [...by.values()].sort((x, y) => y.answers.length - x.answers.length);
+}
 
 /**
  * One question at a time, every candidate who answered it.
  *
  * Marking twenty answers to the same question in one pass is faster and far
  * more consistent than opening twenty attempts and judging the same wording
- * from scratch each time.
+ * from scratch each time. Identical answers collapse into one row, so a queue
+ * of thirty-eight is usually three decisions.
+ *
+ * Names are hidden by default. Knowing whose answer this is cannot make the
+ * judgement better and can easily make it worse.
  */
 export function ReviewQueue() {
   const { examId } = useParams();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
-  const [picked, setPicked] = useState<Record<number, number[]>>({});
-  const [bulk, setBulk] = useState<{ question: any; ids: number[] } | null>(null);
+  const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
+  const [applying, setApplying] = useState<any | null>(null);
+  const [blind, setBlind] = useState(true);
+  const [cursor, setCursor] = useState(0);
   const nav = useNavigate();
 
   const load = () => api.get<any>(`/admin/exams/${examId}/review-queue`)
-    .then((d) => { setData(d); setPicked({}); })
+    .then((d) => { setData(d); setDecisions({}); })
     .catch((e) => setError(e.message));
   useEffect(() => { load(); }, [examId]);
+
+  const questions = useMemo(() => (data?.questions ?? []).map((q: any) => ({
+    ...q, groups: groupAnswers(q.answers),
+  })), [data]);
+
+  // One flat list of every group on the page, so J/K walks the whole queue
+  // rather than stopping at the end of a question.
+  const flat: { q: any; g: Group }[] = useMemo(
+    () => questions.flatMap((q: any) => q.groups.map((g: Group) => ({ q, g }))), [questions]);
+
+  const decide = (qid: number, key: string, value: "accept" | "reject") =>
+    setDecisions((d) => {
+      const id = `${qid}:${key}`;
+      return d[id] === value ? omit(d, id) : { ...d, [id]: value };
+    });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+      if (applying) return;
+      if (e.key === "j") setCursor((c) => Math.min(flat.length - 1, c + 1));
+      else if (e.key === "k") setCursor((c) => Math.max(0, c - 1));
+      else if (e.key === "a" || e.key === "r") {
+        const here = flat[cursor];
+        if (here) decide(here.q.question_id, here.g.key, e.key === "a" ? "accept" : "reject");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [flat, cursor, applying]);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <Loading label="Loading the review queue" />;
 
-  const toggle = (qid: number, aid: number) => setPicked((p) => {
-    const current = p[qid] ?? [];
-    return { ...p, [qid]: current.includes(aid)
-      ? current.filter((x) => x !== aid) : [...current, aid] };
-  });
+  const pending = Object.entries(decisions);
+  const accepting = pending.filter(([, v]) => v === "accept");
+  const rejecting = pending.filter(([, v]) => v === "reject");
+
+  const answersFor = (only: "accept" | "reject") =>
+    questions.flatMap((q: any) => q.groups
+      .filter((g: Group) => decisions[`${q.question_id}:${g.key}`] === only)
+      .flatMap((g: Group) => g.answers.map((a) => a.answer_id)));
 
   return (
     <>
@@ -40,128 +98,181 @@ export function ReviewQueue() {
         title="Review queue"
         subtitle={`${data.exam.title} · ${data.pending} free-text answer${data.pending === 1 ? "" : "s"} awaiting a decision`}
         actions={<>
+          <Button variant="secondary" icon="eye" onClick={() => setBlind((v) => !v)}>
+            {blind ? "Show names" : "Hide names"}
+          </Button>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/results`)}>Results</Button>
           <Button variant="secondary" onClick={load}>Refresh</Button>
         </>} />
 
-      {data.questions.length === 0 ? (
+      {questions.length === 0 ? (
         <EmptyState title="Nothing to review"
                     body="Multiple choice, multi-select and programming answers are graded objectively and never queue. Only free-text answers that did not match appear here."
                     action={<Button onClick={() => nav(`/admin/exams/${examId}/results`)}>Go to results</Button>} />
       ) : (
-        <div className="space-y-5">
-          {data.questions.map((q: any) => {
-            const selected = picked[q.question_id] ?? [];
-            return (
-              <Card key={q.question_id} padded={false}
-                    title={q.title}
-                    subtitle={`${q.answers.length} answer${q.answers.length === 1 ? "" : "s"} to judge · ${q.max_score} marks`}
-                    actions={
-                      <Button size="sm" disabled={selected.length === 0}
-                              onClick={() => setBulk({ question: q, ids: selected })}>
-                        Mark {selected.length || ""} selected
-                      </Button>
-                    }>
-                <div className="border-b border-line bg-ok-soft/50 px-5 py-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ok">
-                    Accepted answers
-                  </p>
-                  <p className="mt-1 font-mono text-sm text-ok">
-                    {q.accepted.join("   ·   ") || "—"}
-                  </p>
-                </div>
+        <div className="space-y-5 pb-24">
+          {questions.map((q: any) => (
+            <Card key={q.question_id} padded={false} title={q.title}
+                  subtitle={`${q.answers.length} answer${q.answers.length === 1 ? "" : "s"} · ` +
+                            `${q.groups.length} distinct · ${q.max_score} marks`}>
+              <div className="border-b border-line bg-ok-soft/40 px-5 py-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ok">Accepted answers</p>
+                <p className="mt-0.5 font-mono text-sm text-ok">{q.accepted.join("   ·   ") || "—"}</p>
+              </div>
 
-                <div className="flex items-center gap-3 border-b border-line px-5 py-2">
-                  <label className="flex items-center gap-2 text-xs text-ink-muted">
-                    <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
-                           checked={selected.length === q.answers.length && q.answers.length > 0}
-                           onChange={(e) => setPicked((p) => ({
-                             ...p,
-                             [q.question_id]: e.target.checked
-                               ? q.answers.map((x: any) => x.answer_id) : [],
-                           }))} />
-                    Select all
-                  </label>
-                  <span className="text-xs text-ink-faint">
-                    Tick the answers that deserve the same decision, then apply it once.
-                  </span>
-                </div>
+              <table className="w-full">
+                <thead>
+                  <tr>
+                    <th className="th">Answer <span className="font-normal normal-case text-ink-faint">
+                      (identical answers grouped)</span></th>
+                    <th className="th w-20 text-right">Count</th>
+                    <th className="th w-40">Decision</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {q.groups.map((g: Group) => {
+                    const id = `${q.question_id}:${g.key}`;
+                    const here = flat[cursor];
+                    const focused = here && here.q.question_id === q.question_id && here.g.key === g.key;
+                    const choice = decisions[id];
+                    return (
+                      <tr key={g.key} className={focused ? "bg-hover" : undefined}>
+                        <td className="td">
+                          <p className="font-mono text-sm text-ink">{g.given || "—"}</p>
+                          {!blind && (
+                            <p className="mt-0.5 text-xs text-ink-muted">
+                              {g.answers.map((a) => a.candidate).join(", ")}
+                            </p>
+                          )}
+                        </td>
+                        <td className="td text-right tabular-nums text-ink-muted">{g.answers.length}</td>
+                        <td className="td">
+                          <div className="flex gap-1">
+                            <button onClick={() => decide(q.question_id, g.key, "accept")}
+                                    aria-pressed={choice === "accept"}
+                                    className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition
+                                                ${choice === "accept"
+                                                  ? "bg-ok text-ink-inverse"
+                                                  : "text-ink-muted hover:bg-hover hover:text-ok"}`}>
+                              <Icon name="check" className="h-3.5 w-3.5" />Accept
+                            </button>
+                            <button onClick={() => decide(q.question_id, g.key, "reject")}
+                                    aria-pressed={choice === "reject"}
+                                    className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition
+                                                ${choice === "reject"
+                                                  ? "bg-danger text-ink-inverse"
+                                                  : "text-ink-muted hover:bg-hover hover:text-danger"}`}>
+                              <Icon name="close" className="h-3.5 w-3.5" />Reject
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Card>
+          ))}
 
-                <ul className="divide-y divide-line">
-                  {q.answers.map((ans: any) => (
-                    <li key={ans.answer_id} className="flex items-center gap-3 px-5 py-3">
-                      <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-600"
-                             checked={selected.includes(ans.answer_id)}
-                             onChange={() => toggle(q.question_id, ans.answer_id)} />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-mono text-sm text-ink">{ans.given || "—"}</p>
-                        <p className="mt-0.5 text-xs text-ink-muted">
-                          {ans.candidate} · {ans.email}
-                        </p>
-                      </div>
-                      <Badge tone="red">{ans.auto_score} / {ans.max_score}</Badge>
-                      <Button variant="ghost" size="sm"
-                              onClick={() => nav(`/admin/attempts/${ans.attempt_id}`)}>
-                        Open attempt
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            );
-          })}
+          <p className="text-xs text-ink-faint">
+            Keys: <span className="kbd">A</span> accept · <span className="kbd">R</span> reject ·{" "}
+            <span className="kbd">J</span>/<span className="kbd">K</span> move
+          </p>
         </div>
       )}
 
-      {bulk && (
-        <BulkDialog question={bulk.question} ids={bulk.ids}
-                    onClose={() => setBulk(null)}
-                    onDone={() => { setBulk(null); load(); }} />
+      {/* The decision bar only exists once there is a decision to apply. */}
+      {pending.length > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 px-4 py-3
+                        backdrop-blur lg:pl-[252px]">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-3">
+            <p className="text-sm text-ink">
+              {accepting.length > 0 && <span className="text-ok">{countOf(questions, decisions, "accept")} to accept</span>}
+              {accepting.length > 0 && rejecting.length > 0 && " · "}
+              {rejecting.length > 0 && <span className="text-danger">{countOf(questions, decisions, "reject")} to reject</span>}
+            </p>
+            <div className="ml-auto flex gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setDecisions({})}>Clear</Button>
+              <Button size="sm" onClick={() => setApplying({
+                accept: answersFor("accept"), reject: answersFor("reject"),
+                maxScore: questions[0]?.max_score ?? 0,
+              })}>
+                Apply {countOf(questions, decisions, "accept") + countOf(questions, decisions, "reject")} decisions
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {applying && (
+        <ApplyDialog batch={applying} onClose={() => setApplying(null)}
+                     onDone={() => { setApplying(null); load(); }} />
       )}
     </>
   );
 }
 
-function BulkDialog({ question, ids, onClose, onDone }: {
-  question: any; ids: number[]; onClose: () => void; onDone: () => void;
+function omit<T extends object>(obj: T, key: string): T {
+  const { [key as keyof T]: _drop, ...rest } = obj;
+  return rest as T;
+}
+
+function countOf(questions: any[], decisions: Record<string, string>, only: string): number {
+  return questions.reduce((sum, q) => sum + q.groups
+    .filter((g: Group) => decisions[`${q.question_id}:${g.key}`] === only)
+    .reduce((n: number, g: Group) => n + g.answers.length, 0), 0);
+}
+
+function ApplyDialog({ batch, onClose, onDone }: {
+  batch: { accept: number[]; reject: number[]; maxScore: number };
+  onClose: () => void; onDone: () => void;
 }) {
-  const [score, setScore] = useState(String(question.max_score));
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const toast = useToast();
+  const total = batch.accept.length + batch.reject.length;
 
   const apply = async () => {
     if (!comment.trim()) { setError("A reason is required — this is an audit record."); return; }
     setBusy(true); setError("");
     try {
-      const params = new URLSearchParams({
-        updated_score: String(Number(score)), comment: comment.trim(),
-      });
-      const r = await api.post<{ updated: number }>(`/admin/answers/bulk-review?${params}`, ids);
-      toast.success(`Updated ${r.updated} answer${r.updated === 1 ? "" : "s"}`);
+      let updated = 0;
+      for (const [ids, score] of [[batch.accept, batch.maxScore], [batch.reject, 0]] as const) {
+        if (!ids.length) continue;
+        const params = new URLSearchParams({
+          updated_score: String(score), comment: comment.trim(),
+        });
+        const r = await api.post<{ updated: number }>(`/admin/answers/bulk-review?${params}`, ids);
+        updated += r.updated;
+      }
+      toast.success(`Updated ${updated} answer${updated === 1 ? "" : "s"}`);
       onDone();
     } catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
 
   return (
-    <Modal open onClose={onClose} title={`Mark ${ids.length} answer${ids.length === 1 ? "" : "s"}`}
+    <Modal open onClose={onClose} title={`Apply ${total} decision${total === 1 ? "" : "s"}`}
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
-                     <Button onClick={apply} loading={busy}>Apply to all {ids.length}</Button></>}>
+                     <Button onClick={apply} loading={busy}>Apply</Button></>}>
       <div className="space-y-4">
-        <div className="rounded-lg bg-raised p-3 text-sm">
-          <p className="font-medium text-ink">{question.title}</p>
-          <p className="mt-1 font-mono text-xs text-ok">
-            Accepted: {question.accepted.join(" · ")}
-          </p>
-        </div>
-        <Field label={`Score to give each (0 – ${question.max_score})`}>
-          <input className="input" type="number" min={0} max={question.max_score} step={0.5}
-                 value={score} onChange={(e) => setScore(e.target.value)} />
-        </Field>
+        <ul className="space-y-1 text-sm">
+          {batch.accept.length > 0 && (
+            <li className="flex items-center gap-2 text-ok">
+              <Icon name="check" className="h-4 w-4" />
+              {batch.accept.length} answer{batch.accept.length === 1 ? "" : "s"} to full marks
+            </li>
+          )}
+          {batch.reject.length > 0 && (
+            <li className="flex items-center gap-2 text-danger">
+              <Icon name="close" className="h-4 w-4" />
+              {batch.reject.length} answer{batch.reject.length === 1 ? "" : "s"} to zero
+            </li>
+          )}
+        </ul>
         <Field label="Reason" hint="Recorded against your name on every answer you change.">
-          <textarea className="input min-h-[80px]" value={comment}
+          <textarea className="input min-h-[80px]" value={comment} autoFocus
                     onChange={(e) => setComment(e.target.value)}
                     placeholder="e.g. Spelling slip; the intent is unambiguous." />
         </Field>
