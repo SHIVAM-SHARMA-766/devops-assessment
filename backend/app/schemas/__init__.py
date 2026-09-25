@@ -82,7 +82,6 @@ class TestCaseOut(ORMModel):
 class QuestionIn(BaseModel):
     code: str = Field(min_length=2, max_length=64)
     type: Literal["mcq", "msq", "short", "practical", "programming"]
-    module: str = Field(min_length=1, max_length=64)
     difficulty: Literal["easy", "medium", "hard"] = "easy"
     title: str = Field(min_length=3, max_length=255)
     body_md: str = ""
@@ -110,14 +109,21 @@ class QuestionIn(BaseModel):
     @field_validator("tags")
     @classmethod
     def clean_tags(cls, value: list[str]) -> list[str]:
-        return [t.strip().lower() for t in value if t and t.strip()]
+        # Normalised and de-duplicated, order kept: "Linux", "linux " and
+        # "LINUX" are one tag, not three that never match each other.
+        seen, out = set(), []
+        for raw in value:
+            tag = (raw or "").strip().lower()
+            if tag and tag not in seen:
+                seen.add(tag)
+                out.append(tag)
+        return out
 
 
 class QuestionAdminOut(ORMModel):
     id: int
     code: str
     type: str
-    module: str
     difficulty: str
     title: str
     body_md: str
@@ -170,6 +176,9 @@ class ExamIn(BaseModel):
     violation_warn_at: int = 1
     violation_flag_at: int = 3
     violation_autosubmit_at: int = 0
+    # {"mcq": 40} serves a random 40 of the multiple-choice questions on the
+    # exam to each candidate. A type left out serves all of them.
+    pool_counts: dict[str, int] = Field(default_factory=dict)
     registration_open: bool = False
     # Left blank on create, the server allocates a unique one.
     registration_code: str | None = None
@@ -194,6 +203,7 @@ class ExamOut(ORMModel):
     violation_warn_at: int
     violation_flag_at: int
     violation_autosubmit_at: int
+    pool_counts: dict
     registration_open: bool
     registration_code: str | None
     created_at: datetime

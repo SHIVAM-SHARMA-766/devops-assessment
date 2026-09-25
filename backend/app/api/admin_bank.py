@@ -65,7 +65,6 @@ def _validate(body: QuestionIn) -> None:
 def _apply(question: Question, body: QuestionIn) -> None:
     question.code = body.code.strip()
     question.type = QuestionType(body.type)
-    question.module = body.module.strip()
     question.difficulty = Difficulty(body.difficulty)
     question.title = body.title.strip()
     question.body_md = body.body_md
@@ -101,9 +100,24 @@ def _apply(question: Question, body: QuestionIn) -> None:
     ]
 
 
+@router.get("/tags")
+def list_tags(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Every tag in use, with how many questions carry it.
+
+    The bank has no fixed categories, so this is what the filters and the
+    tag suggestions are built from.
+    """
+    counts: dict[str, int] = {}
+    for (tags,) in db.execute(select(Question.tags)).all():
+        for tag in tags or []:
+            counts[tag] = counts.get(tag, 0) + 1
+    return sorted(({"tag": t, "count": c} for t, c in counts.items()),
+                  key=lambda r: (-r["count"], r["tag"]))
+
+
 @router.get("/questions", response_model=list[QuestionAdminOut])
 def list_questions(
-    module: str | None = None,
+    tag: str | None = None,
     type: str | None = None,
     difficulty: str | None = None,
     search: str | None = None,
@@ -114,8 +128,9 @@ def list_questions(
     stmt = select(Question).options(
         selectinload(Question.options), selectinload(Question.test_cases)
     )
-    if module:
-        stmt = stmt.where(Question.module == module)
+    if tag:
+        # JSON containment: the tag list holds this tag.
+        stmt = stmt.where(Question.tags.contains([tag.strip().lower()]))
     if type:
         stmt = stmt.where(Question.type == QuestionType(type))
     if difficulty:

@@ -153,7 +153,6 @@ class Question(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     type: Mapped[QuestionType] = mapped_column(Enum(QuestionType, native_enum=False), nullable=False, index=True)
-    module: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     difficulty: Mapped[Difficulty] = mapped_column(
         Enum(Difficulty, native_enum=False), default=Difficulty.EASY, nullable=False
     )
@@ -163,6 +162,9 @@ class Question(Base, TimestampMixin):
     hint: Mapped[str | None] = mapped_column(Text)
     marks: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     negative_marks: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    # Free-form tags instead of a fixed module list: a bank outgrows any
+    # enumeration an admin picks on day one, and a question is usually about
+    # more than one thing.
     tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     time_limit_seconds: Mapped[int | None] = mapped_column(Integer)
 
@@ -263,6 +265,12 @@ class Exam(Base, TimestampMixin):
     # can only ever identify one paper. Candidates type it at registration and
     # again at sign-in, which is what scopes their session to this exam.
     registration_code: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+
+    # How many questions of each type each candidate is served, e.g.
+    # {"mcq": 40}. A type absent here means "serve every one on the exam".
+    # This is what lets a 60-question bank produce a different 40-question
+    # paper for each candidate.
+    pool_counts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     require_fullscreen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     violation_warn_at: Mapped[int] = mapped_column(Integer, default=1, nullable=False)

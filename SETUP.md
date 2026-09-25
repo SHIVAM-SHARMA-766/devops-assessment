@@ -124,6 +124,9 @@ before they reached anyone.
 
 1. **Question bank → New question.** Pick the type first; the form then shows
    only the fields that type needs, with sensible defaults already filled in.
+   Tag each question — tags are how the bank is filtered and how you find things
+   later. The editor suggests tags already in use, which is what stops "k8s",
+   "kubernetes" and "Kubernetes" becoming three tags that never match.
    Question text is Markdown — use fenced code blocks for commands and output —
    and there is a live preview of what the candidate will see. Anything still
    missing is listed at the bottom and Save stays disabled until it is fixed, so
@@ -135,10 +138,18 @@ before they reached anyone.
 2. **Exams → New exam** → set duration, window, passing score and the violation
    policy.
 3. **Add from bank** to build the paper.
-4. **Publish** the exam.
-5. **Registration** → set a code and open it. The exam now appears on every
+4. **Question pool** — decide how many of each type each candidate is served. Put
+   sixty multiple-choice questions on the exam and serve forty, and no two
+   candidates sit the same paper. Serving fewer than the exam holds is the point;
+   serving more is refused, here and at publish.
+
+   If a pooled type has questions worth different marks, the card says so:
+   candidates would sit papers out of different totals. Scoring is a percentage
+   so it still compares, but keep pooled questions worth the same where you can.
+5. **Publish** the exam.
+6. **Registration** → set a code and open it. The exam now appears on every
    candidate's dashboard under "Open for registration".
-6. The exam page shows an **exam code**, allocated when the exam was created and
+7. The exam page shows an **exam code**, allocated when the exam was created and
    unique across every exam. Copy it and send it to your candidates with the link
    to `/register`.
 
@@ -148,13 +159,13 @@ before they reached anyone.
 
    The same exam page lists everyone who registered, whether they accepted the
    rules, whether they have started, their score once submitted, and any flags.
-7. **Close registration** once everyone is in.
-8. **Monitor** during the exam: who has started, progress, time left, flags.
-9. **Review queue** afterwards: only free-text answers that did not match appear
+8. **Close registration** once everyone is in.
+9. **Monitor** during the exam: who has started, progress, time left, flags.
+10. **Review queue** afterwards: only free-text answers that did not match appear
    there, grouped by question so one decision can be applied to every candidate
    who made the same slip. Multiple choice, multi-select and code are graded
    objectively and never queue.
-10. **Results**: filter, open any submission, override any score with a reason,
+11. **Results**: filter, open any submission, override any score with a reason,
     export CSV.
 
 ### What the candidate sees when they sign in

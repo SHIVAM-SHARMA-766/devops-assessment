@@ -97,8 +97,7 @@ def main():
 
     section("bash runtime")
     bash_q = a.post("/admin/questions", json={
-        "code": fx.unique("bash"), "type": "programming", "module": "Scripting",
-        "title": "Sum with bash", "language": "bash", "marks": 5,
+        "code": fx.unique("bash"), "type": "programming",         "title": "Sum with bash", "language": "bash", "marks": 5,
         "test_cases": [{"name": "sample", "stdin": "2 3\n", "expected_stdout": "5",
                         "is_hidden": False, "weight": 1}],
     }).json()["id"]

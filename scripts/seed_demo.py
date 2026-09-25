@@ -15,17 +15,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from client import Api  # noqa: E402
 
 QUESTIONS = [
-    dict(code="lin-01", type="mcq", module="Linux", difficulty="easy",
+    dict(code="lin-01", type="mcq", difficulty="easy",
          title="Current working directory", marks=2, negative_marks=0.5,
          body_md=("You have just opened a shell on an unfamiliar server and you are "
                   "not sure where you are in the filesystem.\n\n"
                   "**Which command prints the directory you are currently in?**\n\n"
                   "```\n$ ???\n/home/deploy/releases/2026-09\n```"),
          hint="It is three letters and stands for *print working directory*.",
-         tags=["linux", "commands"],
+         tags=["linux", "commands", "cli"],
          options=[{"text": "ls"}, {"text": "pwd", "is_correct": True},
                   {"text": "cd"}, {"text": "whoami"}]),
-    dict(code="lin-02", type="msq", module="Linux", difficulty="medium",
+    dict(code="lin-02", type="msq", difficulty="medium",
          title="Permission classes", marks=3, msq_scoring="partial",
          body_md=("Linux file permissions are expressed for three separate classes "
                   "of user.\n\n"
@@ -36,16 +36,16 @@ QUESTIONS = [
          tags=["linux", "permissions"],
          options=[{"text": "Owner", "is_correct": True}, {"text": "Group", "is_correct": True},
                   {"text": "Others", "is_correct": True}, {"text": "Root"}]),
-    dict(code="net-01", type="mcq", module="Networking", difficulty="easy",
+    dict(code="net-01", type="mcq", difficulty="easy",
          title="HTTPS port", marks=2,
          body_md=("A service is refusing connections and you are checking whether it "
                   "is listening on the expected port.\n\n"
                   "```\n$ ss -tlnp | grep nginx\nLISTEN 0 511 0.0.0.0:????\n```\n\n"
                   "**Which port does HTTPS use by default?**"),
-         tags=["networking", "ports"],
+         tags=["networking", "ports", "http"],
          options=[{"text": "80"}, {"text": "22"}, {"text": "443", "is_correct": True},
                   {"text": "8080"}]),
-    dict(code="net-02", type="mcq", module="Networking", difficulty="medium",
+    dict(code="net-02", type="mcq", difficulty="medium",
          title="Transport protocols", marks=2,
          body_md=("You are choosing a transport protocol for a service that must not "
                   "lose or reorder messages.\n\n"
@@ -53,34 +53,34 @@ QUESTIONS = [
          tags=["networking", "tcp"],
          options=[{"text": "UDP"}, {"text": "TCP", "is_correct": True},
                   {"text": "ICMP"}, {"text": "ARP"}]),
-    dict(code="git-01", type="short", module="Git", difficulty="easy",
+    dict(code="git-01", type="short", difficulty="easy",
          title="Create and switch branch", marks=2,
          body_md=("You are on `main` and want to start work on a fix, on a new branch "
                   "called `hotfix/login`, without running two separate commands.\n\n"
                   "**Type the git command that creates the branch and switches to it.**\n\n"
                   "Write only the command and its flag, not the branch name."),
          hint="There are two accepted answers: one uses `checkout`, the newer one uses `switch`.",
-         accepted_answers=["git checkout -b", "git switch -c"], tags=["git"]),
-    dict(code="dok-01", type="mcq", module="Docker", difficulty="easy",
+         accepted_answers=["git checkout -b", "git switch -c"], tags=["git", "branching"]),
+    dict(code="dok-01", type="mcq", difficulty="easy",
          title="Image versus container", marks=2,
          body_md=("```\n$ docker run -d --name web nginx:1.27\n```\n\n"
                   "**In the command above, what is the relationship between "
                   "`nginx:1.27` and `web`?**"),
-         tags=["docker"],
+         tags=["docker", "containers"],
          options=[{"text": "A container is a running instance of an image", "is_correct": True},
                   {"text": "An image is a running instance of a container"},
                   {"text": "They are the same thing"},
                   {"text": "An image can only run one container ever"}]),
-    dict(code="cld-01", type="mcq", module="Cloud", difficulty="easy",
+    dict(code="cld-01", type="mcq", difficulty="easy",
          title="Service models", marks=2,
          body_md=("Your team provisions virtual machines and is responsible for the "
                   "operating system, patching and everything above it. The provider is "
                   "responsible for the hardware and the hypervisor.\n\n"
                   "**EC2 is an example of which cloud service model?**"),
-         tags=["cloud", "aws"],
+         tags=["cloud", "aws", "iaas"],
          options=[{"text": "SaaS"}, {"text": "PaaS"},
                   {"text": "IaaS", "is_correct": True}, {"text": "FaaS"}]),
-    dict(code="sec-01", type="msq", module="Security", difficulty="medium",
+    dict(code="sec-01", type="msq", difficulty="medium",
          title="Handling secrets", marks=3, msq_scoring="partial",
          body_md=("A reviewer has asked how the service will receive its database "
                   "password in production.\n\n"
@@ -91,16 +91,16 @@ QUESTIONS = [
                   {"text": "Environment variables injected at deploy time", "is_correct": True},
                   {"text": "Committed to the repository"},
                   {"text": "Hardcoded in the Dockerfile"}]),
-    dict(code="cicd-01", type="mcq", module="CI/CD", difficulty="easy",
+    dict(code="cicd-01", type="mcq", difficulty="easy",
          title="Pipeline order", marks=2,
          body_md=("A pipeline runs on every push to `main`:\n\n"
                   "```yaml\njobs:\n  ???:\n    runs-on: ubuntu-latest\n"
                   "    steps:\n      - run: make\n```\n\n"
                   "**Which stage runs first in a typical CI pipeline?**"),
-         tags=["cicd"],
+         tags=["cicd", "pipelines"],
          options=[{"text": "Deploy"}, {"text": "Build", "is_correct": True},
                   {"text": "Release"}, {"text": "Rollback"}]),
-    dict(code="scr-01", type="programming", module="Scripting", difficulty="medium",
+    dict(code="scr-01", type="programming", difficulty="medium",
          title="Second largest number", marks=10, language="python",
          body_md=("Read an integer **N** on the first line, then **N** integers on "
                   "the next line.\n\n"
@@ -114,7 +114,7 @@ QUESTIONS = [
                   "submit. Hidden tests also run when you submit the exam."),
          hint="Put the values in a set first, then sort descending and take index 1.",
          starter_code="import sys\n\ndata = sys.stdin.read().split()\n",
-         tags=["python", "algorithms"],
+         tags=["python", "algorithms", "scripting"],
          test_cases=[
              # Two visible examples: enough for a candidate to check their own
              # work before submitting, without giving away the edge cases.
@@ -129,7 +129,7 @@ QUESTIONS = [
              dict(name="two values", stdin="2\n8 3\n", expected_stdout="3",
                   is_hidden=True, weight=1),
          ]),
-    dict(code="scr-03", type="programming", module="Scripting", difficulty="easy",
+    dict(code="scr-03", type="programming", difficulty="easy",
          title="Reverse the words", marks=8, language="javascript",
          body_md=("Read one line and print its words in **reverse order**, separated "
                   "by single spaces.\n\n"
@@ -139,7 +139,7 @@ QUESTIONS = [
                   "Use the examples on the right to check your solution before you submit."),
          hint="`readFileSync(0, 'utf8')` reads all of stdin in Node.",
          starter_code="const input = require('fs').readFileSync(0, 'utf8').trim();\n",
-         tags=["javascript"],
+         tags=["javascript", "scripting"],
          test_cases=[
              dict(name="Example 1", stdin="deploy the app now\n",
                   expected_stdout="now app the deploy", is_hidden=False, weight=1),
@@ -148,7 +148,7 @@ QUESTIONS = [
              dict(name="extra spaces", stdin="a   b  c\n", expected_stdout="c b a",
                   is_hidden=True, weight=1),
          ]),
-    dict(code="scr-04", type="programming", module="Scripting", difficulty="medium",
+    dict(code="scr-04", type="programming", difficulty="medium",
          title="Count distinct values", marks=8, language="java",
          body_md=("Read an integer **N**, then **N** integers.\n\n"
                   "Print how many **distinct** values there were.\n\n"
@@ -157,7 +157,7 @@ QUESTIONS = [
          starter_code=("import java.util.*;\n\npublic class Main {\n"
                        "    public static void main(String[] args) {\n"
                        "        Scanner sc = new Scanner(System.in);\n\n    }\n}\n"),
-         tags=["java"],
+         tags=["java", "scripting"],
          test_cases=[
              dict(name="Example 1", stdin="5\n1 2 2 3 3\n", expected_stdout="3",
                   is_hidden=False, weight=1),
@@ -166,7 +166,7 @@ QUESTIONS = [
              dict(name="all distinct", stdin="3\n5 9 -2\n", expected_stdout="3",
                   is_hidden=True, weight=1),
          ]),
-    dict(code="scr-02", type="programming", module="Scripting", difficulty="easy",
+    dict(code="scr-02", type="programming", difficulty="easy",
          title="Count matching lines", marks=6, language="bash",
          body_md=("Read lines from standard input and print **how many of them "
                   "contain the word `ERROR`**.\n\n"
@@ -178,7 +178,7 @@ QUESTIONS = [
                   "submit. Hidden tests also run when you submit the exam."),
          hint="`grep -c` counts matching lines and is happy reading from stdin.",
          starter_code="#!/bin/bash\n",
-         tags=["bash"],
+         tags=["bash", "scripting"],
          test_cases=[
              dict(name="Example 1", stdin="ok\nERROR disk\nfine\nERROR net\n",
                   expected_stdout="2", is_hidden=False, weight=1),
@@ -192,7 +192,7 @@ QUESTIONS = [
 ]
 
 PRACTICAL = dict(
-    code="prac-01", type="practical", module="Linux", difficulty="medium",
+    code="prac-01", type="practical", difficulty="medium",
     title="Find the production secret", marks=10, per_candidate_flag=True,
     body_md=("You have a shell on a Linux machine. It has **no internet access**.\n\n"
              "Somewhere on the filesystem a file contains the string "
@@ -273,6 +273,10 @@ def main() -> int:
                  json={"question_id": qid, "section_id": section, "position": position})
 
 
+    # Serve a subset of the written questions, so two candidates sitting side by
+    # side do not get the same paper.
+    api.put(f"/admin/exams/{exam_id}/pool", json={"mcq": 4, "msq": 1})
+
     api.post(f"/admin/exams/{exam_id}/status?status_value=live")
     api.post(f"/admin/exams/{exam_id}/registration?open=true")
     code = api.get(f"/admin/exams/{exam_id}").json()["registration_code"]
@@ -280,6 +284,8 @@ def main() -> int:
     print(f"\nSeeded exam #{exam_id} with {len(ids)} questions. Published, registration open.")
     print(f"  Admin      {args.admin_email}  (sign in on the Administrator tab)")
     print(f"  Exam code  {code}")
+    pool = api.get(f"/admin/exams/{exam_id}/pool").json()
+    print(f"  Paper      {pool['total_served']} questions drawn from {pool['total_available']}")
     print()
     print("  Candidates register themselves at:")
     print(f"    {args.base}/register   with the exam code above")

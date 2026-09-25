@@ -168,17 +168,19 @@ export function AdminDashboard() {
             <Button variant="secondary" onClick={() => nav("/admin/audit")}>Audit log</Button>
           </div>
         </Card>
-        <Card title="Question bank by module">
+        <Card title="Question bank by tag">
           {questions.length === 0 ? (
             <p className="text-sm text-slate-500">No questions yet.</p>
           ) : (
             <div className="flex flex-wrap gap-2">
               {Object.entries(
                 questions.reduce((acc: Record<string, number>, q) => {
-                  acc[q.module] = (acc[q.module] ?? 0) + 1; return acc;
+                  for (const t of q.tags ?? []) acc[t] = (acc[t] ?? 0) + 1;
+                  return acc;
                 }, {})
-              ).map(([module, count]) => (
-                <Badge key={module} tone="indigo">{module}: {count as number}</Badge>
+              ).sort((a, b) => (b[1] as number) - (a[1] as number)).slice(0, 12)
+               .map(([tag, count]) => (
+                <Badge key={tag} tone="indigo">{tag}: {count as number}</Badge>
               ))}
             </div>
           )}

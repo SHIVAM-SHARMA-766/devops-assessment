@@ -67,6 +67,8 @@ def main():
         drv.wait_text(d, "Basics", timeout=15)
         check("only the fields this type needs are shown",
               "Options" in d.page_source and "Test cases" not in d.page_source, True)
+        check("the bank is organised by tags, not a fixed module list",
+              "Tags" in d.page_source and "Module" not in d.page_source, True)
 
         code = fx.unique("ui-mcq")
         inputs = d.find_elements(By.CSS_SELECTOR, "[role=dialog] input.input")

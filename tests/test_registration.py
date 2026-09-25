@@ -81,8 +81,7 @@ def main():
 
     section("hints")
     hint_q = a.post("/admin/questions", json={
-        "code": fx.unique("hint"), "type": "short", "module": "Linux",
-        "title": "With a hint", "body_md": "Which command lists files?",
+        "code": fx.unique("hint"), "type": "short",         "title": "With a hint", "body_md": "Which command lists files?",
         "marks": 2, "accepted_answers": ["ls"], "hint": "Two letters, starts with l.",
     }).json()["id"]
     hint_exam = fx.make_exam(a, [hint_q])

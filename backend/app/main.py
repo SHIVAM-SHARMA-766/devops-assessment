@@ -45,6 +45,11 @@ COLUMN_PATCHES = [
     "ALTER TABLE exam_candidates ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_exams_registration_code "
     "ON exams (registration_code)",
+    # module is replaced by tags. The column is left in place and made
+    # nullable rather than dropped, so an existing deployment keeps its data
+    # while the application stops writing to it.
+    "ALTER TABLE questions ALTER COLUMN module DROP NOT NULL",
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS pool_counts JSONB NOT NULL DEFAULT '{}'::jsonb",
 ]
 
 

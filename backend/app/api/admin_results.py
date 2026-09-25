@@ -197,7 +197,7 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
                     "answer_id": a.id, "question_id": a.question_id,
                     "position": positions.get(a.question_id, 999),
                     "title": a.question.title, "type": a.question.type.value,
-                    "module": a.question.module,
+                    "tags": a.question.tags,
                     "given": given_for(a), "expected": expected_for(a.question),
                     "auto_score": a.auto_score, "final_score": a.final_score,
                     "max_score": a.max_score, "is_correct": a.is_correct,
@@ -297,7 +297,7 @@ def review_queue(exam_id: int, db: Session = Depends(get_db), _: User = Depends(
         bucket = grouped.setdefault(answer.question_id, {
             "question_id": answer.question_id,
             "title": answer.question.title,
-            "module": answer.question.module,
+            "tags": answer.question.tags,
             "max_score": answer.max_score,
             "accepted": answer.question.accepted_answers or [],
             "answers": [],

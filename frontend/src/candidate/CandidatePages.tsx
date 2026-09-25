@@ -252,14 +252,14 @@ function ResultBreakdown({ data }: { data: any }) {
         <Stat label="Outcome" value={data.passed ? "Passed" : "Not passed"}
               tone={data.passed ? "green" : "red"} />
       </div>
-      <Card title="By module">
+      <Card title="By question type">
         <div className="space-y-4">
           {(data.sections ?? []).map((s: any) => {
             const pct = s.max_score ? (s.score / s.max_score) * 100 : 0;
             return (
               <div key={s.module}>
                 <div className="mb-1.5 flex items-center justify-between text-sm">
-                  <span className="font-medium text-slate-700">{s.module}</span>
+                  <span className="font-medium capitalize text-slate-700">{s.module}</span>
                   <span className="tabular-nums text-slate-500">{s.score} / {s.max_score}</span>
                 </div>
                 <ProgressBar value={pct} tone={pct >= 50 ? "emerald" : "amber"} />

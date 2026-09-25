@@ -11,7 +11,7 @@ import { Markdown } from "../components/Markdown";
 
 interface Question {
   position: number; state: string; question_id: number; type: string;
-  module: string; difficulty: string; title: string; body_md: string;
+  tags?: string[]; difficulty: string; title: string; body_md: string;
   marks: number; negative_marks: number; section: string | null;
   answer: Record<string, any>;
   has_hint?: boolean;
@@ -282,7 +282,8 @@ export function ExamRunner() {
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold text-slate-900">Question {current.position}</span>
             <Badge tone="amber">Part B · Practical</Badge>
-            <Badge tone="slate">{current.module}</Badge>
+            {(current.tags ?? []).slice(0, 2).map((t: string) => (
+              <Badge key={t} tone="slate">{t}</Badge>))}
             <div className="ml-auto flex gap-2">
               <Button variant="secondary" size="sm" onClick={toggleMark}>
                 {current.state.includes("marked") ? "Unmark" : "Mark for review"}
@@ -323,10 +324,10 @@ export function ExamRunner() {
                     all of which are already badged. Only show a section name
                     that actually adds information. */}
                 {current.section &&
-                  current.section !== current.module &&
                   current.section.toLowerCase() !== (current.group ?? "") &&
                   <Badge tone="blue">{current.section}</Badge>}
-                <Badge tone="slate">{current.module}</Badge>
+                {(current.tags ?? []).slice(0, 3).map((t: string) => (
+                  <Badge key={t} tone="slate">{t}</Badge>))}
                 <Badge tone="indigo">{current.marks} mark{current.marks === 1 ? "" : "s"}</Badge>
                 {current.negative_marks > 0 && <Badge tone="red">−{current.negative_marks} if wrong</Badge>}
               </div>

@@ -89,11 +89,34 @@ def is_expired(attempt: ExamAttempt, at: datetime | None = None) -> bool:
     return remaining_seconds(attempt, at) <= 0
 
 
-def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
-    """Freeze this candidate's question order and option order.
+def pool_shortfall(db: Session, exam: Exam) -> dict[str, tuple[int, int]]:
+    """Types where the exam holds fewer questions than it promises to serve.
 
-    Frozen on purpose: if the order were computed per request, a refresh would
-    reshuffle the paper under the candidate mid-exam.
+    Returns {type: (available, required)} for each shortfall, so the caller can
+    say exactly what is missing rather than "invalid configuration".
+    """
+    links = db.scalars(
+        select(ExamQuestion).where(ExamQuestion.exam_id == exam.id)
+        .options(selectinload(ExamQuestion.question))
+    ).all()
+
+    available: dict[str, int] = {}
+    for link in links:
+        key = link.question.type.value
+        available[key] = available.get(key, 0) + 1
+
+    return {
+        qtype: (available.get(qtype, 0), int(count))
+        for qtype, count in (exam.pool_counts or {}).items()
+        if int(count) > 0 and available.get(qtype, 0) < int(count)
+    }
+
+
+def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
+    """Freeze this candidate's questions, their order, and their option order.
+
+    Frozen on purpose: computing any of it per request would reshuffle the paper
+    under a candidate who refreshes, and re-draw a different sample besides.
     """
     links = db.scalars(
         select(ExamQuestion)
@@ -103,6 +126,27 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
     ).all()
 
     rng = random.Random(f"{attempt.id}:{exam.id}")
+
+    # Draw the pool first. An exam can hold sixty multiple-choice questions and
+    # serve forty of them, different forty per candidate, so that two people
+    # sitting side by side are not answering the same paper.
+    pool_counts = exam.pool_counts or {}
+    if pool_counts:
+        by_type: dict[str, list[ExamQuestion]] = {}
+        for link in links:
+            by_type.setdefault(link.question.type.value, []).append(link)
+
+        drawn: list[ExamQuestion] = []
+        for qtype, bucket in by_type.items():
+            take = int(pool_counts.get(qtype, 0))
+            if take and take < len(bucket):
+                # Sorted first so the draw depends only on the seed, not on the
+                # order the database happened to return rows in.
+                bucket = sorted(bucket, key=lambda l: l.id)
+                drawn.extend(rng.sample(bucket, take))
+            else:
+                drawn.extend(bucket)
+        links = drawn
 
     # Bucket by (group, section) so shuffling can never pull a practical
     # question into the middle of the theory paper.

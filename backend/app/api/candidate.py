@@ -66,7 +66,7 @@ def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: Can
         "state": item.state.value,
         "question_id": question.id,
         "type": question.type.value,
-        "module": question.module,
+        "tags": question.tags,
         "difficulty": question.difficulty.value,
         "title": question.title,
         "body_md": question.body_md,
@@ -470,9 +470,12 @@ def my_result(attempt_id: int, db: Session = Depends(get_db), user: User = Depen
         .options(selectinload(CandidateAnswer.question))
     ).all()
 
+    # Grouped by question type rather than by tag: a question carries several
+    # tags, so a tag breakdown would count the same marks more than once and
+    # the parts would not sum to the whole.
     sections: dict[str, dict] = {}
     for row in rows:
-        key = row.question.module
+        key = row.question.type.value
         bucket = sections.setdefault(key, {"module": key, "score": 0.0, "max_score": 0.0})
         bucket["score"] += row.final_score
         bucket["max_score"] += row.max_score

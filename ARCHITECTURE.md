@@ -192,6 +192,31 @@ re-deciding the same wording twenty times. `bulk-review` applies one decision to
 a selection and writes a separate `ManualReview` row per answer, so the audit
 trail stays per answer even when the decision was made once.
 
+## 5. Question pools
+
+`Exam.pool_counts` maps a question type to how many of that type each candidate
+is served, e.g. `{"mcq": 40}`. A type absent from the map serves every question of
+that type on the exam.
+
+`build_paper` draws the sample before ordering, using the same
+`Random(attempt:exam)` seed as the shuffle, so the draw is stable for a candidate
+across reloads and different between candidates. The bucket is sorted by id
+before sampling, so the draw depends only on the seed and not on whatever order
+Postgres returned the rows in — otherwise the same seed could produce different
+papers on different runs.
+
+`pool_shortfall` is checked twice: when the pool is set, and again at publish.
+Once would be enough if questions could not be removed afterwards, but they can,
+so an exam that was valid when configured can stop being valid later.
+
+The saved pool omits types that serve everything. Writing "serve all" as an
+explicit number would silently become a cap the moment someone adds another
+question to the exam.
+
+A pool drawn from questions worth different marks means candidates sit papers out
+of different totals. Scoring is a percentage of each candidate's own maximum, so
+results still compare, but the admin is told rather than left to find out.
+
 ## 5a. Paper ordering
 
 `build_paper` buckets questions by `(group, section position, section)` where
@@ -270,7 +295,22 @@ limited per candidate, and records both successes and rejections in the audit lo
 
 Closing registration stops new enrolments but never removes existing ones.
 
-## 6b. Question content
+## 6b. Tags rather than modules
+
+Questions carry free-form tags. A fixed module list is a guess about a taxonomy
+made before the bank exists, and it is always wrong by the second exam; it also
+forces a question about, say, Git inside a CI pipeline into one box.
+
+Tags are lowercased, trimmed and de-duplicated on save, and `/admin/tags` returns
+every tag with a count so the editor can suggest what already exists. That
+suggestion is the part that matters: without it, free-form tagging produces
+near-duplicates that never match each other in a filter.
+
+The candidate result breakdown groups by question type rather than by tag,
+because a question carries several tags and a tag breakdown would count the same
+marks more than once — the parts would not sum to the whole.
+
+## 6c. Question content
 
 Question bodies are Markdown, rendered by a small purpose-written renderer
 (`components/Markdown.tsx`) that escapes all input first and then supports only

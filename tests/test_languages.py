@@ -42,7 +42,7 @@ def main():
         section(language)
         qid = a.post("/admin/questions", json={
             "code": fx.unique(f"lang-{language}"), "type": "programming",
-            "module": "Scripting", "title": f"Add two numbers ({language})",
+            "title": f"Add two numbers ({language})",
             "body_md": "Read two integers and print their sum.",
             "marks": 10, "language": language, "time_limit_seconds": 15,
             "test_cases": [
@@ -103,7 +103,7 @@ def main():
     for language, code in hostile.items():
         qid = a.post("/admin/questions", json={
             "code": fx.unique(f"host-{language}"), "type": "programming",
-            "module": "Security", "title": f"probe {language}", "marks": 1,
+            "title": f"probe {language}", "marks": 1,
             "language": language, "time_limit_seconds": 15,
             "test_cases": [{"name": "probe", "stdin": "", "expected_stdout": "x",
                             "is_hidden": False, "weight": 1}],

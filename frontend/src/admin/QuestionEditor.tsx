@@ -2,10 +2,8 @@ import { useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { Badge, Button, Field, Modal } from "../components/ui";
 import { Markdown } from "../components/Markdown";
+import { TagInput } from "../components/TagInput";
 import { useToast } from "../lib/toast";
-
-export const MODULES = ["Linux", "Networking", "Git", "Scripting", "CI/CD",
-                        "Docker", "Cloud", "Security"];
 
 export const LANGUAGES = [
   { value: "python", label: "Python 3" },
@@ -43,7 +41,7 @@ export const TYPES = [
 ];
 
 export const BLANK = {
-  code: "", type: "", module: "Linux", difficulty: "easy", title: "", body_md: "", hint: "",
+  code: "", type: "", difficulty: "easy", title: "", body_md: "", hint: "",
   marks: 2, negative_marks: 0, tags: [] as string[], accepted_answers: [] as string[],
   case_sensitive: false, msq_scoring: "all_or_nothing", environment_id: null as number | null,
   per_candidate_flag: true, static_answer: null as string | null,
@@ -87,8 +85,9 @@ function problems(form: any): string[] {
   return out;
 }
 
-export function QuestionEditor({ question, envs, onClose, onSaved }: {
-  question: any; envs: any[]; onClose: () => void; onSaved: () => void;
+export function QuestionEditor({ question, envs, tags = [], onClose, onSaved }: {
+  question: any; envs: any[]; tags?: { tag: string; count: number }[];
+  onClose: () => void; onSaved: () => void;
 }) {
   const isNew = !question?.id;
   const [form, setForm] = useState<any>(() => ({
@@ -196,16 +195,10 @@ export function QuestionEditor({ question, envs, onClose, onSaved }: {
 
         {/* ------------------------------------------------- basics ------ */}
         <Section title="Basics">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Question code" hint="Unique, e.g. lin-mcq-01">
               <input className="input font-mono" value={form.code}
                      onChange={(e) => set({ code: e.target.value })} />
-            </Field>
-            <Field label="Module">
-              <select className="input" value={form.module}
-                      onChange={(e) => set({ module: e.target.value })}>
-                {MODULES.map((m) => <option key={m}>{m}</option>)}
-              </select>
             </Field>
             <Field label="Difficulty">
               <select className="input" value={form.difficulty}
@@ -216,6 +209,10 @@ export function QuestionEditor({ question, envs, onClose, onSaved }: {
               </select>
             </Field>
           </div>
+          <Field label="Tags"
+                 hint="How the bank is organised and filtered. Pick from what is already in use where you can.">
+            <TagInput value={form.tags} onChange={(t) => set({ tags: t })} suggestions={tags} />
+          </Field>
           <Field label="Title" hint="What the candidate sees on the question card.">
             <input className="input" value={form.title}
                    onChange={(e) => set({ title: e.target.value })}
@@ -434,9 +431,10 @@ export function QuestionEditor({ question, envs, onClose, onSaved }: {
               <input className="input" type="number" min={0} step={0.25} value={form.negative_marks}
                      onChange={(e) => set({ negative_marks: Number(e.target.value) })} />
             </Field>
-            <Field label="Tags" hint="Comma separated.">
-              <input className="input" value={form.tags.join(", ")}
-                     onChange={(e) => set({ tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} />
+            <Field label="Time limit" hint="Seconds, programming only.">
+              <input className="input" type="number" min={1} max={60} disabled={form.type !== "programming"}
+                     value={form.time_limit_seconds ?? 10}
+                     onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
             </Field>
           </div>
         </Section>

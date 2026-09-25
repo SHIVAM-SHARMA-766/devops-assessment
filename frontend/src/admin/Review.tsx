@@ -110,7 +110,8 @@ function AnswerRow({ ans, onReview, highlight }: {
             <span className="text-xs font-semibold text-slate-400">Q{ans.position}</span>
             <h3 className="text-sm font-semibold text-slate-900">{ans.title}</h3>
             <Badge tone="slate">{ans.type}</Badge>
-            <Badge tone="blue">{ans.module}</Badge>
+            {(ans.tags ?? []).slice(0, 3).map((t: string) => (
+              <Badge key={t} tone="blue">{t}</Badge>))}
             {ans.is_correct ? <Badge tone="green">correct</Badge> : <Badge tone="red">incorrect</Badge>}
             {ans.needs_review && <Badge tone="amber">needs review</Badge>}
             {ans.reviews.length > 0 && <Badge tone="indigo">reviewed</Badge>}

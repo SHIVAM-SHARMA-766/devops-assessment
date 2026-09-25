@@ -90,6 +90,18 @@ answered, how long it took, what happens next — and an optional feedback form.
 Marks exist only on the admin side unless an exam explicitly publishes them,
 which is off by default.
 
+**The bank is organised by tags, not by a fixed module list.** Any enumeration an
+admin picks on day one is outgrown, and a question is usually about more than one
+thing. Tags are normalised and de-duplicated on save, and the editor suggests the
+tags already in use — free-form tags are only useful if people converge on the
+same words, and a plain text box guarantees they will not.
+
+**An exam can hold more questions than it serves.** Put sixty multiple-choice
+questions on an exam, set the pool to forty, and each candidate is drawn a
+different random forty. The draw is seeded per attempt, so a refresh does not
+re-draw it. Promising more than the exam holds is refused when the pool is set and
+again at publish, naming the type and the gap.
+
 **Every exam gets a unique code when it is created.** The server allocates it, not
 an admin typing one — a person choosing codes eventually reuses last year's. It is
 unique across every exam, in the application and as a database constraint, and it
@@ -119,7 +131,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-436 checks across fourteen suites, run against the live stack:
+466 checks across fifteen suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -130,7 +142,8 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_review_queue` | 25 | only free-text answers queue; bulk decisions and audit |
 | `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
-| `test_registration` | 33 | opening registration, codes, enrolment, hints |
+| `test_registration` | 25 | codes, opening registration, the admin overview, hints |
+| `test_pooling` | 29 | drawing a random subset per candidate, and refusing to promise more than the exam holds |
 | `test_public_flow` | 41 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 10 | clock authority, window capping, auto-expiry |
 | `tests/ui/test_ui` | 40 | registration, the coding workspace and the whole exam, in a real Chromium |

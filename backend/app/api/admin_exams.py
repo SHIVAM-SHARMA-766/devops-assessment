@@ -12,9 +12,11 @@ from app.api.deps import client_ip, require_admin
 from app.core import audit
 from app.core.codes import unique_exam_code
 from app.core.security import hash_password
+from app.services.attempts import pool_shortfall
 from app.db import get_db
 from app.models import (
     AttemptStatus,
+    QuestionType,
     Exam,
     ExamAttempt,
     ExamCandidate,
@@ -125,8 +127,15 @@ def set_status(
     except ValueError:
         raise HTTPException(422, f"Unknown status '{status_value}'")
 
-    if new_status is ExamStatus.LIVE and not exam.exam_questions:
-        raise HTTPException(422, "Cannot publish an exam with no questions")
+    if new_status is ExamStatus.LIVE:
+        if not exam.exam_questions:
+            raise HTTPException(422, "Cannot publish an exam with no questions")
+        shortfall = pool_shortfall(db, exam)
+        if shortfall:
+            detail = "; ".join(
+                f"{qtype}: {need} to serve but only {have} on the exam"
+                for qtype, (have, need) in sorted(shortfall.items()))
+            raise HTTPException(422, f"Not enough questions for the pool — {detail}")
 
     exam.status = new_status
     db.commit()
@@ -149,6 +158,79 @@ def delete_exam(
 
 
 # ---------------------------------------------------------------- sections -- #
+@router.put("/exams/{exam_id}/pool")
+def set_pool(
+    exam_id: int, counts: dict[str, int], request: Request = None,
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """How many questions of each type each candidate is served.
+
+    Refused if the exam does not hold enough to draw from, because the
+    alternative is discovering it when the first candidate gets a short paper.
+    """
+    exam = _get_exam(db, exam_id)
+    cleaned = {k: int(v) for k, v in counts.items() if int(v) > 0}
+    for qtype in cleaned:
+        try:
+            QuestionType(qtype)
+        except ValueError:
+            raise HTTPException(422, f"Unknown question type '{qtype}'") from None
+
+    exam.pool_counts = cleaned
+    db.flush()
+    shortfall = pool_shortfall(db, exam)
+    if shortfall:
+        db.rollback()
+        detail = "; ".join(
+            f"you asked for {need} {qtype} question(s) but the exam has {have}"
+            for qtype, (have, need) in sorted(shortfall.items()))
+        raise HTTPException(422, detail)
+
+    db.commit()
+    db.refresh(exam)
+    audit.record(db, actor_id=admin.id, action="exam.pool", entity="exam",
+                 entity_id=exam.id, payload=cleaned,
+                 ip=client_ip(request) if request else None)
+    db.commit()
+    return {"pool_counts": exam.pool_counts}
+
+
+@router.get("/exams/{exam_id}/pool")
+def get_pool(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """What the exam holds per type, what it serves, and whether that adds up."""
+    exam = _get_exam(db, exam_id)
+    links = db.scalars(
+        select(ExamQuestion).where(ExamQuestion.exam_id == exam_id)
+        .options(selectinload(ExamQuestion.question))
+    ).all()
+
+    rows = []
+    for qtype in QuestionType:
+        bucket = [l for l in links if l.question.type is qtype]
+        if not bucket:
+            continue
+        served = int((exam.pool_counts or {}).get(qtype.value, 0)) or len(bucket)
+        marks = sorted({l.effective_marks for l in bucket})
+        rows.append({
+            "type": qtype.value,
+            "available": len(bucket),
+            "served": served,
+            "pooled": served < len(bucket),
+            # Drawing from questions worth different marks means two candidates
+            # sit papers out of different totals. Scoring is a percentage so it
+            # still compares, but the admin should know.
+            "uneven_marks": len(marks) > 1,
+            "marks": marks,
+        })
+
+    return {
+        "pool_counts": exam.pool_counts or {},
+        "types": rows,
+        "total_available": len(links),
+        "total_served": sum(r["served"] for r in rows),
+    }
+
+
 @router.get("/exams/{exam_id}/overview")
 def exam_overview(exam_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
     """Everything about one exam on one screen: the code to hand out, who has
@@ -264,7 +346,7 @@ def list_exam_questions(exam_id: int, db: Session = Depends(get_db), _: User = D
             "code": r.question.code,
             "title": r.question.title,
             "type": r.question.type.value,
-            "module": r.question.module,
+            "tags": r.question.tags,
             "difficulty": r.question.difficulty.value,
         }
         for r in rows

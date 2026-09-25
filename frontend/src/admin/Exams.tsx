@@ -254,7 +254,7 @@ export function ExamBuilder() {
         </>} />
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="card p-4"><p className="text-sm text-slate-500">Questions</p>
+        <div className="card p-4"><p className="text-sm text-slate-500">Questions on the exam</p>
           <p className="mt-1 text-2xl font-semibold">{questions.length}</p></div>
         <div className="card p-4"><p className="text-sm text-slate-500">Total marks</p>
           <p className="mt-1 text-2xl font-semibold">{totalMarks}</p></div>
@@ -269,14 +269,19 @@ export function ExamBuilder() {
             body="Add questions from the bank. An exam cannot be published while it is empty." /></div>
         ) : (
           <Table head={<tr><th className="th">#</th><th className="th">Question</th><th className="th">Type</th>
-                          <th className="th">Module</th><th className="th">Marks</th><th className="th sr-only">Remove</th></tr>}>
+                          <th className="th">Tags</th><th className="th">Marks</th><th className="th sr-only">Remove</th></tr>}>
             {questions.map((q, i) => (
               <tr key={q.id} className="hover:bg-slate-50">
                 <td className="td text-slate-400">{i + 1}</td>
                 <td className="td"><span className="font-medium">{q.title}</span>
                     <span className="ml-2 font-mono text-xs text-slate-400">{q.code}</span></td>
                 <td className="td"><Badge tone="slate">{q.type}</Badge></td>
-                <td className="td">{q.module}</td>
+                <td className="td">
+                  <div className="flex flex-wrap gap-1">
+                    {(q.tags ?? []).slice(0, 3).map((t: string) => (
+                      <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{t}</span>))}
+                  </div>
+                </td>
                 <td className="td tabular-nums">{q.marks}</td>
                 <td className="td text-right">
                   <Button variant="ghost" size="sm" className="text-rose-600"
@@ -290,6 +295,8 @@ export function ExamBuilder() {
           </Table>
         )}
       </Card>
+
+      <PoolCard examId={id} onChanged={load} />
 
       <RegistrationCard exam={exam} onChanged={load} />
 
@@ -310,6 +317,140 @@ export function ExamBuilder() {
       {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
                              onSaved={() => { setSettings(false); load(); }} />}
     </div>
+  );
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
+  practical: "Practical lab", programming: "Programming",
+};
+
+/**
+ * How many of each type each candidate is served.
+ *
+ * Put sixty multiple-choice questions on the exam and serve forty, and no two
+ * candidates sit the same paper. Serving more than the exam holds is refused
+ * here and again by the API, because the alternative is finding out when the
+ * first candidate gets a short paper.
+ */
+function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  const load = () => api.get<any>(`/admin/exams/${examId}/pool`).then((d) => {
+    setData(d);
+    const next: Record<string, string> = {};
+    for (const row of d.types) next[row.type] = String(row.served);
+    setCounts(next);
+  }).catch(() => setData(null));
+  useEffect(() => { load(); }, [examId]);
+
+  if (!data) return null;
+  if (data.types.length === 0) {
+    return (
+      <Card title="Question pool"
+            subtitle="Add questions to the exam first, then choose how many each candidate is served.">
+        <p className="text-sm text-slate-500">No questions on this exam yet.</p>
+      </Card>
+    );
+  }
+
+  const problems = data.types.filter((r: any) => {
+    const asked = Number(counts[r.type] ?? r.served);
+    return !Number.isFinite(asked) || asked < 1 || asked > r.available;
+  });
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      // Only types that serve fewer than they hold are sent. Sending "serve
+      // all" as an explicit number would silently become a cap the moment
+      // someone adds another question.
+      const payload: Record<string, number> = {};
+      for (const row of data.types) {
+        const asked = Number(counts[row.type] ?? row.served);
+        if (asked < row.available) payload[row.type] = asked;
+      }
+      await api.put(`/admin/exams/${examId}/pool`, payload);
+      toast.success("Question pool saved");
+      load(); onChanged();
+    } catch (e: any) { toast.error(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const totalServed = data.types.reduce(
+    (sum: number, r: any) => sum + Number(counts[r.type] ?? r.served), 0);
+
+  return (
+    <Card title="Question pool"
+          subtitle="Hold more than you serve, and every candidate gets a different paper."
+          actions={<Button size="sm" onClick={save} loading={busy}
+                           disabled={problems.length > 0}>Save pool</Button>}
+          padded={false}>
+      <div className="divide-y divide-slate-100">
+        {data.types.map((row: any) => {
+          const asked = Number(counts[row.type] ?? row.served);
+          const tooMany = asked > row.available;
+          const tooFew = asked < 1;
+          return (
+            <div key={row.type} className="flex flex-wrap items-center gap-4 px-5 py-4">
+              <div className="min-w-[180px] flex-1">
+                <p className="text-sm font-medium text-slate-900">{TYPE_LABEL[row.type] ?? row.type}</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {row.available} on this exam
+                  {row.uneven_marks && (
+                    <span className="ml-2 text-amber-700">
+                      · worth {row.marks.join(" / ")} marks — candidates would sit different totals
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-slate-500">Serve</label>
+                <input type="number" min={1} max={row.available}
+                       className={`input w-24 text-center tabular-nums ${
+                         tooMany || tooFew ? "border-rose-400 ring-2 ring-rose-100" : ""}`}
+                       value={counts[row.type] ?? ""}
+                       onChange={(e) => setCounts({ ...counts, [row.type]: e.target.value })} />
+                <span className="text-xs text-slate-400">of {row.available}</span>
+              </div>
+
+              <div className="w-32 text-right">
+                {tooMany ? (
+                  <Badge tone="red">need {asked - row.available} more</Badge>
+                ) : asked < row.available ? (
+                  <Badge tone="indigo">random {asked}</Badge>
+                ) : (
+                  <Badge tone="slate">all</Badge>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="border-t border-slate-200 bg-slate-50 px-5 py-3 text-sm">
+        {problems.length > 0 ? (
+          <p className="text-rose-700">
+            {problems.map((r: any) => {
+              const asked = Number(counts[r.type] ?? r.served);
+              return asked > r.available
+                ? `Add at least ${asked - r.available} more ${TYPE_LABEL[r.type]?.toLowerCase()} question(s), or serve fewer.`
+                : `Serve at least one ${TYPE_LABEL[r.type]?.toLowerCase()} question.`;
+            }).join(" ")}
+          </p>
+        ) : (
+          <p className="text-slate-600">
+            Each candidate sits <strong>{totalServed}</strong> question
+            {totalServed === 1 ? "" : "s"} drawn from <strong>{data.total_available}</strong> on
+            this exam.
+          </p>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -519,7 +660,9 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
                      onChange={(e) => setPicked(e.target.checked ? [...picked, q.id] : picked.filter((x) => x !== q.id))} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{q.title}</p>
-                <p className="text-xs text-slate-500">{q.module} · {q.difficulty} · {q.marks} marks</p>
+                <p className="text-xs text-slate-500">
+                  {(q.tags ?? []).join(", ") || "untagged"} · {q.difficulty} · {q.marks} marks
+                </p>
               </div>
               <Badge tone="slate">{q.type}</Badge>
             </label>

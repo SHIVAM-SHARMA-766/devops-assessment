@@ -15,7 +15,7 @@ def make_questions(a: Api) -> dict:
     ids = {}
 
     r = a.post("/admin/questions", json={
-        "code": f"lin-mcq-{tag}", "type": "mcq", "module": "Linux", "difficulty": "easy",
+        "code": f"lin-mcq-{tag}", "type": "mcq", "difficulty": "easy",
         "title": "Current working directory",
         "body_md": "Which command displays the current working directory?",
         "marks": 2, "negative_marks": 0.5, "tags": ["linux", "commands"],
@@ -31,7 +31,7 @@ def make_questions(a: Api) -> dict:
     ids["mcq_options"] = {o["text"]: o["id"] for o in r.json()["options"]}
 
     r = a.post("/admin/questions", json={
-        "code": f"lin-msq-{tag}", "type": "msq", "module": "Linux", "difficulty": "medium",
+        "code": f"lin-msq-{tag}", "type": "msq", "difficulty": "medium",
         "title": "Permission classes", "body_md": "Which are valid Linux permission classes?",
         "marks": 3, "msq_scoring": "partial", "tags": ["linux", "permissions"],
         "options": [
@@ -46,7 +46,7 @@ def make_questions(a: Api) -> dict:
     ids["msq_options"] = {o["text"]: o["id"] for o in r.json()["options"]}
 
     r = a.post("/admin/questions", json={
-        "code": f"git-short-{tag}", "type": "short", "module": "Git", "difficulty": "easy",
+        "code": f"git-short-{tag}", "type": "short", "difficulty": "easy",
         "title": "New branch", "body_md": "Which git command creates and switches to a branch?",
         "marks": 2, "accepted_answers": ["git checkout -b", "git switch -c"],
         "tags": ["git"],
@@ -55,8 +55,7 @@ def make_questions(a: Api) -> dict:
     ids["short"] = r.json()["id"]
 
     r = a.post("/admin/questions", json={
-        "code": f"prog-{tag}", "type": "programming", "module": "Scripting",
-        "difficulty": "medium", "title": "Second largest",
+        "code": f"prog-{tag}", "type": "programming",         "difficulty": "medium", "title": "Second largest",
         "body_md": "Read N then N integers. Print the second largest.",
         "marks": 10, "language": "python",
         "starter_code": "n = int(input())\n",
@@ -85,7 +84,7 @@ def make_practical(a: Api) -> tuple[int, int]:
     env_id = r.json()["id"]
 
     r = a.post("/admin/questions", json={
-        "code": unique("prac"), "type": "practical", "module": "Linux", "difficulty": "medium",
+        "code": unique("prac"), "type": "practical", "difficulty": "medium",
         "title": "Find the production secret",
         "body_md": "Find the file containing `production-secret` and submit the flag inside it.",
         "marks": 10, "environment_id": env_id, "per_candidate_flag": True,

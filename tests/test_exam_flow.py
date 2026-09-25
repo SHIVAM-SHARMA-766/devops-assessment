@@ -15,20 +15,19 @@ def main():
     check("mcq, msq, short and programming questions created", len(ids) >= 4)
 
     bad = a.post("/admin/questions", json={
-        "code": fx.unique("bad"), "type": "mcq", "module": "Linux", "title": "No correct option",
+        "code": fx.unique("bad"), "type": "mcq", "title": "No correct option",
         "options": [{"text": "a"}, {"text": "b"}],
     })
     check("an MCQ with no correct option is rejected", bad.status_code, 422)
 
     bad = a.post("/admin/questions", json={
-        "code": fx.unique("bad2"), "type": "mcq", "module": "Linux", "title": "Two correct",
+        "code": fx.unique("bad2"), "type": "mcq", "title": "Two correct",
         "options": [{"text": "a", "is_correct": True}, {"text": "b", "is_correct": True}],
     })
     check("an MCQ with two correct options is rejected", bad.status_code, 422)
 
     bad = a.post("/admin/questions", json={
-        "code": fx.unique("bad3"), "type": "programming", "module": "Scripting",
-        "title": "No tests", "language": "python", "test_cases": [],
+        "code": fx.unique("bad3"), "type": "programming",         "title": "No tests", "language": "python", "test_cases": [],
     })
     check("a programming question with no test cases is rejected", bad.status_code, 422)
 
