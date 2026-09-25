@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.api import (admin_bank, admin_exams, admin_results, auth, candidate,
+from app.api import (admin_bank, admin_exams, admin_forms, admin_results, auth, candidate,
                      execution, public)
 from app.config import settings
 from app.core.security import decode_access_token, hash_password
@@ -63,6 +63,7 @@ COLUMN_PATCHES = [
     # Exam codes are matched case-insensitively by folding both sides to upper
     # case, which only works if what is stored is already folded.
     "ALTER TABLE exams ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS form_id INTEGER",
     "UPDATE exams SET registration_code = UPPER(registration_code) "
     "WHERE registration_code IS NOT NULL AND registration_code <> UPPER(registration_code)",
 ]
@@ -161,6 +162,7 @@ app.include_router(auth.router, prefix=API)
 app.include_router(public.router, prefix=API)
 app.include_router(admin_bank.router, prefix=API)
 app.include_router(admin_exams.router, prefix=API)
+app.include_router(admin_forms.router, prefix=API)
 app.include_router(admin_results.router, prefix=API)
 app.include_router(candidate.router, prefix=API)
 app.include_router(execution.router, prefix=API)

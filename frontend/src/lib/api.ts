@@ -53,6 +53,14 @@ export const api = {
   put: <T,>(p: string, b?: unknown) => request<T>("PUT", p, b),
   del: <T,>(p: string) => request<T>("DELETE", p),
   raw: (p: string) => fetch(`/api/v1${p}`, { credentials: "same-origin" }),
+  /** Multipart: the browser sets the boundary, so no Content-Type here. */
+  rawPost: (p: string, body: FormData) =>
+    fetch(`/api/v1${p}`, {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrf() },
+      credentials: "same-origin",
+      body,
+    }),
 };
 
 export interface User {

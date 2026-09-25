@@ -47,16 +47,19 @@ def main():
         drv.shot(d, "ui-admin-questions")
 
         # The question builder itself is covered in depth by test_admin_ui;
-        # here we only confirm it opens and closes from the bank.
+        # here we only confirm the bank navigates to it and back. Authoring is
+        # a page with an address, not a dialog over the page you came from.
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
-        check("the question builder opens",
-              len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 1)
-        drv.shot(d, "ui-admin-question-editor")
-        d.find_element(By.XPATH, "//div[@role='dialog']//button[contains(., 'Cancel')]").click()
-        time.sleep(0.8)
-        check("and closes again",
+        check("the question builder is a page of its own",
+              "/admin/questions/new" in d.current_url, True)
+        check("nothing opened on top of the bank",
               len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 0)
+        drv.shot(d, "ui-admin-question-editor")
+        drv.click_text(d, "Cancel")
+        time.sleep(0.8)
+        check("and it goes back to the bank",
+              d.current_url.rstrip("/").endswith("/admin/questions"), True)
 
         d.get(f"{drv.BASE}/admin/exams/{exam_id}")
         # The builder opens on Overview, which says what is left before

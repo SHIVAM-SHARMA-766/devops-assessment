@@ -65,6 +65,18 @@ class Difficulty(str, enum.Enum):
     ADVANCED = "advanced"
 
 
+class FieldType(str, enum.Enum):
+    TEXT = "text"
+    TEXTAREA = "textarea"
+    EMAIL = "email"
+    PHONE = "phone"
+    NUMBER = "number"
+    DATE = "date"
+    SELECT = "select"
+    CHECKBOX = "checkbox"
+    FILE = "file"
+
+
 class MSQScoring(str, enum.Enum):
     ALL_OR_NOTHING = "all_or_nothing"
     PARTIAL = "partial"
@@ -282,6 +294,13 @@ class Exam(Base, TimestampMixin):
     # penalising a guess and the other not is a property of the exam, not of
     # the question.
     negative_marking: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # The details this exam collects at registration, beyond name and email.
+    # Optional: an internal round needs nothing extra, a campus drive needs a
+    # roll number, a passing year and a CV. When it is set, registration is not
+    # complete until the form is.
+    form_id: Mapped[int | None] = mapped_column(
+        ForeignKey("registration_forms.id", ondelete="SET NULL"))
 
     require_fullscreen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     violation_warn_at: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -540,6 +559,92 @@ class ManualReview(Base):
 
     answer: Mapped[CandidateAnswer] = relationship(back_populates="reviews")
     reviewer: Mapped[User | None] = relationship()
+
+
+# --------------------------------------------------------------------------- #
+# registration forms
+# --------------------------------------------------------------------------- #
+class RegistrationForm(Base, TimestampMixin):
+    """A set of questions asked at registration, reusable across exams."""
+
+    __tablename__ = "registration_forms"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    fields: Mapped[list[FormField]] = relationship(
+        back_populates="form", cascade="all, delete-orphan", order_by="FormField.position"
+    )
+
+
+class FormField(Base):
+    __tablename__ = "form_fields"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    form_id: Mapped[int] = mapped_column(
+        ForeignKey("registration_forms.id", ondelete="CASCADE"), index=True)
+    # Stable across label edits: the answers are stored against this, so
+    # rewording a question does not orphan what people already answered.
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    help_text: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    type: Mapped[FieldType] = mapped_column(
+        Enum(FieldType, native_enum=False), default=FieldType.TEXT, nullable=False)
+    required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    options: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    form: Mapped[RegistrationForm] = relationship(back_populates="fields")
+
+    __table_args__ = (UniqueConstraint("form_id", "key", name="uq_form_field_key"),)
+
+
+class FormSubmission(Base, TimestampMixin):
+    """What one candidate answered, for one exam."""
+
+    __tablename__ = "form_submissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    form_id: Mapped[int | None] = mapped_column(
+        ForeignKey("registration_forms.id", ondelete="SET NULL"))
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # {field key: value}. A snapshot of the labels is kept alongside so a form
+    # edited after the fact cannot change what a submission appears to say.
+    values: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    schema_snapshot: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+
+    user: Mapped[User] = relationship()
+
+    __table_args__ = (UniqueConstraint("exam_id", "user_id", name="uq_form_submission"),)
+
+
+class UploadedFile(Base, TimestampMixin):
+    """A document a candidate attached: a CV, a marksheet, an ID.
+
+    Never served from the filesystem the application is on, never given back
+    its original name on disk, and only ever handed to an admin.
+    """
+
+    __tablename__ = "uploaded_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exam_id: Mapped[int | None] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    field_key: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    # What the candidate called it, shown to a reviewer but never used on disk.
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Opaque, generated here. A candidate does not get to choose a path.
+    stored_name: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    # Set once the registration it belongs to succeeds; anything left unclaimed
+    # is a half-finished form and gets swept.
+    claimed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class AuditLog(Base):

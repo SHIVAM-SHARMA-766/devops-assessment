@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
 import { Button, Field, IconButton, useTheme } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { useAuth } from "./AuthContext";
+import { FormFields, type FormFieldDef } from "../components/FormFields";
 
 function Shell({ title, subtitle, children, footer }: {
   title: string; subtitle: string; children: React.ReactNode; footer: React.ReactNode;
@@ -139,6 +140,24 @@ export function RegisterPage() {
   const [error, setError] = useState("");
   const [done, setDone] = useState<any>(null);
   const [copied, setCopied] = useState(false);
+  // The exam may ask for more than a name. Fetched as soon as the code looks
+  // complete, so the extra questions appear while they are still typing rather
+  // than after a failed submit.
+  const [extra, setExtra] = useState<{ name: string; description: string;
+                                       fields: FormFieldDef[] } | null>(null);
+  const [answers, setAnswers] = useState<Record<string, any>>({});
+
+  const code = form.exam_code.trim();
+  useEffect(() => {
+    if (code.length < 4) { setExtra(null); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      api.get<any>(`/public/exams/${encodeURIComponent(code)}/form`)
+        .then((r) => { if (!cancelled) setExtra(r.form); })
+        .catch(() => { if (!cancelled) setExtra(null); });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [code]);
 
   if (user && !done) return <Navigate to="/exams" replace />;
 
@@ -155,6 +174,7 @@ export function RegisterPage() {
         phone: form.phone.trim() || null,
         exam_code: form.exam_code.trim(),
         password: form.password,
+        form_values: answers,
       }));
     } catch (err: any) {
       setError(err.message || "Could not register");
@@ -187,6 +207,20 @@ export function RegisterPage() {
           <input className="input" value={form.phone}
                  onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         </Field>
+
+        {extra && extra.fields.length > 0 && (
+          <div className="rounded-xl border border-line bg-raised p-4">
+            <p className="text-sm font-semibold text-ink">{extra.name}</p>
+            {extra.description && (
+              <p className="mt-0.5 text-[13px] text-ink-muted">{extra.description}</p>
+            )}
+            <div className="mt-4">
+              <FormFields fields={extra.fields} values={answers} examCode={code}
+                          onChange={(key, value) =>
+                            setAnswers((a) => ({ ...a, [key]: value }))} />
+            </div>
+          </div>
+        )}
         <Field label="Choose a password" hint="At least 8 characters. You will need it to sign in.">
           <input className="input" type="password" required autoComplete="new-password"
                  value={form.password}

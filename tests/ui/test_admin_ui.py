@@ -13,8 +13,16 @@ ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@example.com")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "AdminPass12345")
 
 
-def dialog_button(d, text):
-    return d.find_element(By.XPATH, f"//div[@role='dialog']//button[contains(., '{text}')]")
+def page_button(d, text):
+    """Authoring is a page now, so buttons are scoped to it rather than a dialog.
+
+    The last match: the same actions sit in the header and in a bar that
+    follows the form down, and the one at the bottom is the one in view.
+    """
+    found = d.find_elements(By.XPATH, f"//main//button[contains(., '{text}')]")
+    if not found:
+        raise AssertionError(f"no button {text!r} on the page")
+    return found[-1]
 
 
 def main():
@@ -59,15 +67,19 @@ def main():
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
         check("it asks for the type first", "What kind of question" in d.page_source, True)
+        check("the builder has an address of its own",
+              "/admin/questions/new" in d.current_url, True)
+        check("nothing opened on top of the bank",
+              len(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), 0)
         check("every type is offered",
-              len(d.find_elements(By.CSS_SELECTOR, "[role=dialog] button")) >= 5, True)
+              len(d.find_elements(By.CSS_SELECTOR, "main button")) >= 5, True)
         check("each type explains itself",
               "One correct option" in d.page_source and
               "Code run against tests" in d.page_source, True)
         drv.shot(d, "admin-question-type")
 
         # --- a multiple choice question, made entirely through the UI ------
-        dialog_button(d, "Multiple choice").click()
+        page_button(d, "Multiple choice").click()
         drv.wait_text(d, "Basics", timeout=15)
         check("only the fields this type needs are shown",
               "Options" in d.page_source and "Test cases" not in d.page_source, True)
@@ -75,52 +87,53 @@ def main():
               "Tags" in d.page_source and "Module" not in d.page_source, True)
 
         code = fx.unique("ui-mcq")
-        inputs = d.find_elements(By.CSS_SELECTOR, "[role=dialog] input.input")
+        inputs = d.find_elements(By.CSS_SELECTOR, "main input.input")
         inputs[0].send_keys(code)                       # question code
-        d.find_elements(By.CSS_SELECTOR, "[role=dialog] input.input")[1].send_keys(
+        d.find_elements(By.CSS_SELECTOR, "main input.input")[1].send_keys(
             "Which command lists files?")               # title
-        d.find_element(By.CSS_SELECTOR, "[role=dialog] textarea").send_keys(
+        d.find_element(By.CSS_SELECTOR, "main textarea").send_keys(
             "Name the command that **lists** files in the current directory.")
 
-        opts = [e for e in d.find_elements(By.CSS_SELECTOR, "[role=dialog] input.input")
+        opts = [e for e in d.find_elements(By.CSS_SELECTOR, "main input.input")
                 if e.get_attribute("placeholder") and
                 e.get_attribute("placeholder").startswith("Option")]
         check("four option boxes are ready to fill", len(opts) >= 4, True)
         for box, text in zip(opts, ["ls", "pwd", "cd", "rm"]):
             box.send_keys(text)
 
-        drv.click_text(d, "Preview")
         time.sleep(0.8)
-        check("the author can preview the rendered question",
+        check("the author sees the question as the candidate will",
               "As the candidate sees it" in d.page_source, True)
+        check("the preview shows the options they just typed",
+              "pwd" in d.find_element(By.XPATH, "//main//aside").text, True)
         drv.shot(d, "admin-question-editor")
 
-        dialog_button(d, "Create question").click()
-        drv.wait_no_dialog(d)
+        page_button(d, "Create question").click()
+        drv.wait_text(d, "Question bank", timeout=20)
         drv.wait_rows(d, 1)
         check("the question is created", code in d.page_source, True)
 
         section("validation guides rather than fails")
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
-        dialog_button(d, "Short answer").click()
+        page_button(d, "Short answer").click()
         drv.wait_text(d, "Accepted answers", timeout=15)
         check("it lists what is still missing",
               "Before you can save" in d.page_source, True)
         check("saving is blocked until it is valid",
-              dialog_button(d, "Create question").get_attribute("disabled") is not None, True)
+              page_button(d, "Create question").get_attribute("disabled") is not None, True)
         check("short answers are called out as the reviewed type",
               "only type sent for human review" in d.page_source, True)
-        dialog_button(d, "Cancel").click()
-        drv.wait_no_dialog(d)
+        page_button(d, "Cancel").click()
+        drv.wait_text(d, "Question bank", timeout=20)
 
         section("programming questions are language-neutral by default")
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
-        dialog_button(d, "Programming").click()
+        page_button(d, "Programming").click()
         drv.wait_text(d, "Code and tests", timeout=15)
 
-        body = d.find_element(By.CSS_SELECTOR, "[role=dialog]").text
+        body = d.find_element(By.TAG_NAME, "main").text
         for expected in ("Python", "JavaScript", "Java", "Bash"):
             check(f"{expected} can be allowed", expected in body, True)
         check("every language is on by default",
@@ -131,14 +144,19 @@ def main():
               "Visible to candidate" in d.page_source, True)
 
         # Turning one off warns that it narrows who can answer.
-        d.find_element(By.XPATH, "//div[@role='dialog']//button[contains(., 'Bash')]").click()
+        # The allowed-language buttons carry a tick when on; the plain "Bash"
+        # further down is the starter-code tab, which is a different control.
+        bash = d.find_element(By.XPATH, "//main//button[contains(., '✓ Bash')]")
+        d.execute_script("arguments[0].scrollIntoView({block:'center'})", bash)
+        time.sleep(0.2)
+        bash.click()
         time.sleep(0.5)
         check("removing a language warns about who is excluded",
               "cannot answer this question" in
-              d.find_element(By.CSS_SELECTOR, "[role=dialog]").text, True)
+              d.find_element(By.TAG_NAME, "main").text, True)
         drv.shot(d, "admin-question-programming")
-        dialog_button(d, "Cancel").click()
-        drv.wait_no_dialog(d)
+        page_button(d, "Cancel").click()
+        drv.wait_text(d, "Question bank", timeout=20)
 
         section("review queue is scoped to free text")
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/review")
@@ -166,8 +184,8 @@ def main():
         drv.click_text(d, "Apply 1 decision")
         drv.wait_text(d, "Reason", timeout=15)
         check("a reason is demanded", "Reason" in d.page_source, True)
-        d.find_element(By.CSS_SELECTOR, "[role=dialog] textarea").send_keys("Spelling slip.")
-        dialog_button(d, "Apply").click()
+        d.find_element(By.CSS_SELECTOR, "main textarea").send_keys("Spelling slip.")
+        page_button(d, "Apply").click()
         time.sleep(3)
         check("the queue empties after the decision",
               "Nothing to review" in d.page_source, True)

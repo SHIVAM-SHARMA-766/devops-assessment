@@ -480,6 +480,17 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
             </ul>
           </div>
         )}
+
+        <div className="sticky bottom-0 -mx-1 flex items-center justify-end gap-2 border-t
+                        border-line bg-app/90 px-1 py-3 backdrop-blur">
+          {issues.length > 0 && (
+            <p className="mr-auto text-xs text-warn">{issues[0]}</p>
+          )}
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={save} loading={busy} disabled={issues.length > 0}>
+            {isNew ? "Create question" : "Save changes"}
+          </Button>
+        </div>
       </div>
 
       {/* The question as the candidate meets it, updating as it is written.

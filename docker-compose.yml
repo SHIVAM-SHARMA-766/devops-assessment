@@ -47,7 +47,12 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      UPLOAD_DIR: /srv/uploads
     ports: ["${API_PORT:-8001}:8000"]
+    # Candidate documents. Kept off the image so a rebuild does not take
+    # someone's CV with it, and never inside anything the web server serves.
+    volumes:
+      - uploads:/srv/uploads
     depends_on:
       db: {condition: service_healthy}
       cache: {condition: service_healthy}
@@ -83,6 +88,7 @@ services:
 volumes:
   db-data:
   cache-data:
+  uploads:
 
 networks:
   app-net:

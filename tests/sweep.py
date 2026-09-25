@@ -18,6 +18,7 @@ TABLES = [
     ("questions", "questions"),
     ("users", "users"),
     ("question_environments", "question_environments"),
+    ("registration_forms", "registration_forms"),
 ]
 
 _PSQL = ["docker", "compose", "exec", "-T", "db",
@@ -74,6 +75,7 @@ def sweep(before: dict[str, int] | None) -> None:
         f"DELETE FROM questions WHERE id > {before['questions']};"
         f"DELETE FROM question_environments WHERE id > {before['question_environments']};"
         f"DELETE FROM users WHERE id > {before['users']} AND role <> 'ADMIN';"
+        f"DELETE FROM registration_forms WHERE id > {before['registration_forms']};"
         "COMMIT;"
     )
 

@@ -28,7 +28,7 @@ export function Results() {
   };
   useEffect(() => { load(); }, [examId, filter.outcome, filter.flagged]);
   useLive(load, 15000);
-  useCrumb(data?.exam?.title);
+  useCrumb({ [examId!]: data?.exam?.title });
 
   const slug = (data?.exam?.title ?? `exam-${examId}`)
     .replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 40);

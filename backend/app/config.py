@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     run_timeout_seconds: int = 10
     run_max_output_bytes: int = 64_000
 
+    # Candidate documents: CVs, marksheets, ID. Outside the image, outside
+    # anything the web server serves, and only ever handed to an admin.
+    upload_dir: str = "/srv/uploads"
+    upload_max_mb: int = 8
+    upload_max_per_registration: int = 6
+
     # Brute force is an attack on an ACCOUNT, so the tight limit is per email.
     # The per-IP limit has to stay generous: 200 candidates sitting in one lab
     # share a single NAT address, and locking that out mid-exam would be an

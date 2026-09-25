@@ -48,7 +48,7 @@ export function ReviewQueue() {
     .then((d) => { setData(d); setDecisions({}); })
     .catch((e) => setError(e.message));
   useEffect(() => { load(); }, [examId]);
-  useCrumb(data?.exam?.title);
+  useCrumb({ [examId!]: data?.exam?.title });
 
   const questions = useMemo(() => (data?.questions ?? []).map((q: any) => ({
     ...q, groups: groupAnswers(q.answers),

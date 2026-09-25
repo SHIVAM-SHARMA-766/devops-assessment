@@ -15,6 +15,8 @@ import { ExamBuilder, ExamList } from "./admin/Exams";
 import { Monitor } from "./admin/Monitor";
 import { QuestionBank } from "./admin/QuestionBank";
 import { QuestionPage } from "./admin/QuestionPage";
+import { FormBuilder, FormList } from "./admin/Forms";
+import { CandidateDetail } from "./admin/CandidateDetail";
 import { AttemptReview } from "./admin/Review";
 import { ReviewQueue } from "./admin/ReviewQueue";
 import { CandidateHome, CandidateResult } from "./candidate/CandidatePages";
@@ -60,10 +62,15 @@ function App() {
         <Route path="/admin" element={<Guard role="admin"><AdminDashboard /></Guard>} />
         <Route path="/admin/exams" element={<Guard role="admin"><ExamList /></Guard>} />
         <Route path="/admin/exams/:examId" element={<Guard role="admin"><ExamBuilder /></Guard>} />
+        <Route path="/admin/exams/:examId/candidates/:userId"
+               element={<Guard role="admin"><CandidateDetail /></Guard>} />
         <Route path="/admin/exams/:examId/monitor" element={<Guard role="admin"><Monitor /></Guard>} />
         <Route path="/admin/exams/:examId/results" element={<Guard role="admin"><Results /></Guard>} />
         <Route path="/admin/exams/:examId/review" element={<Guard role="admin"><ReviewQueue /></Guard>} />
         <Route path="/admin/attempts/:attemptId" element={<Guard role="admin"><AttemptReview /></Guard>} />
+        <Route path="/admin/forms" element={<Guard role="admin"><FormList /></Guard>} />
+        <Route path="/admin/forms/new" element={<Guard role="admin"><FormBuilder /></Guard>} />
+        <Route path="/admin/forms/:formId" element={<Guard role="admin"><FormBuilder /></Guard>} />
         <Route path="/admin/questions" element={<Guard role="admin"><QuestionBank /></Guard>} />
         <Route path="/admin/questions/new" element={<Guard role="admin"><QuestionPage /></Guard>} />
         <Route path="/admin/questions/:questionId"

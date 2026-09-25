@@ -16,7 +16,7 @@ export function AttemptReview() {
   const load = () => api.get<any>(`/admin/attempts/${attemptId}`).then(setData)
     .catch((e) => setError(e.message));
   useEffect(() => { load(); }, [attemptId]);
-  useCrumb(data?.candidate?.name ?? data?.candidate?.email);
+  useCrumb({ [attemptId!]: data?.attempt?.candidate?.name });
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <Loading label="Loading submission" />;

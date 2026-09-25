@@ -32,6 +32,9 @@ class PublicRegisterIn(BaseModel):
     exam_code: str = Field(min_length=1, max_length=64)
     # Chosen by the candidate, not issued. Nothing to lose before exam day.
     password: str = Field(min_length=8, max_length=128)
+    # Answers to the exam's registration form, keyed by field key. A file field
+    # holds the id of an upload made just before this call.
+    form_values: dict[str, object] = Field(default_factory=dict)
 
 
 class UserOut(ORMModel):
@@ -161,6 +164,42 @@ class SectionOut(ORMModel):
     position: int
 
 
+class FormFieldIn(BaseModel):
+    key: str = ""
+    label: str
+    help_text: str = ""
+    type: str = "text"
+    required: bool = False
+    options: list[str] = Field(default_factory=list)
+
+
+class FormFieldOut(ORMModel):
+    id: int
+    key: str
+    label: str
+    help_text: str
+    type: str
+    required: bool
+    options: list
+    position: int
+
+
+class FormIn(BaseModel):
+    name: str
+    description: str = ""
+    is_active: bool = True
+    fields: list[FormFieldIn] = Field(default_factory=list)
+
+
+class FormOut(ORMModel):
+    id: int
+    name: str
+    description: str
+    is_active: bool
+    created_at: datetime
+    fields: list[FormFieldOut] = []
+
+
 class ExamIn(BaseModel):
     title: str = Field(min_length=3, max_length=255)
     description: str = ""
@@ -183,6 +222,8 @@ class ExamIn(BaseModel):
     # exam to each candidate. A type left out serves all of them.
     pool_counts: dict[str, int] = Field(default_factory=dict)
     registration_open: bool = False
+    # Optional extra details collected at registration.
+    form_id: int | None = None
     # Left blank on create, the server allocates a unique one.
     registration_code: str | None = None
 
@@ -209,6 +250,7 @@ class ExamOut(ORMModel):
     violation_autosubmit_at: int
     pool_counts: dict
     registration_open: bool
+    form_id: int | None
     registration_code: str | None
     created_at: datetime
     sections: list[SectionOut] = []

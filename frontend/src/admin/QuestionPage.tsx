@@ -43,7 +43,7 @@ export function QuestionPage() {
     api.get<any[]>("/admin/languages").then(setLanguages).catch(() => {});
   }, []);
 
-  useCrumb(isNew ? "New question" : question?.code);
+  useCrumb({ [questionId ?? ""]: question?.code });
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!question) return <Loading label="Loading the question" />;

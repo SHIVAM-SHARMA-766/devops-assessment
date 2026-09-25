@@ -9,6 +9,7 @@ const NAV = [
   { to: "/admin", label: "Dashboard", icon: "dashboard", end: true },
   { to: "/admin/exams", label: "Exams", icon: "exams" },
   { to: "/admin/questions", label: "Question bank", icon: "bank" },
+  { to: "/admin/forms", label: "Forms", icon: "form" },
   { to: "/admin/audit", label: "Audit log", icon: "audit" },
 ];
 
@@ -21,14 +22,27 @@ const NAV = [
  * were, and the way back was a guess. A page that loads a named object calls
  * useCrumb with its name, and the id segment is replaced by it.
  */
-const CrumbCtx = createContext<{ set: (v: string | null) => void }>({ set: () => {} });
+const CrumbCtx = createContext<{ set: (v: Record<string, string>) => void }>({ set: () => {} });
 
-export function useCrumb(label: string | null | undefined) {
+/**
+ * Name the ids in the current path.
+ *
+ * Keyed by the segment, because a path can hold more than one of them: a
+ * candidate lives at /admin/exams/12/candidates/34, and naming "the id" got
+ * both of those called the same thing.
+ */
+export function useCrumb(names: Record<string, string | null | undefined>) {
   const { set } = useContext(CrumbCtx);
+  const key = JSON.stringify(names);
   useEffect(() => {
-    set(label ?? null);
-    return () => set(null);
-  }, [label, set]);
+    const clean: Record<string, string> = {};
+    for (const [id, label] of Object.entries(names)) {
+      if (id && label) clean[String(id)] = label;
+    }
+    set(clean);
+    return () => set({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, set]);
 }
 
 export function Layout() {
@@ -36,7 +50,7 @@ export function Layout() {
   const nav = useNavigate();
   const { dark, toggle } = useTheme();
   const [open, setOpen] = useState(false);
-  const [named, setNamed] = useState<string | null>(null);
+  const [named, setNamed] = useState<Record<string, string>>({});
   const loc = useLocation();
   const isAdmin = user?.role === "admin";
 
@@ -177,12 +191,13 @@ interface Crumb { label: string; to: string }
 
 const LABELS: Record<string, string> = {
   admin: "Admin", exams: "Exams", questions: "Question bank",
-  audit: "Audit log", attempts: "Submission", monitor: "Monitor",
+  audit: "Audit log", attempts: "Submission", monitor: "Monitor", forms: "Forms",
+  candidates: "Candidates", new: "New",
   results: "Results", review: "Review queue",
 };
 
 /** Derived from the path, so no page has to remember to pass one. */
-function useCrumbs(pathname: string, named: string | null): Crumb[] {
+function useCrumbs(pathname: string, named: Record<string, string>): Crumb[] {
   return useMemo(() => {
     const parts = pathname.split("/").filter(Boolean);
     if (parts[0] !== "admin") return [];
@@ -193,7 +208,7 @@ function useCrumbs(pathname: string, named: string | null): Crumb[] {
       path += `/${part}`;
       // An id is a thing, not a place: it is named by whatever page loaded it.
       crumbs.push(/^\d+$/.test(part)
-        ? { label: named ?? "…", to: path }
+        ? { label: named[part] ?? "…", to: path }
         : { label: LABELS[part] ?? part, to: path });
     }
     return crumbs;

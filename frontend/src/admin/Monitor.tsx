@@ -38,7 +38,7 @@ export function Monitor() {
   // an invigilator and has far fewer ways to fail mid-exam. Pausing lives in
   // the topbar, with every other page's.
   useLive(load, 5000);
-  useCrumb(data?.exam?.title);
+  useCrumb({ [examId!]: data?.exam?.title });
 
   /**
    * Who needs a human, and why.

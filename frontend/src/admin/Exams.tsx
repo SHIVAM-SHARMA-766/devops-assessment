@@ -130,7 +130,10 @@ function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void;
     violation_warn_at: exam?.violation_warn_at ?? 1,
     violation_flag_at: exam?.violation_flag_at ?? 3,
     violation_autosubmit_at: exam?.violation_autosubmit_at ?? 0,
+    form_id: exam?.form_id ?? null,
   });
+  const [forms, setForms] = useState<any[]>([]);
+  useEffect(() => { api.get<any[]>("/admin/forms").then(setForms).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const toast = useToast();
@@ -200,6 +203,21 @@ function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void;
           </Field>
         </div>
 
+        <Field label="Registration form"
+               hint={form.form_id
+                 ? "Registration is not complete until this form is filled in."
+                 : "Optional. Without one, registration asks for a name, an email and a phone number."}>
+          <select className="input" value={form.form_id ?? ""}
+                  onChange={(e) => set({ form_id: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">No extra details</option>
+            {forms.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name} · {f.fields.length} question{f.fields.length === 1 ? "" : "s"}
+              </option>
+            ))}
+          </select>
+        </Field>
+
         <div className="rounded-lg border border-line p-4">
           <h4 className="mb-3 text-sm font-semibold">Behaviour</h4>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -267,7 +285,7 @@ export function ExamBuilder() {
   // Registrations and attempts arrive while this page is open; the counts on it
   // are worthless if they are only true at the moment it was opened.
   useLive(load, 10000);
-  useCrumb(exam?.title);
+  useCrumb({ [id]: exam?.title });
 
   const publish = async () => {
     const next = exam.status === "live" ? "closed" : "live";
@@ -874,7 +892,9 @@ function CandidatesCard({ examId }: { examId: number }) {
                  <th className="th">Flags</th><th className="th sr-only">Open</th>
                </tr>}>
           {data.candidates.map((c: any) => (
-            <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
+            <tr key={c.user_id}
+                onClick={() => nav(`/admin/exams/${examId}/candidates/${c.user_id}`)}
+                className={`cursor-pointer ${c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}`}>
               <td className="td">
                 <p className="font-medium text-ink">{c.name}</p>
                 <p className="text-xs text-ink-muted">{c.email}{c.phone ? ` · ${c.phone}` : ""}</p>
@@ -896,10 +916,12 @@ function CandidatesCard({ examId }: { examId: number }) {
               <td className="td whitespace-nowrap text-right">
                 {c.attempt_id && (
                   <Button variant="ghost" size="sm"
-                          onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>Review</Button>
+                          onClick={(e) => { e.stopPropagation(); nav(`/admin/attempts/${c.attempt_id}`); }}>
+                    Paper
+                  </Button>
                 )}
                 <Button variant="ghost" size="sm" className="text-danger"
-                        onClick={() => removeCandidate(c)}>Remove</Button>
+                        onClick={(e) => { e.stopPropagation(); removeCandidate(c); }}>Remove</Button>
               </td>
             </tr>
           ))}
