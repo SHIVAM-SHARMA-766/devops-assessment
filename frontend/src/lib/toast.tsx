@@ -17,9 +17,9 @@ export function useToast() {
 }
 
 const STYLES: Record<Kind, string> = {
-  success: "border-emerald-200 bg-emerald-50 text-emerald-900",
-  error: "border-rose-200 bg-rose-50 text-rose-900",
-  info: "border-slate-200 bg-white text-slate-900",
+  success: "border-ok/30 bg-ok-soft text-ok",
+  error: "border-danger/30 bg-danger-soft text-danger",
+  info: "border-line bg-surface text-ink",
 };
 const ICONS: Record<Kind, string> = { success: "✓", error: "!", info: "i" };
 
@@ -44,8 +44,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {items.map((t) => (
           <div key={t.id}
                role="status"
-               className={`pointer-events-none flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg animate-[fadeIn_.15s_ease-out] ${STYLES[t.kind]}`}>
-            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/70 text-xs font-bold">
+               className={`pointer-events-none flex animate-in items-start gap-3 rounded-lg border px-4 py-3 text-[13px] shadow-pop ${STYLES[t.kind]}`}>
+            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-bold">
               {ICONS[t.kind]}
             </span>
             <span className="leading-snug">{t.message}</span>

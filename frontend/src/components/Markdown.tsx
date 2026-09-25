@@ -22,7 +22,7 @@ function escapeHtml(text: string): string {
 function inline(text: string): string {
   let out = escapeHtml(text);
   out = out.replace(/`([^`]+)`/g,
-    '<code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.85em] text-slate-800">$1</code>');
+    '<code class="rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.85em] text-ink">$1</code>');
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold">$1</strong>');
   out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   // http(s) only: no javascript: or data: URLs can be produced here.
@@ -59,7 +59,7 @@ function render(source: string): string {
       closeList();
       const level = heading[1].length;
       const size = ["text-xl", "text-lg", "text-base", "text-sm"][level - 1];
-      html.push(`<h${level} class="mt-4 mb-1.5 ${size} font-semibold text-slate-900">${inline(heading[2])}</h${level}>`);
+      html.push(`<h${level} class="mt-4 mb-1.5 ${size} font-semibold text-ink">${inline(heading[2])}</h${level}>`);
       continue;
     }
 
@@ -90,6 +90,6 @@ function render(source: string): string {
 
 export function Markdown({ source, className = "" }: { source: string; className?: string }) {
   const html = useMemo(() => render(source), [source]);
-  return <div className={`text-[15px] text-slate-700 ${className}`}
+  return <div className={`text-[15px] text-ink ${className}`}
               dangerouslySetInnerHTML={{ __html: html }} />;
 }

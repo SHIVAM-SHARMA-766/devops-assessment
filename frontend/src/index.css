@@ -2,25 +2,136 @@
 @tailwind components;
 @tailwind utilities;
 
+/* --------------------------------------------------------------------------
+   Design tokens.
+
+   Every colour the admin console uses is named for its job, not its hue, and
+   defined once here for light and once for dark. Components reference the
+   token, so a theme change is a change to this file rather than a search for
+   every place "slate-200" was typed.
+   -------------------------------------------------------------------------- */
 @layer base {
-  html { -webkit-font-smoothing: antialiased; }
-  body { @apply bg-slate-50 text-slate-900; }
-  :focus-visible { @apply outline-none ring-2 ring-brand-500 ring-offset-2 ring-offset-white; }
+  :root {
+    --bg-app: 248 250 252;        /* page                       */
+    --bg-surface: 255 255 255;    /* cards, tables, dialogs     */
+    --bg-raised: 248 250 252;     /* table headers, inset rows  */
+    --bg-hover: 241 245 249;
+    --bg-sunken: 241 245 249;
+
+    --border: 226 232 240;
+    --border-strong: 203 213 225;
+
+    --text: 15 23 42;
+    --text-muted: 100 116 139;
+    --text-faint: 148 163 184;
+    --text-inverse: 255 255 255;
+
+    --accent: 79 70 229;
+    --accent-hover: 67 56 202;
+    --accent-soft: 238 242 255;
+    --accent-text: 67 56 202;
+
+    --ok: 5 150 105;     --ok-soft: 236 253 245;
+    --warn: 217 119 6;   --warn-soft: 255 251 235;
+    --danger: 225 29 72; --danger-soft: 255 241 242;
+    --info: 2 132 199;   --info-soft: 240 249 255;
+
+    --ring: 199 210 254;
+    --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+    --shadow-pop: 0 10px 30px -10px rgb(15 23 42 / 0.22);
+  }
+
+  :root[data-theme="dark"] {
+    --bg-app: 9 12 20;
+    --bg-surface: 17 22 33;
+    --bg-raised: 22 28 41;
+    --bg-hover: 28 35 50;
+    --bg-sunken: 13 17 26;
+
+    --border: 35 43 60;
+    --border-strong: 51 62 84;
+
+    --text: 233 238 246;
+    --text-muted: 148 163 184;
+    --text-faint: 100 116 139;
+    --text-inverse: 9 12 20;
+
+    --accent: 129 140 248;
+    --accent-hover: 165 180 252;
+    --accent-soft: 30 32 66;
+    --accent-text: 165 180 252;
+
+    --ok: 52 211 153;    --ok-soft: 6 42 35;
+    --warn: 251 191 36;  --warn-soft: 48 34 8;
+    --danger: 251 113 133; --danger-soft: 55 15 26;
+    --info: 56 189 248;  --info-soft: 8 34 51;
+
+    --ring: 67 56 202;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  }
+
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body {
+    background: rgb(var(--bg-app));
+    color: rgb(var(--text));
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent));
+    outline-offset: 2px;
+  }
+  ::selection { background: rgb(var(--accent) / 0.25); }
+
+  /* A quieter scrollbar, so long tables do not end in a chrome-coloured bar. */
+  * { scrollbar-width: thin; scrollbar-color: rgb(var(--border-strong)) transparent; }
+  *::-webkit-scrollbar { width: 10px; height: 10px; }
+  *::-webkit-scrollbar-thumb {
+    background: rgb(var(--border-strong)); border-radius: 6px;
+    border: 3px solid transparent; background-clip: content-box;
+  }
+  *::-webkit-scrollbar-track { background: transparent; }
 }
 
 @layer components {
-  .card { @apply bg-white rounded-xl border border-slate-200 shadow-card; }
-  .label { @apply block text-sm font-medium text-slate-700 mb-1.5; }
-  .hint  { @apply text-xs text-slate-500 mt-1.5; }
+  .surface  { background: rgb(var(--bg-surface)); border: 1px solid rgb(var(--border)); }
+  .card     { @apply surface rounded-xl; box-shadow: var(--shadow-card); }
+  .card-flush { @apply surface rounded-xl overflow-hidden; box-shadow: var(--shadow-card); }
+
+  .label { @apply mb-1.5 block text-[13px] font-medium; color: rgb(var(--text)); }
+  .hint  { @apply mt-1.5 text-xs; color: rgb(var(--text-muted)); }
+
   .input {
-    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm
-           placeholder:text-slate-400 focus:border-brand-500 focus:ring-2
-           focus:ring-brand-100 focus:outline-none transition disabled:bg-slate-50;
+    @apply w-full rounded-lg px-3 py-2 text-sm transition;
+    background: rgb(var(--bg-surface));
+    color: rgb(var(--text));
+    border: 1px solid rgb(var(--border-strong));
   }
-  .th { @apply px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
-  .td { @apply px-4 py-3 text-sm text-slate-700 align-middle; }
+  .input::placeholder { color: rgb(var(--text-faint)); }
+  .input:focus {
+    outline: none;
+    border-color: rgb(var(--accent));
+    box-shadow: 0 0 0 3px rgb(var(--ring) / 0.45);
+  }
+  .input:disabled { background: rgb(var(--bg-sunken)); color: rgb(var(--text-muted)); }
+  select.input { @apply pr-8; }
+
+  /* Tables: dense, quiet, and readable down a column. */
+  .th {
+    @apply px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider;
+    color: rgb(var(--text-muted));
+  }
+  .td { @apply px-4 py-3 align-middle text-sm; color: rgb(var(--text)); }
+  .td-muted { color: rgb(var(--text-muted)); }
+
+  .divider { border-color: rgb(var(--border)); }
+
+  .kbd {
+    @apply rounded px-1.5 py-0.5 font-mono text-[11px];
+    background: rgb(var(--bg-sunken));
+    color: rgb(var(--text-muted));
+    border: 1px solid rgb(var(--border));
+  }
 }
 
 .xterm { padding: 10px; }
-.xterm-viewport::-webkit-scrollbar { width: 10px; }
-.xterm-viewport::-webkit-scrollbar-thumb { background: #334155; border-radius: 5px; }

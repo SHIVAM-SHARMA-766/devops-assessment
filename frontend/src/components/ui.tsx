@@ -1,33 +1,109 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-// ------------------------------------------------------------------ button --
+/* ------------------------------------------------------------------ icons -- */
+/** Inline strokes rather than an icon package: a dozen glyphs is not a
+ *  dependency, and these all share one stroke weight so they sit together. */
+export const ICONS: Record<string, string> = {
+  dashboard: "M3 12h7V3H3v9zm0 9h7v-7H3v7zm11 0h7V12h-7v9zm0-18v7h7V3h-7z",
+  exams: "M4 4h16v16H4zM8 9h8M8 13h8M8 17h5",
+  bank: "M12 3l9 4.5-9 4.5-9-4.5L12 3zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5",
+  audit: "M12 8v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+  search: "M21 21l-4.3-4.3M17 10a7 7 0 11-14 0 7 7 0 0114 0z",
+  plus: "M12 5v14M5 12h14",
+  close: "M18 6L6 18M6 6l12 12",
+  chevron: "M9 18l6-6-6-6",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  sun: "M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3L4.9 4.9M19.1 19.1l-1.4-1.4M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4M16 12a4 4 0 11-8 0 4 4 0 018 0z",
+  moon: "M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z",
+  users: "M16 19v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 9a4 4 0 100-8 4 4 0 000 8z",
+  check: "M20 6L9 17l-5-5",
+  warning: "M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L14.7 3.9a2 2 0 00-3.4 0z",
+  trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6",
+  play: "M5 3l14 9-14 9V3z",
+  refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0114.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0020.5 15",
+  download: "M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3",
+  clock: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+  flag: "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7",
+  copy: "M8 8h11v13H8zM16 8V3H5v13h3",
+};
+
+export function Icon({ name, className = "h-[18px] w-[18px]" }: { name: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}
+         strokeLinecap="round" strokeLinejoin="round"
+         className={`shrink-0 ${className}`} aria-hidden>
+      <path d={ICONS[name] ?? ""} />
+    </svg>
+  );
+}
+
+/* ----------------------------------------------------------------- theme -- */
+const ThemeCtx = createContext<{ dark: boolean; toggle: () => void }>({
+  dark: false, toggle: () => {},
+});
+export const useTheme = () => useContext(ThemeCtx);
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem("theme");
+    if (saved) return saved === "dark";
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  }, [dark]);
+
+  return (
+    <ThemeCtx.Provider value={{ dark, toggle: () => setDark((v) => !v) }}>
+      {children}
+    </ThemeCtx.Provider>
+  );
+}
+
+/* ---------------------------------------------------------------- button -- */
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost" | "danger" | "success";
-  size?: "sm" | "md" | "lg";
+  variant?: "primary" | "secondary" | "ghost" | "danger" | "success" | "subtle";
+  size?: "xs" | "sm" | "md" | "lg";
   loading?: boolean;
+  icon?: string;
 };
 
 const VARIANTS: Record<string, string> = {
-  primary: "bg-brand-600 text-white hover:bg-brand-700 disabled:bg-brand-300",
-  secondary: "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 disabled:text-slate-400",
-  ghost: "text-slate-600 hover:bg-slate-100 disabled:text-slate-300",
-  danger: "bg-rose-600 text-white hover:bg-rose-700 disabled:bg-rose-300",
-  success: "bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-emerald-300",
+  primary: "bg-accent text-ink-inverse hover:bg-accent-hover disabled:opacity-50 shadow-sm",
+  secondary: "surface text-ink hover:bg-hover disabled:opacity-50",
+  subtle: "bg-sunken text-ink hover:bg-hover disabled:opacity-50",
+  ghost: "text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40",
+  danger: "bg-danger text-ink-inverse hover:opacity-90 disabled:opacity-50",
+  success: "bg-ok text-ink-inverse hover:opacity-90 disabled:opacity-50",
 };
 const SIZES: Record<string, string> = {
-  sm: "px-2.5 py-1.5 text-xs", md: "px-3.5 py-2 text-sm", lg: "px-5 py-2.5 text-sm",
+  xs: "h-7 px-2 text-xs gap-1",
+  sm: "h-8 px-2.5 text-[13px] gap-1.5",
+  md: "h-9 px-3.5 text-sm gap-2",
+  lg: "h-11 px-5 text-sm gap-2",
 };
 
-export function Button({ variant = "primary", size = "md", loading, children, className = "", disabled, ...rest }: ButtonProps) {
+export function Button({ variant = "primary", size = "md", loading, icon,
+                         children, className = "", disabled, ...rest }: ButtonProps) {
   return (
-    <button
-      {...rest}
-      disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium transition
-                  disabled:cursor-not-allowed ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
-    >
-      {loading && <Spinner className="h-3.5 w-3.5" />}
+    <button {...rest} disabled={disabled || loading}
+            className={`inline-flex items-center justify-center rounded-lg font-medium transition
+                        disabled:cursor-not-allowed ${VARIANTS[variant]} ${SIZES[size]} ${className}`}>
+      {loading ? <Spinner className="h-3.5 w-3.5" />
+               : icon ? <Icon name={icon} className="h-4 w-4" /> : null}
       {children}
+    </button>
+  );
+}
+
+export function IconButton({ icon, label, ...rest }: ButtonProps & { icon: string; label: string }) {
+  return (
+    <button {...rest} aria-label={label} title={label}
+            className={`grid h-8 w-8 place-items-center rounded-lg text-ink-muted transition
+                        hover:bg-hover hover:text-ink ${rest.className ?? ""}`}>
+      <Icon name={icon} className="h-4 w-4" />
     </button>
   );
 }
@@ -36,82 +112,104 @@ export function Spinner({ className = "h-5 w-5" }: { className?: string }) {
   return (
     <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden>
       <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-      <path className="opacity-90" fill="currentColor"
-            d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+      <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
     </svg>
   );
 }
 
-// ------------------------------------------------------------------- badge --
+/* ----------------------------------------------------------------- badge -- */
 const TONES: Record<string, string> = {
-  slate: "bg-slate-100 text-slate-700 ring-slate-200",
-  green: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  red: "bg-rose-50 text-rose-700 ring-rose-200",
-  amber: "bg-amber-50 text-amber-800 ring-amber-200",
-  blue: "bg-blue-50 text-blue-700 ring-blue-200",
-  indigo: "bg-brand-50 text-brand-700 ring-brand-200",
+  slate: "bg-sunken text-ink-muted ring-line",
+  green: "bg-ok-soft text-ok ring-ok/25",
+  red: "bg-danger-soft text-danger ring-danger/25",
+  amber: "bg-warn-soft text-warn ring-warn/25",
+  blue: "bg-info-soft text-info ring-info/25",
+  indigo: "bg-accent-soft text-accent-text ring-accent/25",
 };
 
-export function Badge({ tone = "slate", children }: { tone?: keyof typeof TONES; children: React.ReactNode }) {
+export function Badge({ tone = "slate", children, dot }: {
+  tone?: keyof typeof TONES; children: React.ReactNode; dot?: boolean;
+}) {
   return (
-    <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs
+                      font-medium ring-1 ring-inset ${TONES[tone]}`}>
+      {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
       {children}
     </span>
   );
 }
 
-// -------------------------------------------------------------------- card --
-export function Card({ title, subtitle, actions, children, className = "", padded = true }: {
+/* ------------------------------------------------------------------ card -- */
+export function Card({ title, subtitle, actions, children, className = "",
+                       padded = true, dense }: {
   title?: React.ReactNode; subtitle?: React.ReactNode; actions?: React.ReactNode;
-  children: React.ReactNode; className?: string; padded?: boolean;
+  children: React.ReactNode; className?: string; padded?: boolean; dense?: boolean;
 }) {
   return (
     <section className={`card ${className}`}>
       {(title || actions) && (
-        <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
-          <div>
-            {title && <h2 className="text-base font-semibold text-slate-900">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+        <header className={`flex items-start justify-between gap-4 border-b border-line
+                            ${dense ? "px-4 py-3" : "px-5 py-4"}`}>
+          <div className="min-w-0">
+            {title && <h2 className="text-[15px] font-semibold leading-6 text-ink">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-[13px] text-ink-muted">{subtitle}</p>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={padded ? "p-5" : ""}>{children}</div>
+      <div className={padded ? (dense ? "p-4" : "p-5") : ""}>{children}</div>
     </section>
   );
 }
 
-export function Stat({ label, value, tone = "slate", hint }: {
-  label: string; value: React.ReactNode; tone?: keyof typeof TONES; hint?: string;
+/** Compact metric. Reads left to right in a row without dominating the page. */
+export function Stat({ label, value, tone = "slate", hint, icon }: {
+  label: string; value: React.ReactNode; tone?: keyof typeof TONES;
+  hint?: string; icon?: string;
 }) {
   const accent: Record<string, string> = {
-    slate: "text-slate-900", green: "text-emerald-600", red: "text-rose-600",
-    amber: "text-amber-600", blue: "text-blue-600", indigo: "text-brand-600",
+    slate: "text-ink", green: "text-ok", red: "text-danger",
+    amber: "text-warn", blue: "text-info", indigo: "text-accent-text",
   };
   return (
-    <div className="card p-5">
-      <p className="text-sm font-medium text-slate-500">{label}</p>
-      <p className={`mt-2 text-3xl font-semibold tabular-nums ${accent[tone]}`}>{value}</p>
-      {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
+    <div className="card px-4 py-3.5">
+      <div className="flex items-center gap-2">
+        {icon && (
+          <span className={`grid h-7 w-7 place-items-center rounded-lg ${TONES[tone]} ring-1 ring-inset`}>
+            <Icon name={icon} className="h-3.5 w-3.5" />
+          </span>
+        )}
+        <p className="text-[13px] font-medium text-ink-muted">{label}</p>
+      </div>
+      <p className={`mt-2 text-2xl font-semibold tabular-nums tracking-tight ${accent[tone]}`}>
+        {value}
+      </p>
+      {hint && <p className="mt-0.5 text-xs text-ink-faint">{hint}</p>}
     </div>
   );
 }
 
-// ------------------------------------------------------------------ states --
+/* ---------------------------------------------------------------- states -- */
 export function Loading({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-16 text-slate-400">
-      <Spinner className="h-7 w-7" />
+    <div className="flex flex-col items-center justify-center gap-3 py-16 text-ink-faint">
+      <Spinner className="h-6 w-6" />
       <p className="text-sm">{label}…</p>
     </div>
   );
 }
 
-export function EmptyState({ title, body, action }: { title: string; body?: string; action?: React.ReactNode }) {
+export function EmptyState({ title, body, action, icon = "search" }: {
+  title: string; body?: string; action?: React.ReactNode; icon?: string;
+}) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 py-14 text-center">
-      <p className="text-sm font-semibold text-slate-700">{title}</p>
-      {body && <p className="max-w-md text-sm text-slate-500">{body}</p>}
+    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed
+                    border-line-strong bg-raised/50 px-6 py-12 text-center">
+      <span className="mb-1 grid h-10 w-10 place-items-center rounded-xl bg-sunken text-ink-faint">
+        <Icon name={icon} className="h-5 w-5" />
+      </span>
+      <p className="text-sm font-semibold text-ink">{title}</p>
+      {body && <p className="max-w-md text-[13px] text-ink-muted">{body}</p>}
       {action && <div className="mt-3">{action}</div>}
     </div>
   );
@@ -119,17 +217,19 @@ export function EmptyState({ title, body, action }: { title: string; body?: stri
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 py-12 text-center">
-      <p className="text-sm font-semibold text-rose-900">Something went wrong</p>
-      <p className="max-w-lg text-sm text-rose-700">{message}</p>
-      {onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>}
+    <div className="flex flex-col items-center gap-3 rounded-xl border border-danger/30
+                    bg-danger-soft px-6 py-12 text-center">
+      <Icon name="warning" className="h-6 w-6 text-danger" />
+      <p className="text-sm font-semibold text-danger">Something went wrong</p>
+      <p className="max-w-lg text-[13px] text-ink-muted">{message}</p>
+      {onRetry && <Button variant="secondary" size="sm" icon="refresh" onClick={onRetry}>Try again</Button>}
     </div>
   );
 }
 
-// ------------------------------------------------------------------- modal --
-export function Modal({ open, onClose, title, children, footer, wide }: {
-  open: boolean; onClose: () => void; title: string;
+/* ----------------------------------------------------------------- modal -- */
+export function Modal({ open, onClose, title, subtitle, children, footer, wide }: {
+  open: boolean; onClose: () => void; title: string; subtitle?: string;
   children: React.ReactNode; footer?: React.ReactNode; wide?: boolean;
 }) {
   useEffect(() => {
@@ -142,23 +242,31 @@ export function Modal({ open, onClose, title, children, footer, wide }: {
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 pt-16 backdrop-blur-sm"
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto
+                    bg-slate-950/50 p-4 pt-[6vh] backdrop-blur-sm"
          onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true"
-           className={`w-full ${wide ? "max-w-4xl" : "max-w-lg"} rounded-xl bg-white shadow-2xl`}>
-        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h3 className="text-base font-semibold">{title}</h3>
-          <button onClick={onClose} aria-label="Close"
-                  className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">✕</button>
+           className={`w-full animate-pop rounded-xl border border-line bg-surface shadow-pop
+                       ${wide ? "max-w-4xl" : "max-w-lg"}`}>
+        <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+          <div>
+            <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-[13px] text-ink-muted">{subtitle}</p>}
+          </div>
+          <IconButton icon="close" label="Close" onClick={onClose} />
         </header>
-        <div className="max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <footer className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4">{footer}</footer>}
+        <div className="max-h-[68vh] overflow-y-auto px-5 py-4">{children}</div>
+        {footer && (
+          <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
+            {footer}
+          </footer>
+        )}
       </div>
     </div>
   );
 }
 
-// --------------------------------------------------------- confirm dialogs --
+/* --------------------------------------------------------------- confirm -- */
 interface ConfirmRequest { title: string; body: string; confirmLabel?: string; danger?: boolean }
 const ConfirmContext = createContext<(r: ConfirmRequest) => Promise<boolean>>(async () => false);
 export const useConfirm = () => useContext(ConfirmContext);
@@ -169,7 +277,6 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 
   const ask = (r: ConfirmRequest) =>
     new Promise<boolean>((resolve) => { setRequest(r); setResolver(() => resolve); });
-
   const finish = (value: boolean) => { resolver?.(value); setRequest(null); setResolver(null); };
 
   return (
@@ -182,28 +289,42 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                  {request?.confirmLabel ?? "Confirm"}
                </Button>
              </>}>
-        <p className="text-sm text-slate-600">{request?.body}</p>
+        <p className="text-sm leading-relaxed text-ink-muted">{request?.body}</p>
       </Modal>
     </ConfirmContext.Provider>
   );
 }
 
-// ------------------------------------------------------------------- table --
+/* ----------------------------------------------------------------- table -- */
 export function Table({ head, children }: { head: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full divide-y divide-slate-200">
-        <thead className="bg-slate-50">{head}</thead>
-        <tbody className="divide-y divide-slate-100 bg-white">{children}</tbody>
+      <table className="min-w-full">
+        <thead className="border-b border-line bg-raised">{head}</thead>
+        <tbody className="divide-y divide-line">{children}</tbody>
       </table>
     </div>
   );
 }
 
-export function ProgressBar({ value, tone = "brand" }: { value: number; tone?: "brand" | "emerald" | "amber" }) {
-  const colour = { brand: "bg-brand-500", emerald: "bg-emerald-500", amber: "bg-amber-500" }[tone];
+export function Row({ children, flagged, onClick }: {
+  children: React.ReactNode; flagged?: boolean; onClick?: () => void;
+}) {
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+    <tr onClick={onClick}
+        className={`transition ${onClick ? "cursor-pointer" : ""}
+                    ${flagged ? "bg-danger-soft/40" : ""} hover:bg-hover`}>
+      {children}
+    </tr>
+  );
+}
+
+export function ProgressBar({ value, tone = "accent" }: {
+  value: number; tone?: "accent" | "ok" | "warn" | "danger";
+}) {
+  const colour = { accent: "bg-accent", ok: "bg-ok", warn: "bg-warn", danger: "bg-danger" }[tone];
+  return (
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
       <div className={`h-full rounded-full transition-all ${colour}`}
            style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
     </div>
@@ -217,8 +338,40 @@ export function Field({ label, hint, error, children }: {
     <div>
       <label className="label">{label}</label>
       {children}
-      {error ? <p className="mt-1.5 text-xs text-rose-600">{error}</p>
+      {error ? <p className="mt-1.5 text-xs text-danger">{error}</p>
              : hint ? <p className="hint">{hint}</p> : null}
+    </div>
+  );
+}
+
+/** Horizontal tabs. The exam page has five distinct jobs; stacking them into
+ *  one scroll made you hunt for the one you wanted. */
+export function Tabs({ tabs, active, onChange }: {
+  tabs: { key: string; label: string; count?: number; badge?: string }[];
+  active: string; onChange: (key: string) => void;
+}) {
+  return (
+    <div className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
+      {tabs.map((t) => (
+        <button key={t.key} onClick={() => onChange(t.key)}
+                aria-current={active === t.key}
+                className={`relative whitespace-nowrap px-3.5 py-2.5 text-[13px] font-medium transition
+                            ${active === t.key
+                              ? "text-accent-text"
+                              : "text-ink-muted hover:text-ink"}`}>
+          {t.label}
+          {t.count !== undefined && (
+            <span className={`ml-1.5 rounded px-1.5 py-0.5 text-2xs tabular-nums
+                              ${active === t.key ? "bg-accent-soft text-accent-text" : "bg-sunken text-ink-muted"}`}>
+              {t.count}
+            </span>
+          )}
+          {t.badge && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warn" />}
+          {active === t.key && (
+            <span className="absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-accent" />
+          )}
+        </button>
+      ))}
     </div>
   );
 }

@@ -1,21 +1,57 @@
 /** @type {import('tailwindcss').Config} */
+const token = (name) => `rgb(var(--${name}) / <alpha-value>)`;
+
 export default {
+  darkMode: ["selector", '[data-theme="dark"]'],
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        brand: {
-          50: "#eef2ff", 100: "#e0e7ff", 200: "#c7d2fe", 300: "#a5b4fc",
-          400: "#818cf8", 500: "#6366f1", 600: "#4f46e5", 700: "#4338ca",
-          800: "#3730a3", 900: "#312e81",
-        },
+        // Named for the job, not the hue. See src/index.css.
+        app: token("bg-app"),
+        surface: token("bg-surface"),
+        raised: token("bg-raised"),
+        sunken: token("bg-sunken"),
+        hover: token("bg-hover"),
+        line: token("border"),
+        "line-strong": token("border-strong"),
+        ink: token("text"),
+        "ink-muted": token("text-muted"),
+        "ink-faint": token("text-faint"),
+        "ink-inverse": token("text-inverse"),
+        accent: { DEFAULT: token("accent"), hover: token("accent-hover"),
+                  soft: token("accent-soft"), text: token("accent-text") },
+        ok: { DEFAULT: token("ok"), soft: token("ok-soft") },
+        warn: { DEFAULT: token("warn"), soft: token("warn-soft") },
+        danger: { DEFAULT: token("danger"), soft: token("danger-soft") },
+        info: { DEFAULT: token("info"), soft: token("info-soft") },
+        // Kept so existing brand-* classes still resolve during the migration.
+        brand: { 50: token("accent-soft"), 100: token("accent-soft"),
+                 200: token("ring"), 300: token("accent-hover"),
+                 400: token("accent"), 500: token("accent"),
+                 600: token("accent"), 700: token("accent-text"),
+                 800: token("accent-text"), 900: token("accent-text") },
       },
       fontFamily: {
-        sans: ["Inter", "ui-sans-serif", "system-ui", "sans-serif"],
+        sans: ["Inter var", "Inter", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "monospace"],
       },
+      fontSize: {
+        "2xs": ["0.6875rem", { lineHeight: "1rem" }],
+      },
       boxShadow: {
-        card: "0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 6px -1px rgb(0 0 0 / 0.06)",
+        card: "var(--shadow-card)",
+        pop: "var(--shadow-pop)",
+      },
+      keyframes: {
+        in: { from: { opacity: "0", transform: "translateY(4px)" },
+              to: { opacity: "1", transform: "none" } },
+        pop: { from: { opacity: "0", transform: "scale(.97)" },
+               to: { opacity: "1", transform: "none" } },
+      },
+      animation: {
+        in: "in .16s ease-out",
+        pop: "pop .14s ease-out",
       },
     },
   },

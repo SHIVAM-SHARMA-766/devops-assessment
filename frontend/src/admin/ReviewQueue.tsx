@@ -62,17 +62,17 @@ export function ReviewQueue() {
                         Mark {selected.length || ""} selected
                       </Button>
                     }>
-                <div className="border-b border-slate-200 bg-emerald-50/50 px-5 py-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                <div className="border-b border-line bg-ok-soft/50 px-5 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ok">
                     Accepted answers
                   </p>
-                  <p className="mt-1 font-mono text-sm text-emerald-900">
+                  <p className="mt-1 font-mono text-sm text-ok">
                     {q.accepted.join("   ·   ") || "—"}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-2">
-                  <label className="flex items-center gap-2 text-xs text-slate-600">
+                <div className="flex items-center gap-3 border-b border-line px-5 py-2">
+                  <label className="flex items-center gap-2 text-xs text-ink-muted">
                     <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
                            checked={selected.length === q.answers.length && q.answers.length > 0}
                            onChange={(e) => setPicked((p) => ({
@@ -82,20 +82,20 @@ export function ReviewQueue() {
                            }))} />
                     Select all
                   </label>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-ink-faint">
                     Tick the answers that deserve the same decision, then apply it once.
                   </span>
                 </div>
 
-                <ul className="divide-y divide-slate-100">
+                <ul className="divide-y divide-line">
                   {q.answers.map((ans: any) => (
                     <li key={ans.answer_id} className="flex items-center gap-3 px-5 py-3">
                       <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-600"
                              checked={selected.includes(ans.answer_id)}
                              onChange={() => toggle(q.question_id, ans.answer_id)} />
                       <div className="min-w-0 flex-1">
-                        <p className="font-mono text-sm text-slate-900">{ans.given || "—"}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="font-mono text-sm text-ink">{ans.given || "—"}</p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
                           {ans.candidate} · {ans.email}
                         </p>
                       </div>
@@ -150,9 +150,9 @@ function BulkDialog({ question, ids, onClose, onDone }: {
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={apply} loading={busy}>Apply to all {ids.length}</Button></>}>
       <div className="space-y-4">
-        <div className="rounded-lg bg-slate-50 p-3 text-sm">
-          <p className="font-medium text-slate-800">{question.title}</p>
-          <p className="mt-1 font-mono text-xs text-emerald-700">
+        <div className="rounded-lg bg-raised p-3 text-sm">
+          <p className="font-medium text-ink">{question.title}</p>
+          <p className="mt-1 font-mono text-xs text-ok">
             Accepted: {question.accepted.join(" · ")}
           </p>
         </div>
@@ -165,7 +165,7 @@ function BulkDialog({ question, ids, onClose, onDone }: {
                     onChange={(e) => setComment(e.target.value)}
                     placeholder="e.g. Spelling slip; the intent is unambiguous." />
         </Field>
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
       </div>
     </Modal>
   );

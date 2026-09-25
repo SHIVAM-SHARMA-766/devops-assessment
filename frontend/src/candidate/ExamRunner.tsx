@@ -30,11 +30,11 @@ interface AttemptPayload {
 }
 
 const STATE_STYLE: Record<string, string> = {
-  not_visited: "bg-white text-slate-500 border-slate-300",
-  visited: "bg-slate-200 text-slate-700 border-slate-300",
-  answered: "bg-emerald-500 text-white border-emerald-500",
-  marked: "bg-amber-400 text-white border-amber-400",
-  answered_marked: "bg-brand-600 text-white border-brand-600",
+  not_visited: "bg-surface text-ink-muted border-line-strong",
+  visited: "bg-hover text-ink border-line-strong",
+  answered: "bg-ok text-ink-inverse border-ok",
+  marked: "bg-warn text-ink-inverse border-warn",
+  answered_marked: "bg-accent text-ink-inverse border-accent",
 };
 
 export function ExamRunner() {
@@ -242,34 +242,34 @@ export function ExamRunner() {
             marked ? "answered" : "marked");
   };
 
-  if (error) return <div className="mx-auto max-w-lg p-10 text-center text-rose-700">{error}</div>;
+  if (error) return <div className="mx-auto max-w-lg p-10 text-center text-danger">{error}</div>;
   if (!data || !current) return <Loading label="Preparing your exam" />;
 
   const low = remaining < 300;
   const mid = remaining < 900;
 
   return (
-    <div className="min-h-screen bg-slate-100">
+    <div className="min-h-screen bg-sunken">
       {lockout && (
         <Lockout reason={lockout} violations={violations} flagged={flagged}
                  onReturn={returnToExam} />
       )}
 
       {/* ----------------------------------------------------------- top -- */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+      <header className="sticky top-0 z-30 border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[1400px] items-center gap-4 px-4 py-3">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold text-slate-900">{data.exam.title}</h1>
+            <h1 className="truncate text-sm font-semibold text-ink">{data.exam.title}</h1>
             <div className="mt-1 flex items-center gap-3">
               <div className="w-40"><ProgressBar value={stats.percent} tone="emerald" /></div>
-              <span className="text-xs text-slate-500">{stats.answered} of {stats.total} answered</span>
-              {saving === "saving" && <span className="flex items-center gap-1 text-xs text-slate-400"><Spinner className="h-3 w-3" />saving</span>}
-              {saving === "saved" && <span className="text-xs text-emerald-600">saved</span>}
+              <span className="text-xs text-ink-muted">{stats.answered} of {stats.total} answered</span>
+              {saving === "saving" && <span className="flex items-center gap-1 text-xs text-ink-faint"><Spinner className="h-3 w-3" />saving</span>}
+              {saving === "saved" && <span className="text-xs text-ok">saved</span>}
             </div>
           </div>
 
           <div className={`rounded-lg px-4 py-2 text-center tabular-nums
-                ${low ? "bg-rose-50 text-rose-700" : mid ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-700"}`}>
+                ${low ? "bg-danger-soft text-danger" : mid ? "bg-warn-soft text-warn" : "bg-sunken text-ink"}`}>
             <div className="text-[10px] font-medium uppercase tracking-wide opacity-70">Time left</div>
             <div className="text-xl font-semibold leading-none">{clock(remaining)}</div>
           </div>
@@ -280,7 +280,7 @@ export function ExamRunner() {
           <Button variant="success" onClick={submit} loading={submitting}>Submit exam</Button>
         </div>
         {flagged && (
-          <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900">
+          <div className="border-t border-warn/30 bg-warn-soft px-4 py-2 text-center text-sm text-warn">
             This attempt is flagged for review. Stay in the exam window.
           </div>
         )}
@@ -291,7 +291,7 @@ export function ExamRunner() {
       {current.type === "programming" ? (
         <div className="p-4">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-slate-900">Question {current.position}</span>
+            <span className="text-sm font-semibold text-ink">Question {current.position}</span>
             <Badge tone="amber">Part B · Practical</Badge>
             {(current.tags ?? []).slice(0, 2).map((t: string) => (
               <Badge key={t} tone="slate">{t}</Badge>))}
@@ -326,9 +326,9 @@ export function ExamRunner() {
         {/* ------------------------------------------------------- main -- */}
         <main className="min-w-0 flex-1">
           <div className="card">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">Question {current.position}</span>
+                <span className="text-sm font-semibold text-ink">Question {current.position}</span>
                 <Badge tone={current.group === "practical" ? "amber" : "blue"}>
                   {current.group === "practical" ? "Part B · Practical" : "Part A · Theory"}
                 </Badge>
@@ -349,15 +349,15 @@ export function ExamRunner() {
             </div>
 
             <div className="px-6 py-6">
-              <h2 className="text-xl font-semibold leading-snug text-slate-900">{current.title}</h2>
+              <h2 className="text-xl font-semibold leading-snug text-ink">{current.title}</h2>
               {current.body_md && <Markdown source={current.body_md} className="mt-3" />}
 
               {current.has_hint && (
                 <div className="mt-4">
                   {hint ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Hint</p>
-                      <Markdown source={hint} className="mt-1 text-amber-900" />
+                    <div className="rounded-lg border border-warn/30 bg-warn-soft px-4 py-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-warn">Hint</p>
+                      <Markdown source={hint} className="mt-1 text-warn" />
                     </div>
                   ) : (
                     <Button variant="secondary" size="sm" onClick={async () => {
@@ -406,10 +406,10 @@ export function ExamRunner() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between border-t border-slate-200 px-6 py-4">
+            <div className="flex items-center justify-between border-t border-line px-6 py-4">
               <Button variant="secondary" disabled={index === 0 || !data.exam.allow_navigation}
                       onClick={() => setIndex((i) => i - 1)}>← Previous</Button>
-              <span className="text-xs text-slate-400">{index + 1} / {data.questions.length}</span>
+              <span className="text-xs text-ink-faint">{index + 1} / {data.questions.length}</span>
               <Button variant="secondary" disabled={index >= data.questions.length - 1}
                       onClick={() => setIndex((i) => i + 1)}>Next →</Button>
             </div>
@@ -468,11 +468,11 @@ function AnswerBox({ label, placeholder, value, hint, mono, saved, onChange, onS
       </div>
       <div className="mt-1.5 flex items-center gap-2">
         {justSaved ? (
-          <span className="text-xs font-medium text-emerald-600">✓ Answer saved</span>
+          <span className="text-xs font-medium text-ok">✓ Answer saved</span>
         ) : saved ? (
-          <span className="text-xs text-slate-500">Saved. You can change it until you submit the exam.</span>
+          <span className="text-xs text-ink-muted">Saved. You can change it until you submit the exam.</span>
         ) : (
-          <span className="text-xs text-slate-400">Not answered yet.</span>
+          <span className="text-xs text-ink-faint">Not answered yet.</span>
         )}
       </div>
       {hint && <p className="hint">{hint}</p>}
@@ -499,10 +499,10 @@ function Palette({ data, index, onPick }: { data: AttemptPayload; index: number;
 
   return (
     <div className="card sticky top-24 p-4">
-      <h3 className="text-sm font-semibold text-slate-900">Questions</h3>
+      <h3 className="text-sm font-semibold text-ink">Questions</h3>
       {parts.filter((p) => p.items.length > 0).map((part) => (
         <div key={part.key} className="mt-3">
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
             {part.label} · {part.items.length}
           </p>
           <div className="grid grid-cols-5 gap-2">
@@ -519,9 +519,9 @@ function Palette({ data, index, onPick }: { data: AttemptPayload; index: number;
           </div>
         </div>
       ))}
-      <dl className="mt-4 space-y-1.5 border-t border-slate-200 pt-3">
+      <dl className="mt-4 space-y-1.5 border-t border-line pt-3">
         {legend.map(([key, label]) => (
-          <div key={key} className="flex items-center gap-2 text-xs text-slate-600">
+          <div key={key} className="flex items-center gap-2 text-xs text-ink-muted">
             <span className={`h-3.5 w-3.5 rounded border ${STATE_STYLE[key]}`} />{label}
           </div>
         ))}
@@ -551,17 +551,17 @@ function ChoiceList({ question, onAnswer }: {
 
   return (
     <div className="space-y-2">
-      {multi && <p className="mb-2 text-xs font-medium text-slate-500">Select all that apply.</p>}
+      {multi && <p className="mb-2 text-xs font-medium text-ink-muted">Select all that apply.</p>}
       {(question.options ?? []).map((o) => {
         const on = selected.includes(o.id);
         return (
           <label key={o.id}
                  className={`flex cursor-pointer items-start gap-3 rounded-lg border px-4 py-3 transition
-                             ${on ? "border-brand-500 bg-brand-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+                             ${on ? "border-brand-500 bg-brand-50" : "border-line bg-surface hover:bg-hover"}`}>
             <input type={multi ? "checkbox" : "radio"} checked={on} onChange={() => toggle(o.id)}
                    name={`q-${question.question_id}`}
                    className="mt-0.5 h-4 w-4 accent-brand-600" />
-            <span className="text-sm text-slate-800">{o.text}</span>
+            <span className="text-sm text-ink">{o.text}</span>
           </label>
         );
       })}

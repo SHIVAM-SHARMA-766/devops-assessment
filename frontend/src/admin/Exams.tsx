@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { when } from "../lib/format";
 import { PageHeader } from "../components/Layout";
 import { TYPES } from "./QuestionEditor";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Modal, Table, useConfirm } from "../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Field, IconButton, Loading, Modal, Row, Stat, Table, Tabs, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 
 const STATUS_TONE: Record<string, any> = {
@@ -25,6 +25,7 @@ export function ExamList() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
+  const [filter, setFilter] = useState("");
   const nav = useNavigate();
 
   const load = () => api.get<any[]>("/admin/exams").then(setRows).catch((e) => setError(e.message));
@@ -32,35 +33,75 @@ export function ExamList() {
 
   if (error) return <ErrorState message={error} onRetry={load} />;
 
+  const shown = (rows ?? []).filter((e) => !filter || e.status === filter);
+  const counts = (rows ?? []).reduce((acc: Record<string, number>, e) => {
+    acc[e.status] = (acc[e.status] ?? 0) + 1; return acc;
+  }, {});
+
   return (
-    <div className="space-y-5">
+    <>
       <PageHeader title="Exams" subtitle="Create, schedule and monitor assessments."
-                  actions={<Button onClick={() => setCreating(true)}>New exam</Button>} />
+                  actions={<Button icon="plus" onClick={() => setCreating(true)}>New exam</Button>} />
 
       <Card padded={false}>
-        {!rows ? <Loading /> : rows.length === 0 ? (
-          <div className="p-6"><EmptyState title="No exams yet"
-            body="Create an exam, add questions from the bank, assign candidates and publish it."
-            action={<Button onClick={() => setCreating(true)}>New exam</Button>} /></div>
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-4 py-3">
+          {[["", "All"], ["live", "Live"], ["scheduled", "Scheduled"],
+            ["draft", "Draft"], ["closed", "Closed"]].map(([key, label]) => (
+            <button key={key} onClick={() => setFilter(key)}
+                    className={`rounded-lg px-2.5 py-1 text-[13px] font-medium transition ${
+                      filter === key ? "bg-accent-soft text-accent-text" : "text-ink-muted hover:bg-hover"}`}>
+              {label}
+              <span className="ml-1.5 tabular-nums opacity-60">
+                {key ? (counts[key] ?? 0) : (rows?.length ?? 0)}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {!rows ? <Loading /> : shown.length === 0 ? (
+          <div className="p-5">
+            <EmptyState icon="exams"
+              title={filter ? `No ${filter} exams` : "No exams yet"}
+              body={filter ? "Try another filter."
+                           : "Create an exam, add questions from the bank, share the code and publish it."}
+              action={!filter && <Button icon="plus" onClick={() => setCreating(true)}>New exam</Button>} />
+          </div>
         ) : (
-          <Table head={<tr><th className="th">Exam</th><th className="th">Status</th><th className="th">Duration</th>
-                          <th className="th">Window</th><th className="th">Pass mark</th><th className="th sr-only">Actions</th></tr>}>
-            {rows.map((e) => (
-              <tr key={e.id} className="hover:bg-slate-50">
+          <Table head={<tr>
+                   <th className="th">Exam</th><th className="th">Status</th>
+                   <th className="th">Code</th><th className="th">Duration</th>
+                   <th className="th">Window</th><th className="th">Pass</th>
+                   <th className="th sr-only">Actions</th></tr>}>
+            {shown.map((e) => (
+              <Row key={e.id} onClick={() => nav(`/admin/exams/${e.id}`)}>
                 <td className="td">
-                  <Link to={`/admin/exams/${e.id}`} className="font-medium text-brand-700 hover:underline">{e.title}</Link>
-                  {e.description && <p className="mt-0.5 text-xs text-slate-500">{e.description}</p>}
+                  <p className="font-medium text-ink">{e.title}</p>
+                  {e.description && (
+                    <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">{e.description}</p>
+                  )}
                 </td>
-                <td className="td"><Badge tone={STATUS_TONE[e.status]}>{e.status}</Badge></td>
-                <td className="td">{e.duration_minutes} min</td>
-                <td className="td text-xs">{e.starts_at ? `${when(e.starts_at)} → ${when(e.ends_at)}` : "Always open"}</td>
-                <td className="td">{e.passing_percent}%</td>
-                <td className="td text-right">
-                  <Button variant="ghost" size="sm" onClick={() => nav(`/admin/exams/${e.id}`)}>Build</Button>
-                  <Button variant="ghost" size="sm" onClick={() => nav(`/admin/exams/${e.id}/monitor`)}>Monitor</Button>
-                  <Button variant="ghost" size="sm" onClick={() => nav(`/admin/exams/${e.id}/results`)}>Results</Button>
+                <td className="td">
+                  <Badge tone={STATUS_TONE[e.status]} dot={e.status === "live"}>{e.status}</Badge>
                 </td>
-              </tr>
+                <td className="td font-mono text-xs td-muted">{e.registration_code ?? "—"}</td>
+                <td className="td td-muted">{e.duration_minutes} min</td>
+                <td className="td text-xs td-muted">
+                  {e.starts_at ? `${when(e.starts_at)} → ${when(e.ends_at)}` : "Always open"}
+                </td>
+                <td className="td td-muted">{e.passing_percent}%</td>
+                <td className="td whitespace-nowrap text-right">
+                  {e.status === "live" && (
+                    <Button variant="ghost" size="sm"
+                            onClick={(ev) => { ev.stopPropagation(); nav(`/admin/exams/${e.id}/monitor`); }}>
+                      Monitor
+                    </Button>
+                  )}
+                  <Button variant="ghost" size="sm"
+                          onClick={(ev) => { ev.stopPropagation(); nav(`/admin/exams/${e.id}/results`); }}>
+                    Results
+                  </Button>
+                </td>
+              </Row>
             ))}
           </Table>
         )}
@@ -68,7 +109,7 @@ export function ExamList() {
 
       {creating && <ExamForm onClose={() => setCreating(false)}
                              onSaved={(id) => { setCreating(false); nav(`/admin/exams/${id}`); }} />}
-    </div>
+    </>
   );
 }
 
@@ -119,7 +160,7 @@ function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void;
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={save} loading={busy}>{exam ? "Save" : "Create exam"}</Button></>}>
       <div className="space-y-5">
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         <Field label="Title"><input className="input" value={form.title}
                onChange={(e) => set({ title: e.target.value })}
                placeholder="DevOps Fresher Assessment — September 2026" /></Field>
@@ -154,23 +195,23 @@ function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void;
           </Field>
         </div>
 
-        <div className="rounded-lg border border-slate-200 p-4">
+        <div className="rounded-lg border border-line p-4">
           <h4 className="mb-3 text-sm font-semibold">Behaviour</h4>
           <div className="grid gap-3 sm:grid-cols-2">
             {toggles.map(([key, label, hint]) => (
-              <label key={key} className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-slate-50">
+              <label key={key} className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-hover">
                 <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={form[key]}
                        onChange={(e) => set({ [key]: e.target.checked })} />
-                <span><span className="block text-sm font-medium text-slate-800">{label}</span>
-                      <span className="text-xs text-slate-500">{hint}</span></span>
+                <span><span className="block text-sm font-medium text-ink">{label}</span>
+                      <span className="text-xs text-ink-muted">{hint}</span></span>
               </label>
             ))}
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 p-4">
+        <div className="rounded-lg border border-line p-4">
           <h4 className="mb-1 text-sm font-semibold">Violation policy</h4>
-          <p className="mb-3 text-xs text-slate-500">
+          <p className="mb-3 text-xs text-ink-muted">
             Tab switches and fullscreen exits are counted. A browser cannot reliably
             prevent switching, so these are signals for a human, not a lock.
           </p>
@@ -194,8 +235,9 @@ export function ExamBuilder() {
   const id = Number(examId);
   const [exam, setExam] = useState<any>(null);
   const [questions, setQuestions] = useState<any[]>([]);
-  const [candidates, setCandidates] = useState<any[]>([]);
+  const [overview, setOverview] = useState<any>(null);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState("questions");
   const [picker, setPicker] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -205,12 +247,12 @@ export function ExamBuilder() {
 
   const load = async () => {
     try {
-      const [e, q, c] = await Promise.all([
+      const [e, q, o] = await Promise.all([
         api.get<any>(`/admin/exams/${id}`),
         api.get<any[]>(`/admin/exams/${id}/questions`),
-        api.get<any[]>(`/admin/exams/${id}/candidates`),
+        api.get<any>(`/admin/exams/${id}/overview`),
       ]);
-      setExam(e); setQuestions(q); setCandidates(c);
+      setExam(e); setQuestions(q); setOverview(o);
     } catch (e: any) { setError(e.message); }
   };
   useEffect(() => { load(); }, [id]);
@@ -220,7 +262,7 @@ export function ExamBuilder() {
     const ok = await confirm({
       title: next === "live" ? "Publish this exam?" : "Close this exam?",
       body: next === "live"
-        ? "Assigned candidates will be able to start it inside its window."
+        ? "Registered candidates will be able to start it inside its window."
         : "Nobody will be able to start or continue after closing.",
       confirmLabel: next === "live" ? "Publish" : "Close exam",
       danger: next === "closed",
@@ -234,18 +276,14 @@ export function ExamBuilder() {
   };
 
   const removeExam = async () => {
-    // Say what will be lost before asking. "Are you sure" is not a useful
-    // question when the answer depends on how much work is about to go.
     let impact: any = null;
     try { impact = await api.get<any>(`/admin/exams/${id}/deletion-impact`); }
     catch { /* fall back to a generic warning */ }
-
     const detail = impact
       ? `${impact.registrations} registration(s) and ${impact.attempts} attempt(s) ` +
         `(${impact.submitted} submitted) will be deleted permanently. ` +
         `The ${impact.questions_kept} questions stay in the bank.`
       : "Everything recorded against this exam will be deleted permanently.";
-
     const ok = await confirm({
       title: `Delete "${exam.title}"?`,
       body: `${detail} This cannot be undone.`,
@@ -259,94 +297,133 @@ export function ExamBuilder() {
     } catch (e: any) { toast.error(e.message); }
   };
 
-  const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
-
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!exam) return <Loading />;
 
+  const totalMarks = questions.reduce((sum, q) => sum + q.marks, 0);
+  const registered = overview?.summary?.registered ?? 0;
+
   return (
-    <div className="space-y-5">
+    <>
       <PageHeader
-        breadcrumb={<Link to="/admin/exams" className="hover:underline">Exams</Link>}
         title={exam.title}
-        subtitle={`${exam.duration_minutes} minutes · pass at ${exam.passing_percent}% · ${
-          exam.starts_at ? `${when(exam.starts_at)} → ${when(exam.ends_at)}` : "no fixed window"}`}
+        subtitle={exam.description || undefined}
+        meta={<>
+          <Badge tone={STATUS_TONE[exam.status]} dot={exam.status === "live"}>{exam.status}</Badge>
+          <Badge tone={exam.registration_open ? "green" : "slate"}>
+            registration {exam.registration_open ? "open" : "closed"}
+          </Badge>
+          <span className="text-xs text-ink-muted">
+            {exam.duration_minutes} min · pass at {exam.passing_percent}% ·{" "}
+            {exam.starts_at ? `${when(exam.starts_at)} → ${when(exam.ends_at)}` : "no fixed window"}
+          </span>
+        </>}
         actions={<>
-          <Badge tone={STATUS_TONE[exam.status]}>{exam.status}</Badge>
-          <Button variant="secondary" onClick={() => setSettings(true)}>Settings</Button>
-          <Button variant="secondary" onClick={() => nav(`/admin/exams/${id}/monitor`)}>Monitor</Button>
-          <Button variant={exam.status === "live" ? "danger" : "success"} onClick={publish}>
+          <Button variant="secondary" size="sm" onClick={() => setSettings(true)}>Settings</Button>
+          {exam.status === "live" && (
+            <Button variant="secondary" size="sm" icon="play"
+                    onClick={() => nav(`/admin/exams/${id}/monitor`)}>Monitor</Button>
+          )}
+          <Button variant={exam.status === "live" ? "danger" : "success"} size="sm" onClick={publish}>
             {exam.status === "live" ? "Close exam" : "Publish"}
           </Button>
-          <Button variant="ghost" className="text-rose-600" onClick={removeExam}>Delete</Button>
+          <IconButton icon="trash" label="Delete exam" onClick={removeExam}
+                      className="hover:bg-danger-soft hover:text-danger" />
         </>} />
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div className="card p-4"><p className="text-sm text-slate-500">Questions on the exam</p>
-          <p className="mt-1 text-2xl font-semibold">{questions.length}</p></div>
-        <div className="card p-4"><p className="text-sm text-slate-500">Total marks</p>
-          <p className="mt-1 text-2xl font-semibold">{totalMarks}</p></div>
-        <div className="card p-4"><p className="text-sm text-slate-500">Candidates assigned</p>
-          <p className="mt-1 text-2xl font-semibold">{candidates.length}</p></div>
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Questions on the exam" value={questions.length} icon="bank" />
+        <Stat label="Total marks" value={totalMarks} icon="check" />
+        <Stat label="Registered" value={registered} icon="users"
+              tone={registered ? "indigo" : "slate"} />
+        <Stat label="Completed" value={overview?.summary?.completed ?? 0} icon="flag"
+              tone={(overview?.summary?.completed ?? 0) ? "green" : "slate"}
+              hint={overview?.summary?.in_progress
+                ? `${overview.summary.in_progress} in progress` : undefined} />
       </div>
 
-      <Card title="Questions" subtitle="Order is used as-is unless shuffling is on."
-            actions={<Button size="sm" onClick={() => setPicker(true)}>Add from bank</Button>} padded={false}>
-        {questions.length === 0 ? (
-          <div className="p-6"><EmptyState title="No questions on this exam"
-            body="Add questions from the bank. An exam cannot be published while it is empty." /></div>
-        ) : (
-          <Table head={<tr><th className="th">#</th><th className="th">Question</th><th className="th">Type</th>
-                          <th className="th">Tags</th><th className="th">Marks</th><th className="th sr-only">Remove</th></tr>}>
-            {questions.map((q, i) => (
-              <tr key={q.id} className="hover:bg-slate-50">
-                <td className="td text-slate-400">{i + 1}</td>
-                <td className="td"><span className="font-medium">{q.title}</span>
-                    <span className="ml-2 font-mono text-xs text-slate-400">{q.code}</span></td>
-                <td className="td"><Badge tone="slate">{q.type}</Badge></td>
-                <td className="td">
-                  <div className="flex flex-wrap gap-1">
-                    {(q.tags ?? []).slice(0, 3).map((t: string) => (
-                      <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{t}</span>))}
-                  </div>
-                </td>
-                <td className="td tabular-nums">{q.marks}</td>
-                <td className="td text-right">
-                  <Button variant="ghost" size="sm" className="text-rose-600"
-                          onClick={async () => {
-                            await api.del(`/admin/exams/${id}/questions/${q.id}`);
-                            toast.success("Removed"); load();
-                          }}>Remove</Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </Card>
-
-      <PoolCard examId={id} onChanged={load} />
-
-      <RegistrationCard exam={exam} onChanged={load} />
-
-      <CandidatesCard examId={id} />
-
-      <div className="flex justify-end">
-        <Button variant="secondary" size="sm" onClick={() => setAssigning(true)}>
-          Assign candidates manually
-        </Button>
+      <div className="mb-5">
+        <Tabs active={tab} onChange={setTab} tabs={[
+          { key: "questions", label: "Questions", count: questions.length },
+          { key: "pool", label: "Question pool" },
+          { key: "registration", label: "Registration",
+            badge: exam.registration_open ? "open" : undefined },
+          { key: "candidates", label: "Candidates", count: registered },
+        ]} />
       </div>
+
+      {tab === "questions" && (
+        <Card title="Questions on this exam"
+              subtitle="Order is used as-is unless shuffling is on."
+              actions={<>
+                <Button variant="secondary" size="sm"
+                        onClick={() => setAssigning(true)}>Assign manually</Button>
+                <Button size="sm" icon="plus" onClick={() => setPicker(true)}>Add from bank</Button>
+              </>}
+              padded={false}>
+          {questions.length === 0 ? (
+            <div className="p-5">
+              <EmptyState icon="bank" title="No questions on this exam"
+                          body="Add questions from the bank. An exam cannot be published while it is empty."
+                          action={<Button icon="plus" onClick={() => setPicker(true)}>Add from bank</Button>} />
+            </div>
+          ) : (
+            <Table head={<tr>
+                     <th className="th w-10">#</th><th className="th">Question</th>
+                     <th className="th">Type</th><th className="th">Tags</th>
+                     <th className="th">Level</th><th className="th">Marks</th>
+                     <th className="th sr-only">Remove</th></tr>}>
+              {questions.map((q, i) => (
+                <Row key={q.id}>
+                  <td className="td td-muted tabular-nums">{i + 1}</td>
+                  <td className="td">
+                    <span className="font-medium text-ink">{q.title}</span>
+                    <span className="ml-2 font-mono text-xs text-ink-faint">{q.code}</span>
+                  </td>
+                  <td className="td"><Badge tone={TYPE_TONE[q.type] ?? "slate"}>{q.type}</Badge></td>
+                  <td className="td">
+                    <div className="flex flex-wrap gap-1">
+                      {(q.tags ?? []).slice(0, 3).map((t: string) => (
+                        <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-ink-muted">{t}</span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="td capitalize td-muted">{q.difficulty}</td>
+                  <td className="td tabular-nums">{q.marks}</td>
+                  <td className="td text-right">
+                    <IconButton icon="trash" label="Remove from exam"
+                                className="hover:bg-danger-soft hover:text-danger"
+                                onClick={async () => {
+                                  await api.del(`/admin/exams/${id}/questions/${q.id}`);
+                                  toast.success("Removed"); load();
+                                }} />
+                  </td>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Card>
+      )}
+
+      {tab === "pool" && <PoolCard examId={id} onChanged={load} />}
+      {tab === "registration" && <RegistrationCard exam={exam} onChanged={load} />}
+      {tab === "candidates" && <CandidatesCard examId={id} />}
 
       {picker && <QuestionPicker examId={id} existing={questions.map((q) => q.question_id)}
                                  onClose={() => setPicker(false)}
                                  onAdded={() => { setPicker(false); load(); }} />}
-      {assigning && <CandidatePicker examId={id} existing={candidates.map((c) => c.id)}
+      {assigning && <CandidatePicker examId={id} existing={[]}
                                      onClose={() => setAssigning(false)}
                                      onAdded={() => { setAssigning(false); load(); }} />}
       {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
                              onSaved={() => { setSettings(false); load(); }} />}
-    </div>
+    </>
   );
 }
+
+const TYPE_TONE: Record<string, any> = {
+  mcq: "blue", msq: "indigo", short: "slate", practical: "amber", programming: "green",
+};
 
 const TYPE_LABEL: Record<string, string> = {
   mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
@@ -380,7 +457,7 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
     return (
       <Card title="Question pool"
             subtitle="Add questions to the exam first, then choose how many each candidate is served.">
-        <p className="text-sm text-slate-500">No questions on this exam yet.</p>
+        <p className="text-sm text-ink-muted">No questions on this exam yet.</p>
       </Card>
     );
   }
@@ -417,7 +494,7 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
           actions={<Button size="sm" onClick={save} loading={busy}
                            disabled={problems.length > 0}>Save pool</Button>}
           padded={false}>
-      <div className="divide-y divide-slate-100">
+      <div className="divide-y divide-line">
         {data.types.map((row: any) => {
           const asked = Number(counts[row.type] ?? row.served);
           const tooMany = asked > row.available;
@@ -425,11 +502,11 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
           return (
             <div key={row.type} className="flex flex-wrap items-center gap-4 px-5 py-4">
               <div className="min-w-[180px] flex-1">
-                <p className="text-sm font-medium text-slate-900">{TYPE_LABEL[row.type] ?? row.type}</p>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <p className="text-sm font-medium text-ink">{TYPE_LABEL[row.type] ?? row.type}</p>
+                <p className="mt-0.5 text-xs text-ink-muted">
                   {row.available} on this exam
                   {row.uneven_marks && (
-                    <span className="ml-2 text-amber-700">
+                    <span className="ml-2 text-warn">
                       · worth {row.marks.join(" / ")} marks — candidates would sit different totals
                     </span>
                   )}
@@ -437,13 +514,13 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
               </div>
 
               <div className="flex items-center gap-2">
-                <label className="text-xs text-slate-500">Serve</label>
+                <label className="text-xs text-ink-muted">Serve</label>
                 <input type="number" min={1} max={row.available}
                        className={`input w-24 text-center tabular-nums ${
-                         tooMany || tooFew ? "border-rose-400 ring-2 ring-rose-100" : ""}`}
+                         tooMany || tooFew ? "border-danger ring-2 ring-danger/25" : ""}`}
                        value={counts[row.type] ?? ""}
                        onChange={(e) => setCounts({ ...counts, [row.type]: e.target.value })} />
-                <span className="text-xs text-slate-400">of {row.available}</span>
+                <span className="text-xs text-ink-faint">of {row.available}</span>
               </div>
 
               <div className="w-32 text-right">
@@ -460,9 +537,9 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
         })}
       </div>
 
-      <div className="border-t border-slate-200 bg-slate-50 px-5 py-3 text-sm">
+      <div className="border-t border-line bg-raised px-5 py-3 text-sm">
         {problems.length > 0 ? (
-          <p className="text-rose-700">
+          <p className="text-danger">
             {problems.map((r: any) => {
               const asked = Number(counts[r.type] ?? r.served);
               return asked > r.available
@@ -471,7 +548,7 @@ function PoolCard({ examId, onChanged }: { examId: number; onChanged: () => void
             }).join(" ")}
           </p>
         ) : (
-          <p className="text-slate-600">
+          <p className="text-ink-muted">
             Each candidate sits <strong>{totalServed}</strong> question
             {totalServed === 1 ? "" : "s"} drawn from <strong>{data.total_available}</strong> on
             this exam.
@@ -526,7 +603,7 @@ function CandidatesCard({ examId }: { examId: number }) {
           subtitle="Everyone who registered with this exam's code, and how far they got."
           actions={<Button variant="secondary" size="sm" onClick={load}>Refresh</Button>}
           padded={false}>
-      <div className="grid gap-3 border-b border-slate-200 p-5 sm:grid-cols-5">
+      <div className="grid gap-3 border-b border-line p-5 sm:grid-cols-5">
         {[
           ["Registered", s.registered, "slate"],
           ["Not started", s.not_started, "slate"],
@@ -534,11 +611,11 @@ function CandidatesCard({ examId }: { examId: number }) {
           ["Completed", s.completed, "green"],
           ["Flagged", s.flagged, s.flagged ? "red" : "slate"],
         ].map(([label, value, tone]) => (
-          <div key={label as string} className="rounded-lg bg-slate-50 px-4 py-3">
-            <p className="text-xs text-slate-500">{label}</p>
+          <div key={label as string} className="rounded-lg bg-raised px-4 py-3">
+            <p className="text-xs text-ink-muted">{label}</p>
             <p className={`mt-0.5 text-2xl font-semibold tabular-nums ${
-              tone === "red" ? "text-rose-600" : tone === "green" ? "text-emerald-600"
-              : tone === "blue" ? "text-blue-600" : "text-slate-900"}`}>{value}</p>
+              tone === "red" ? "text-danger" : tone === "green" ? "text-ok"
+              : tone === "blue" ? "text-blue-600" : "text-ink"}`}>{value}</p>
           </div>
         ))}
       </div>
@@ -556,31 +633,31 @@ function CandidatesCard({ examId }: { examId: number }) {
                  <th className="th">Flags</th><th className="th sr-only">Open</th>
                </tr>}>
           {data.candidates.map((c: any) => (
-            <tr key={c.user_id} className={c.flagged ? "bg-rose-50/40" : "hover:bg-slate-50"}>
+            <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
               <td className="td">
-                <p className="font-medium text-slate-900">{c.name}</p>
-                <p className="text-xs text-slate-500">{c.email}{c.phone ? ` · ${c.phone}` : ""}</p>
+                <p className="font-medium text-ink">{c.name}</p>
+                <p className="text-xs text-ink-muted">{c.email}{c.phone ? ` · ${c.phone}` : ""}</p>
               </td>
               <td className="td font-mono text-xs">{c.candidate_id ?? "—"}</td>
-              <td className="td text-xs text-slate-500">{when(c.registered_at)}</td>
+              <td className="td text-xs text-ink-muted">{when(c.registered_at)}</td>
               <td className="td">
                 {c.acknowledged ? <Badge tone="green">accepted</Badge>
-                                : <span className="text-xs text-slate-400">—</span>}
+                                : <span className="text-xs text-ink-faint">—</span>}
               </td>
               <td className="td"><Badge tone={TONE[c.status]}>{LABEL[c.status]}</Badge></td>
               <td className="td tabular-nums">
-                {c.score != null ? `${c.score} / ${c.max_score}` : <span className="text-slate-300">—</span>}
+                {c.score != null ? `${c.score} / ${c.max_score}` : <span className="text-ink-faint">—</span>}
               </td>
               <td className="td">
                 {c.violations > 0 ? <Badge tone={c.flagged ? "red" : "amber"}>{c.violations}</Badge>
-                                  : <span className="text-slate-300">0</span>}
+                                  : <span className="text-ink-faint">0</span>}
               </td>
               <td className="td whitespace-nowrap text-right">
                 {c.attempt_id && (
                   <Button variant="ghost" size="sm"
                           onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>Review</Button>
                 )}
-                <Button variant="ghost" size="sm" className="text-rose-600"
+                <Button variant="ghost" size="sm" className="text-danger"
                         onClick={() => removeCandidate(c)}>Remove</Button>
               </td>
             </tr>
@@ -630,7 +707,7 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
           <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
             Exam code — share this with candidates
           </p>
-          <p className="mt-0.5 font-mono text-xl font-semibold tracking-wide text-slate-900">
+          <p className="mt-0.5 font-mono text-xl font-semibold tracking-wide text-ink">
             {exam.registration_code}
           </p>
         </div>
@@ -662,7 +739,7 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
         </div>
       </div>
       {exam.registration_open && (
-        <p className="mt-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        <p className="mt-4 rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">
           Candidates can register at <code>/register</code> with this code. No account
           is needed first — they choose their own password while registering.
         </p>
@@ -754,8 +831,8 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-raised px-3 py-2 text-xs">
+            <label className="flex cursor-pointer items-center gap-2 text-ink">
               <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
                      checked={allShownPicked}
                      onChange={(e) => setPicked(e.target.checked
@@ -763,27 +840,27 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
                        : picked.filter((id) => !shown.some((r) => r.id === id)))} />
               Select all {shown.length} shown
             </label>
-            <span className="text-slate-500">
+            <span className="text-ink-muted">
               {picked.length} selected{marks > 0 && ` · ${marks} marks`}
             </span>
           </div>
 
           {shown.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-500">
+            <p className="py-8 text-center text-sm text-ink-muted">
               No questions match these filters.
             </p>
           ) : (
             <div className="max-h-[46vh] space-y-1.5 overflow-y-auto pr-1">
               {shown.map((q) => (
                 <label key={q.id}
-                       className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50">
+                       className="flex cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2.5 hover:bg-hover">
                   <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-600"
                          checked={picked.includes(q.id)}
                          onChange={(e) => setPicked(e.target.checked
                            ? [...picked, q.id] : picked.filter((x) => x !== q.id))} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{q.title}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-ink-muted">
                       <span className="font-mono">{q.code}</span> · {q.difficulty} · {q.marks} marks
                       {(q.tags ?? []).length > 0 && ` · ${q.tags.join(", ")}`}
                     </p>
@@ -840,11 +917,11 @@ function CandidatePicker({ examId, existing, onClose, onAdded }: {
       ) : (
         <div className="space-y-1.5">
           {available.map((c) => (
-            <label key={c.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-slate-50">
+            <label key={c.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2.5 hover:bg-hover">
               <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={picked.includes(c.id)}
                      onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
               <div><p className="text-sm font-medium">{c.full_name}</p>
-                   <p className="text-xs text-slate-500">{c.email}</p></div>
+                   <p className="text-xs text-ink-muted">{c.email}</p></div>
             </label>
           ))}
         </div>

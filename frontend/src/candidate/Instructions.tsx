@@ -89,9 +89,9 @@ export function Instructions() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <p className="text-sm text-slate-500">Welcome, {data.candidate.name}</p>
+        <p className="text-sm text-ink-muted">Welcome, {data.candidate.name}</p>
         <h1 className="mt-1 text-2xl font-semibold">{exam.title}</h1>
-        {exam.description && <p className="mt-1 text-sm text-slate-600">{exam.description}</p>}
+        {exam.description && <p className="mt-1 text-sm text-ink-muted">{exam.description}</p>}
       </div>
 
       <Card>
@@ -103,13 +103,13 @@ export function Instructions() {
             ["Pass mark", `${exam.passing_percent}%`],
           ].map(([label, value]) => (
             <div key={label as string}>
-              <dt className="text-xs uppercase tracking-wide text-slate-400">{label}</dt>
-              <dd className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{value}</dd>
+              <dt className="text-xs uppercase tracking-wide text-ink-faint">{label}</dt>
+              <dd className="mt-1 text-xl font-semibold tabular-nums text-ink">{value}</dd>
             </div>
           ))}
         </dl>
         {(exam.starts_at || exam.ends_at) && (
-          <p className="mt-4 border-t border-slate-200 pt-3 text-center text-sm text-slate-500">
+          <p className="mt-4 border-t border-line pt-3 text-center text-sm text-ink-muted">
             Window: {exam.starts_at ? when(exam.starts_at) : "open now"} → {exam.ends_at ? when(exam.ends_at) : "no fixed end"}
           </p>
         )}
@@ -123,17 +123,17 @@ export function Instructions() {
                 {i + 1}
               </span>
               <div>
-                <p className="text-sm font-medium text-slate-900">{heading}</p>
-                <p className="mt-0.5 text-sm text-slate-600">{detail}</p>
+                <p className="text-sm font-medium text-ink">{heading}</p>
+                <p className="mt-0.5 text-sm text-ink-muted">{detail}</p>
               </div>
             </li>
           ))}
         </ol>
 
-        <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-lg border border-slate-300 bg-slate-50 p-4 transition hover:bg-slate-100">
+        <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-lg border border-line-strong bg-raised p-4 transition hover:bg-hover">
           <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600"
                  checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-          <span className="text-sm text-slate-800">
+          <span className="text-sm text-ink">
             I have read and understood the instructions and rules above, and I agree
             that leaving the exam window will be recorded.
           </span>
@@ -143,21 +143,21 @@ export function Instructions() {
       {waiting ? (
         <Card>
           <div className="text-center">
-            <p className="text-sm text-slate-500">The exam opens in</p>
+            <p className="text-sm text-ink-muted">The exam opens in</p>
             <p className="mt-1 font-mono text-4xl font-semibold tabular-nums text-brand-700">
               {formatWait(countdown)}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-ink-faint">
               Opens at {when(exam.starts_at)}
             </p>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-ink-muted">
               Keep this page open. The Start button appears automatically.
             </p>
           </div>
         </Card>
       ) : !data.can_start ? (
         <Card>
-          <p className="text-center text-sm text-amber-800">
+          <p className="text-center text-sm text-warn">
             {data.blocked_reason || "This exam is not available to start."}
           </p>
         </Card>
@@ -175,7 +175,7 @@ export function Instructions() {
         </div>
       </div>
       {!agreed && data.can_start && (
-        <p className="text-right text-xs text-slate-500">
+        <p className="text-right text-xs text-ink-muted">
           Tick the box above to enable the Start button.
         </p>
       )}

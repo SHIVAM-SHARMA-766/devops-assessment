@@ -137,24 +137,24 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
     return (
       <Modal open onClose={onClose} wide title="What kind of question?"
              footer={<Button variant="secondary" onClick={onClose}>Cancel</Button>}>
-        <p className="mb-4 text-sm text-slate-500">
+        <p className="mb-4 text-sm text-ink-muted">
           The type decides how the question is graded, so it is chosen first and
           only the fields that type needs are shown afterwards.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {TYPES.map((t) => (
             <button key={t.value} onClick={() => pickType(t.value)}
-                    className="group flex items-start gap-3 rounded-xl border border-slate-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40">
-              <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600 group-hover:bg-brand-100 group-hover:text-brand-700">
+                    className="group flex items-start gap-3 rounded-xl border border-line p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40">
+              <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-sunken text-ink-muted group-hover:bg-brand-100 group-hover:text-brand-700">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}
                      strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
                   <path d={t.icon} />
                 </svg>
               </span>
               <span className="min-w-0">
-                <span className="block text-sm font-semibold text-slate-900">{t.label}</span>
-                <span className="block text-sm text-slate-600">{t.blurb}</span>
-                <span className="mt-1 block text-xs text-slate-400">{t.detail}</span>
+                <span className="block text-sm font-semibold text-ink">{t.label}</span>
+                <span className="block text-sm text-ink-muted">{t.blurb}</span>
+                <span className="mt-1 block text-xs text-ink-faint">{t.detail}</span>
               </span>
             </button>
           ))}
@@ -179,7 +179,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
              </Button>
            </>}>
       <div className="space-y-6">
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
         {/* ------------------------------------------------- basics ------ */}
         <Section title="Basics">
@@ -221,11 +221,11 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                                    "**bold**  `inline code`  # heading  - bullet\n\n" +
                                    "```\n$ ls -l /srv\n```"} />
             {showPreview && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+              <div className="rounded-lg border border-line bg-raised p-4">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-faint">
                   As the candidate sees it
                 </p>
-                <h4 className="text-base font-semibold text-slate-900">{form.title || "Untitled"}</h4>
+                <h4 className="text-base font-semibold text-ink">{form.title || "Untitled"}</h4>
                 <Markdown source={form.body_md} className="mt-2" />
               </div>
             )}
@@ -240,7 +240,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         {/* ---------------------------------------------- type specific -- */}
         {(form.type === "mcq" || form.type === "msq") && (
           <Section title="Options"
-                   aside={<span className="text-xs text-slate-500">
+                   aside={<span className="text-xs text-ink-muted">
                      {form.type === "mcq" ? "Tick the one correct option"
                                           : "Tick every correct option"}
                    </span>}>
@@ -266,7 +266,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                   <input className="input" placeholder={`Option ${i + 1}`} value={o.text}
                          onChange={(e) => setOption(i, { text: e.target.value })} />
                   <button type="button" aria-label="Remove option"
-                          className="shrink-0 rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          className="shrink-0 rounded p-1.5 text-ink-faint hover:bg-danger-soft hover:text-danger"
                           onClick={() => set({ options: form.options.filter((_: any, k: number) => k !== i) })}>✕</button>
                 </div>
               ))}
@@ -289,7 +289,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                           e.target.value.split("\n").map((x) => x.trim()).filter(Boolean) })}
                         placeholder={"git checkout -b\ngit switch -c"} />
             </Field>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
+            <label className="flex items-center gap-2 text-sm text-ink">
               <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={form.case_sensitive}
                      onChange={(e) => set({ case_sensitive: e.target.checked })} />
               Case sensitive
@@ -328,7 +328,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                 </p>
               </Field>
             </div>
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
               The environment's setup script plants <code>$EXAM_FLAG</code>. Build the image and
               make sure the worker host can see it before using this question in a live exam.
             </p>
@@ -358,20 +358,20 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                             }}
                             className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
                               on ? "border-brand-400 bg-brand-50 text-brand-700"
-                                 : "border-slate-300 bg-white text-slate-500 hover:bg-slate-50"}`}>
+                                 : "border-line-strong bg-surface text-ink-muted hover:bg-hover"}`}>
                       {on ? "✓ " : ""}{l.label}
                     </button>
                   );
                 })}
               </div>
               {form.allowed_languages.length === 0 && (
-                <p className="mt-2 text-xs text-emerald-700">
+                <p className="mt-2 text-xs text-ok">
                   Every language, including any added to the platform later.
                 </p>
               )}
               {form.allowed_languages.length > 0 &&
                form.allowed_languages.length < languages.length && (
-                <p className="mt-2 text-xs text-amber-700">
+                <p className="mt-2 text-xs text-warn">
                   Candidates who do not know {form.allowed_languages.length === 1
                     ? "this language" : "one of these"} cannot answer this question.
                 </p>
@@ -385,10 +385,10 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                      onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
             </Field>
 
-            <div className="rounded-lg border border-slate-200 p-3">
+            <div className="rounded-lg border border-line p-3">
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium text-slate-700">Starter code</p>
-                <span className="text-xs text-slate-500">
+                <p className="text-sm font-medium text-ink">Starter code</p>
+                <span className="text-xs text-ink-muted">
                   optional — each language already has a sensible default
                 </span>
               </div>
@@ -400,10 +400,10 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                     <button key={l.key} type="button"
                             onClick={() => setStarterFor(starterFor === l.key ? "" : l.key)}
                             className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                              starterFor === l.key ? "bg-slate-800 text-white"
-                                                   : "bg-slate-100 text-slate-600"}`}>
+                              starterFor === l.key ? "bg-accent text-ink-inverse"
+                                                   : "bg-sunken text-ink-muted"}`}>
                       {l.label}
-                      {form.starters[l.key]?.trim() && <span className="ml-1 text-emerald-500">•</span>}
+                      {form.starters[l.key]?.trim() && <span className="ml-1 text-ok">•</span>}
                     </button>
                   ))}
               </div>
@@ -418,7 +418,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <p className="text-sm font-medium text-slate-700">Test cases</p>
+                <p className="text-sm font-medium text-ink">Test cases</p>
                 <Button variant="secondary" size="sm"
                         onClick={() => set({ test_cases: [...form.test_cases, {
                           name: `Hidden ${form.test_cases.length}`, stdin: "",
@@ -429,18 +429,18 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
               <div className="space-y-3">
                 {form.test_cases.map((t: any, i: number) => (
                   <div key={i} className={`rounded-lg border p-3 ${
-                    t.is_hidden ? "border-slate-200 bg-slate-50" : "border-emerald-200 bg-emerald-50/40"}`}>
+                    t.is_hidden ? "border-line bg-raised" : "border-ok/30 bg-ok-soft/40"}`}>
                     <div className="mb-2 flex flex-wrap items-center gap-3">
                       <input className="input max-w-[170px]" placeholder="Name" value={t.name}
                              onChange={(e) => setCase(i, { name: e.target.value })} />
-                      <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                      <label className="flex items-center gap-1.5 text-xs text-ink-muted">
                         <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
                                checked={!t.is_hidden}
                                onChange={(e) => setCase(i, { is_hidden: !e.target.checked })} />
                         Visible to candidate
                       </label>
                       <button type="button" aria-label="Remove test"
-                              className="ml-auto rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              className="ml-auto rounded p-1 text-ink-faint hover:bg-danger-soft hover:text-danger"
                               onClick={() => set({ test_cases: form.test_cases.filter((_: any, k: number) => k !== i) })}>✕</button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -482,11 +482,11 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         </Section>
 
         {issues.length > 0 && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
+          <div className="rounded-lg border border-warn/30 bg-warn-soft p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-warn">
               Before you can save
             </p>
-            <ul className="mt-1.5 space-y-1 text-sm text-amber-900">
+            <ul className="mt-1.5 space-y-1 text-sm text-warn">
               {issues.map((p) => <li key={p}>• {p}</li>)}
             </ul>
           </div>
@@ -501,8 +501,8 @@ function Section({ title, aside, children }: {
 }) {
   return (
     <section>
-      <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-2">
-        <h4 className="text-sm font-semibold text-slate-900">{title}</h4>
+      <div className="mb-3 flex items-center justify-between border-b border-line pb-2">
+        <h4 className="text-sm font-semibold text-ink">{title}</h4>
         {aside}
       </div>
       <div className="space-y-4">{children}</div>

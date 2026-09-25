@@ -34,7 +34,7 @@ export function CandidateHome() {
     <div className="mx-auto max-w-5xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Your assessments</h1>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1 text-sm text-ink-muted">
           Assessments you have registered for or been assigned. You can only start
           one inside its scheduled window.
         </p>
@@ -55,19 +55,19 @@ export function CandidateHome() {
                     {exam.attempts_used >= exam.max_attempts && !exam.active_attempt_id &&
                       <Badge tone="slate">Completed</Badge>}
                   </div>
-                  {exam.description && <p className="mt-1 text-sm text-slate-600">{exam.description}</p>}
-                  <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-500">
-                    <div><dt className="inline font-medium text-slate-600">Duration: </dt>
+                  {exam.description && <p className="mt-1 text-sm text-ink-muted">{exam.description}</p>}
+                  <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-ink-muted">
+                    <div><dt className="inline font-medium text-ink-muted">Duration: </dt>
                          <dd className="inline">{exam.duration_minutes} minutes</dd></div>
-                    {exam.starts_at && <div><dt className="inline font-medium text-slate-600">Opens: </dt>
+                    {exam.starts_at && <div><dt className="inline font-medium text-ink-muted">Opens: </dt>
                          <dd className="inline">{when(exam.starts_at)}</dd></div>}
-                    {exam.ends_at && <div><dt className="inline font-medium text-slate-600">Closes: </dt>
+                    {exam.ends_at && <div><dt className="inline font-medium text-ink-muted">Closes: </dt>
                          <dd className="inline">{when(exam.ends_at)}</dd></div>}
-                    <div><dt className="inline font-medium text-slate-600">Attempts: </dt>
+                    <div><dt className="inline font-medium text-ink-muted">Attempts: </dt>
                          <dd className="inline">{exam.attempts_used} of {exam.max_attempts}</dd></div>
                   </dl>
                   {!exam.can_start && exam.blocked_reason && (
-                    <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                    <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
                       {exam.blocked_reason}
                     </p>
                   )}
@@ -93,7 +93,7 @@ export function CandidateHome() {
       <AddByCode onAdded={load} />
 
       <Card title="Before you start">
-        <ul className="space-y-2 text-sm text-slate-600">
+        <ul className="space-y-2 text-sm text-ink-muted">
           {[
             "The timer runs on the server. Refreshing, closing the tab or losing connection does not pause it.",
             "Your answers save automatically as you work.",
@@ -186,13 +186,13 @@ export function CandidateResult() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div className="text-center">
-        <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-emerald-100 text-3xl text-emerald-700">
+        <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-ok-soft text-3xl text-ok">
           ✓
         </div>
         <h1 className="mt-4 text-2xl font-semibold">
           {expired ? "Time is up — your exam was submitted" : "Your exam has been submitted"}
         </h1>
-        <p className="mt-2 text-sm text-slate-500">
+        <p className="mt-2 text-sm text-ink-muted">
           {data.exam_title}
         </p>
       </div>
@@ -200,17 +200,17 @@ export function CandidateResult() {
       <Card>
         <dl className="grid gap-4 sm:grid-cols-3 text-center">
           <div>
-            <dt className="text-sm text-slate-500">Questions answered</dt>
+            <dt className="text-sm text-ink-muted">Questions answered</dt>
             <dd className="mt-1 text-2xl font-semibold tabular-nums">
-              {data.answered}<span className="text-base text-slate-400"> / {data.total}</span>
+              {data.answered}<span className="text-base text-ink-faint"> / {data.total}</span>
             </dd>
           </div>
           <div>
-            <dt className="text-sm text-slate-500">Time taken</dt>
+            <dt className="text-sm text-ink-muted">Time taken</dt>
             <dd className="mt-1 text-2xl font-semibold tabular-nums">{data.time_taken_minutes} min</dd>
           </div>
           <div>
-            <dt className="text-sm text-slate-500">Submitted</dt>
+            <dt className="text-sm text-ink-muted">Submitted</dt>
             <dd className="mt-1 text-2xl font-semibold">{timeOnly(data.submitted_at)}</dd>
           </div>
         </dl>
@@ -220,7 +220,7 @@ export function CandidateResult() {
         <ResultBreakdown data={data} />
       ) : (
         <Card title="What happens next">
-          <ul className="space-y-2 text-sm text-slate-600">
+          <ul className="space-y-2 text-sm text-ink-muted">
             {[
               "Your answers have been recorded. Nothing further is needed from you.",
               "Scores are not shown here — the hiring team reviews every submission before results are shared.",
@@ -259,8 +259,8 @@ function ResultBreakdown({ data }: { data: any }) {
             return (
               <div key={s.module}>
                 <div className="mb-1.5 flex items-center justify-between text-sm">
-                  <span className="font-medium capitalize text-slate-700">{s.module}</span>
-                  <span className="tabular-nums text-slate-500">{s.score} / {s.max_score}</span>
+                  <span className="font-medium capitalize text-ink">{s.module}</span>
+                  <span className="tabular-nums text-ink-muted">{s.score} / {s.max_score}</span>
                 </div>
                 <ProgressBar value={pct} tone={pct >= 50 ? "emerald" : "amber"} />
               </div>
@@ -282,7 +282,7 @@ function FeedbackCard({ attemptId, already }: { attemptId: number; already: bool
   if (sent) {
     return (
       <Card>
-        <p className="text-center text-sm text-slate-600">
+        <p className="text-center text-sm text-ink-muted">
           Thank you for your feedback.
         </p>
       </Card>
@@ -312,8 +312,8 @@ function FeedbackCard({ attemptId, already }: { attemptId: number; already: bool
                       aria-label={`${n} out of 5`}
                       className={`h-10 w-10 rounded-lg border text-sm font-medium transition ${
                         rating === n
-                          ? "border-brand-500 bg-brand-600 text-white"
-                          : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                          ? "border-accent bg-accent text-ink-inverse"
+                          : "border-line-strong bg-surface text-ink-muted hover:bg-hover"}`}>
                 {n}
               </button>
             ))}

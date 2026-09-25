@@ -42,7 +42,7 @@ export function Monitor() {
   return (
     <div className="space-y-5">
       <PageHeader title={data.exam.title}
-        breadcrumb={<>Live monitor{live && <span className="ml-2 text-emerald-600">● updating</span>}</>}
+        breadcrumb={<>Live monitor{live && <span className="ml-2 text-ok">● updating</span>}</>}
         subtitle={`${data.exam.duration_minutes} minutes · ${data.exam.status}`}
         actions={<>
           <Button variant="secondary" onClick={() => setLive((v) => !v)}>
@@ -69,30 +69,30 @@ export function Monitor() {
           {data.candidates.map((c: any) => {
             const st = STATUS[c.status] ?? STATUS.not_started;
             return (
-              <tr key={c.user_id} className={c.flagged ? "bg-rose-50/40" : "hover:bg-slate-50"}>
-                <td className="td"><p className="font-medium text-slate-900">{c.name}</p>
-                    <p className="text-xs text-slate-500">{c.email}</p></td>
+              <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
+                <td className="td"><p className="font-medium text-ink">{c.name}</p>
+                    <p className="text-xs text-ink-muted">{c.email}</p></td>
                 <td className="td"><Badge tone={st.tone}>{st.label}</Badge></td>
                 <td className="td">
                   {c.total > 0 ? (
                     <div className="flex items-center gap-2">
                       <div className="w-28"><ProgressBar value={c.progress} tone="emerald" /></div>
-                      <span className="tabular-nums text-xs text-slate-500">{c.answered}/{c.total}</span>
+                      <span className="tabular-nums text-xs text-ink-muted">{c.answered}/{c.total}</span>
                     </div>
-                  ) : <span className="text-xs text-slate-400">—</span>}
+                  ) : <span className="text-xs text-ink-faint">—</span>}
                 </td>
                 <td className="td tabular-nums">
                   {c.remaining_seconds != null
-                    ? <span className={c.remaining_seconds < 300 ? "font-semibold text-rose-600" : ""}>
+                    ? <span className={c.remaining_seconds < 300 ? "font-semibold text-danger" : ""}>
                         {clock(c.remaining_seconds)}</span>
-                    : <span className="text-slate-400">—</span>}
+                    : <span className="text-ink-faint">—</span>}
                 </td>
                 <td className="td">
                   {c.violations > 0
                     ? <Badge tone={c.flagged ? "red" : "amber"}>{c.violations}</Badge>
-                    : <span className="text-slate-300">0</span>}
+                    : <span className="text-ink-faint">0</span>}
                 </td>
-                <td className="td tabular-nums">{c.score != null ? c.score : <span className="text-slate-400">—</span>}</td>
+                <td className="td tabular-nums">{c.score != null ? c.score : <span className="text-ink-faint">—</span>}</td>
                 <td className="td text-right">
                   {c.attempt_id && (
                     <Button variant="ghost" size="sm" onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>

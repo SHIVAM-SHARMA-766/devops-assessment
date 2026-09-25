@@ -6,7 +6,7 @@ import "./index.css";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { LoginPage, RegisterPage } from "./auth/AuthPages";
 import { Layout } from "./components/Layout";
-import { ConfirmProvider, Loading } from "./components/ui";
+import { ConfirmProvider, Loading, ThemeProvider } from "./components/ui";
 import { ToastProvider } from "./lib/toast";
 
 import { AdminDashboard, AuditLog, Results } from "./admin/Results";
@@ -74,11 +74,13 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <BrowserRouter>
-      <ToastProvider>
-        <ConfirmProvider>
-          <AuthProvider><App /></AuthProvider>
-        </ConfirmProvider>
-      </ToastProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <ConfirmProvider>
+            <AuthProvider><App /></AuthProvider>
+          </ConfirmProvider>
+        </ToastProvider>
+      </ThemeProvider>
     </BrowserRouter>
   </React.StrictMode>
 );

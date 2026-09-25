@@ -41,7 +41,7 @@ export function TagInput({ value, onChange, suggestions = [] }: {
 
   return (
     <div ref={box} className="relative">
-      <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 py-1.5 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-100">
+      <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 py-1.5 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-100">
         {value.map((tag) => (
           <span key={tag}
                 className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-200">
@@ -51,7 +51,7 @@ export function TagInput({ value, onChange, suggestions = [] }: {
           </span>
         ))}
         <input
-          className="min-w-[8rem] flex-1 border-0 p-0.5 text-sm outline-none placeholder:text-slate-400"
+          className="min-w-[8rem] flex-1 border-0 p-0.5 text-sm outline-none placeholder:text-ink-faint"
           value={draft}
           placeholder={value.length ? "Add another…" : "linux, permissions, chmod…"}
           onChange={(e) => { setDraft(e.target.value); setOpen(true); }}
@@ -67,13 +67,13 @@ export function TagInput({ value, onChange, suggestions = [] }: {
       </div>
 
       {open && matches.length > 0 && (
-        <ul className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+        <ul className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-line bg-surface py-1 shadow-lg">
           {matches.map((s) => (
             <li key={s.tag}>
               <button type="button" onMouseDown={(e) => { e.preventDefault(); add(s.tag); }}
-                      className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-slate-50">
+                      className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-hover">
                 <span>{s.tag}</span>
-                <span className="text-xs text-slate-400">{s.count}</span>
+                <span className="text-xs text-ink-faint">{s.count}</span>
               </button>
             </li>
           ))}

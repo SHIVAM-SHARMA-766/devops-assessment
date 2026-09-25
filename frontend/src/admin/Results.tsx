@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { percent, when } from "../lib/format";
 import { PageHeader } from "../components/Layout";
-import { Badge, Button, Card, EmptyState, ErrorState, Loading, Stat, Table } from "../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Loading, Row, Stat, Table } from "../components/ui";
 import { useToast } from "../lib/toast";
+
+const STATUS_TONE: Record<string, any> = {
+  draft: "slate", scheduled: "amber", live: "green", closed: "red",
+};
 
 export function Results() {
   const { examId } = useParams();
@@ -63,7 +67,7 @@ export function Results() {
       </div>
 
       <Card padded={false}>
-        <div className="flex flex-wrap gap-3 border-b border-slate-200 p-4">
+        <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <select className="input max-w-[180px]" value={filter.outcome}
                   onChange={(e) => setFilter({ ...filter, outcome: e.target.value })}>
             <option value="">All outcomes</option>
@@ -87,18 +91,18 @@ export function Results() {
                           <th className="th">Time taken</th><th className="th">Flags</th>
                           <th className="th">Submitted</th><th className="th sr-only">Review</th></tr>}>
             {rows.map((r: any) => (
-              <tr key={r.attempt_id} className={r.flagged ? "bg-rose-50/40" : "hover:bg-slate-50"}>
-                <td className="td"><p className="font-medium text-slate-900">{r.candidate}</p>
-                    <p className="text-xs text-slate-500">{r.email}</p></td>
+              <tr key={r.attempt_id} className={r.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
+                <td className="td"><p className="font-medium text-ink">{r.candidate}</p>
+                    <p className="text-xs text-ink-muted">{r.email}</p></td>
                 <td className="td tabular-nums">{r.score} / {r.max_score}
-                    {r.manually_reviewed && <span className="ml-1.5 text-xs text-amber-600">(reviewed)</span>}</td>
+                    {r.manually_reviewed && <span className="ml-1.5 text-xs text-warn">(reviewed)</span>}</td>
                 <td className="td tabular-nums">{percent(r.percentage)}</td>
                 <td className="td"><Badge tone={r.passed ? "green" : "red"}>{r.passed ? "Passed" : "Not passed"}</Badge></td>
                 <td className="td">{r.time_taken_minutes != null ? `${r.time_taken_minutes} min` : "—"}</td>
                 <td className="td">{r.violations > 0
                   ? <Badge tone={r.flagged ? "red" : "amber"}>{r.violations}</Badge>
-                  : <span className="text-slate-300">0</span>}</td>
-                <td className="td text-xs text-slate-500">{when(r.submitted_at)}</td>
+                  : <span className="text-ink-faint">0</span>}</td>
+                <td className="td text-xs text-ink-muted">{when(r.submitted_at)}</td>
                 <td className="td text-right">
                   <Button variant="ghost" size="sm" onClick={() => nav(`/admin/attempts/${r.attempt_id}`)}>Review</Button>
                 </td>
@@ -114,78 +118,160 @@ export function Results() {
 export function AdminDashboard() {
   const [exams, setExams] = useState<any[] | null>(null);
   const [questions, setQuestions] = useState<any[]>([]);
-
+  const [audit, setAudit] = useState<any[]>([]);
   const nav = useNavigate();
 
   useEffect(() => {
     api.get<any[]>("/admin/exams").then(setExams).catch(() => setExams([]));
-    api.get<any[]>("/admin/questions").then(setQuestions).catch(() => {});
+    api.get<any[]>("/admin/questions?limit=500").then(setQuestions).catch(() => {});
+    api.get<any[]>("/admin/audit?limit=12").then(setAudit).catch(() => {});
   }, []);
 
   if (!exams) return <Loading />;
+
   const live = exams.filter((e) => e.status === "live");
-  const basic = questions.filter((q) => q.difficulty === "basic").length;
+  const scheduled = exams.filter((e) => e.status === "scheduled");
+  const draft = exams.filter((e) => e.status === "draft");
+  const byLevel = questions.reduce((acc: Record<string, number>, q) => {
+    acc[q.difficulty] = (acc[q.difficulty] ?? 0) + 1; return acc;
+  }, {});
+  const byType = questions.reduce((acc: Record<string, number>, q) => {
+    acc[q.type] = (acc[q.type] ?? 0) + 1; return acc;
+  }, {});
+  const tagCounts: Record<string, number> = {};
+  for (const q of questions) for (const t of q.tags ?? []) tagCounts[t] = (tagCounts[t] ?? 0) + 1;
+  const topTags = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]).slice(0, 14);
+
+  const TYPE_LABEL: Record<string, string> = {
+    mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
+    practical: "Practical", programming: "Programming",
+  };
+  const TYPE_TONE: Record<string, string> = {
+    mcq: "bg-info", msq: "bg-accent", short: "bg-ink-faint",
+    practical: "bg-warn", programming: "bg-ok",
+  };
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Dashboard" subtitle="Everything running right now." />
+    <>
+      <PageHeader title="Dashboard" subtitle="Everything running right now."
+                  actions={<>
+                    <Button variant="secondary" icon="bank" onClick={() => nav("/admin/questions")}>
+                      Question bank
+                    </Button>
+                    <Button icon="plus" onClick={() => nav("/admin/exams")}>New exam</Button>
+                  </>} />
 
-      <div className="grid gap-4 sm:grid-cols-4">
-        <Stat label="Exams" value={exams.length} />
-        <Stat label="Live now" value={live.length} tone={live.length ? "green" : "slate"} />
-        <Stat label="Questions in bank" value={questions.length} />
-        <Stat label="Questions by level" value={`${basic} basic`} hint={`${questions.length} in total`} />
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Live now" value={live.length} icon="play"
+              tone={live.length ? "green" : "slate"}
+              hint={live.length ? "candidates can start" : "nothing open"} />
+        <Stat label="Scheduled" value={scheduled.length} icon="clock" tone="amber"
+              hint={scheduled.length ? "waiting for their window" : "none upcoming"} />
+        <Stat label="Drafts" value={draft.length} icon="exams"
+              hint={draft.length ? "not published yet" : "none"} />
+        <Stat label="Questions in bank" value={questions.length} icon="bank" tone="indigo"
+              hint={Object.entries(byLevel).map(([k, v]) => `${v} ${k}`).join(" · ") || "empty"} />
       </div>
 
-      <Card title="Live exams" subtitle="Open the monitor to watch candidates in real time." padded={false}>
-        {live.length === 0 ? (
-          <div className="p-6"><EmptyState title="Nothing live right now"
-            body="Publish an exam to make it available to assigned candidates."
-            action={<Button onClick={() => nav("/admin/exams")}>Go to exams</Button>} /></div>
-        ) : (
-          <Table head={<tr><th className="th">Exam</th><th className="th">Duration</th>
-                          <th className="th">Window</th><th className="th sr-only">Open</th></tr>}>
-            {live.map((e) => (
-              <tr key={e.id} className="hover:bg-slate-50">
-                <td className="td font-medium">{e.title}</td>
-                <td className="td">{e.duration_minutes} min</td>
-                <td className="td text-xs">{e.starts_at ? `${when(e.starts_at)} → ${when(e.ends_at)}` : "Always open"}</td>
-                <td className="td text-right">
-                  <Button size="sm" onClick={() => nav(`/admin/exams/${e.id}/monitor`)}>Monitor</Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </Card>
+      <div className="grid gap-5 lg:grid-cols-3">
+        <div className="lg:col-span-2">
+          <Card title="Exams" subtitle="Live first, then scheduled, then drafts." padded={false}
+                actions={<Button variant="ghost" size="sm" onClick={() => nav("/admin/exams")}>
+                  View all
+                </Button>}>
+            {exams.length === 0 ? (
+              <div className="p-5">
+                <EmptyState icon="exams" title="No exams yet"
+                            body="Create an exam, add questions from the bank, then publish it."
+                            action={<Button icon="plus" onClick={() => nav("/admin/exams")}>New exam</Button>} />
+              </div>
+            ) : (
+              <Table head={<tr>
+                       <th className="th">Exam</th><th className="th">Status</th>
+                       <th className="th">Code</th><th className="th">Duration</th>
+                       <th className="th sr-only">Open</th></tr>}>
+                {[...live, ...scheduled, ...draft].slice(0, 8).map((e) => (
+                  <Row key={e.id} onClick={() => nav(`/admin/exams/${e.id}`)}>
+                    <td className="td font-medium">{e.title}</td>
+                    <td className="td"><Badge tone={STATUS_TONE[e.status]} dot={e.status === "live"}>
+                      {e.status}</Badge></td>
+                    <td className="td font-mono text-xs td-muted">{e.registration_code ?? "—"}</td>
+                    <td className="td td-muted">{e.duration_minutes} min</td>
+                    <td className="td text-right">
+                      {e.status === "live" && (
+                        <Button variant="ghost" size="sm"
+                                onClick={(ev) => { ev.stopPropagation(); nav(`/admin/exams/${e.id}/monitor`); }}>
+                          Monitor
+                        </Button>
+                      )}
+                    </td>
+                  </Row>
+                ))}
+              </Table>
+            )}
+          </Card>
+        </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Quick actions">
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => nav("/admin/questions")}>Question bank</Button>
-            <Button variant="secondary" onClick={() => nav("/admin/exams")}>Exams</Button>
-            <Button variant="secondary" onClick={() => nav("/admin/audit")}>Audit log</Button>
-          </div>
-        </Card>
-        <Card title="Question bank by tag">
-          {questions.length === 0 ? (
-            <p className="text-sm text-slate-500">No questions yet.</p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {Object.entries(
-                questions.reduce((acc: Record<string, number>, q) => {
-                  for (const t of q.tags ?? []) acc[t] = (acc[t] ?? 0) + 1;
-                  return acc;
-                }, {})
-              ).sort((a, b) => (b[1] as number) - (a[1] as number)).slice(0, 12)
-               .map(([tag, count]) => (
-                <Badge key={tag} tone="indigo">{tag}: {count as number}</Badge>
-              ))}
-            </div>
-          )}
-        </Card>
+        <div className="space-y-5">
+          <Card title="Bank composition" dense>
+            {questions.length === 0 ? (
+              <p className="text-[13px] text-ink-muted">No questions yet.</p>
+            ) : (
+              <>
+                {/* A single stacked bar reads faster than five numbers. */}
+                <div className="flex h-2 overflow-hidden rounded-full bg-sunken">
+                  {Object.entries(byType).map(([type, n]) => (
+                    <div key={type} className={TYPE_TONE[type] ?? "bg-ink-faint"}
+                         style={{ width: `${(n / questions.length) * 100}%` }}
+                         title={`${TYPE_LABEL[type] ?? type}: ${n}`} />
+                  ))}
+                </div>
+                <ul className="mt-3 space-y-1.5">
+                  {Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([type, n]) => (
+                    <li key={type} className="flex items-center gap-2 text-[13px]">
+                      <span className={`h-2 w-2 rounded-full ${TYPE_TONE[type] ?? "bg-ink-faint"}`} />
+                      <span className="text-ink-muted">{TYPE_LABEL[type] ?? type}</span>
+                      <span className="ml-auto tabular-nums text-ink">{n}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Card>
+
+          <Card title="Tags" dense>
+            {topTags.length === 0 ? (
+              <p className="text-[13px] text-ink-muted">Nothing tagged yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {topTags.map(([tag, n]) => (
+                  <Link key={tag} to={`/admin/questions?tag=${encodeURIComponent(tag)}`}
+                        className="rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-muted
+                                   ring-1 ring-inset ring-line transition hover:bg-hover hover:text-ink">
+                    {tag} <span className="opacity-60">{n}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title="Recent activity" dense padded={false}>
+            {audit.length === 0 ? (
+              <p className="px-4 py-4 text-[13px] text-ink-muted">Nothing yet.</p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {audit.slice(0, 7).map((a) => (
+                  <li key={a.id} className="flex items-center gap-2 px-4 py-2 text-xs">
+                    <span className="truncate font-medium text-ink">{a.action}</span>
+                    <span className="ml-auto shrink-0 text-ink-faint">{when(a.created_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -209,15 +295,15 @@ export function AuditLog() {
                           <th className="th">Actor</th><th className="th">Detail</th>
                           <th className="th">IP</th><th className="th">When</th></tr>}>
             {rows.map((r) => (
-              <tr key={r.id} className="hover:bg-slate-50">
+              <tr key={r.id} className="hover:bg-hover">
                 <td className="td"><Badge tone={r.action.includes("failed") ? "red" : "slate"}>{r.action}</Badge></td>
                 <td className="td text-xs">{r.entity}{r.entity_id ? ` #${r.entity_id}` : ""}</td>
                 <td className="td text-xs">{r.actor_id ?? "—"}</td>
-                <td className="td max-w-xs truncate font-mono text-xs text-slate-500">
+                <td className="td max-w-xs truncate font-mono text-xs text-ink-muted">
                   {Object.keys(r.payload || {}).length ? JSON.stringify(r.payload) : "—"}
                 </td>
-                <td className="td text-xs text-slate-500">{r.ip ?? "—"}</td>
-                <td className="td text-xs text-slate-500">{when(r.created_at)}</td>
+                <td className="td text-xs text-ink-muted">{r.ip ?? "—"}</td>
+                <td className="td text-xs text-ink-muted">{when(r.created_at)}</td>
               </tr>
             ))}
           </Table>

@@ -2,16 +2,17 @@ import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
-import { Button, Field } from "../components/ui";
+import { Button, Field, IconButton, useTheme } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { useAuth } from "./AuthContext";
 
 function Shell({ title, subtitle, children, footer }: {
   title: string; subtitle: string; children: React.ReactNode; footer: React.ReactNode;
 }) {
+  const { dark, toggle } = useTheme();
   return (
-    <div className="flex min-h-screen">
-      <div className="hidden w-1/2 flex-col justify-between bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 p-12 text-white lg:flex">
+    <div className="flex min-h-screen bg-app">
+      <div className="hidden w-1/2 flex-col justify-between bg-gradient-to-br from-indigo-700 via-indigo-600 to-indigo-800 p-12 text-white lg:flex">
         <div className="flex items-center gap-2.5">
           <div className="grid h-9 w-9 place-items-center rounded-lg bg-white/15 font-bold">A</div>
           <span className="text-lg font-semibold">Assessment Platform</span>
@@ -20,11 +21,11 @@ function Shell({ title, subtitle, children, footer }: {
           <h1 className="text-4xl font-semibold leading-tight">
             Technical hiring,<br />measured properly.
           </h1>
-          <p className="mt-4 max-w-md text-brand-100">
+          <p className="mt-4 max-w-md text-indigo-100">
             Multiple choice, short answers, real Linux terminals and code that
             actually runs — scored automatically, reviewed by a human when it matters.
           </p>
-          <ul className="mt-8 space-y-2 text-sm text-brand-100">
+          <ul className="mt-8 space-y-2 text-sm text-indigo-100">
             {["Isolated Linux environment per candidate",
               "Server-authoritative exam timer",
               "Automatic evaluation with manual override"].map((t) => (
@@ -34,15 +35,18 @@ function Shell({ title, subtitle, children, footer }: {
             ))}
           </ul>
         </div>
-        <p className="text-xs text-brand-200">Internal use only.</p>
+        <p className="text-xs text-indigo-200">Internal use only.</p>
       </div>
 
-      <div className="flex w-full items-center justify-center p-6 lg:w-1/2">
-        <div className="w-full max-w-sm">
+      <div className="relative flex w-full items-center justify-center p-6 lg:w-1/2">
+        <div className="absolute right-5 top-5">
+          <IconButton icon={dark ? "sun" : "moon"} label="Toggle theme" onClick={toggle} />
+        </div>
+        <div className="w-full max-w-[25rem]">
           <h2 className="text-2xl font-semibold">{title}</h2>
-          <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+          <p className="mt-1 text-sm text-ink-muted">{subtitle}</p>
           <div className="mt-8 space-y-4">{children}</div>
-          <div className="mt-6 text-center text-sm text-slate-500">{footer}</div>
+          <div className="mt-6 text-center text-sm text-ink-muted">{footer}</div>
         </div>
       </div>
     </div>
@@ -86,15 +90,15 @@ export function LoginPage() {
            subtitle={mode === "candidate"
              ? "Use the email, exam code and password from your registration."
              : "Administrator access."}
-           footer={<>Have an exam code but no account?{" "}
-             <Link className="font-medium text-brand-600 hover:underline" to="/register">
-               Register for your exam
+           footer={<>Have an exam code?{" "}
+             <Link className="font-medium text-accent-text hover:underline" to="/register">
+               Register here
              </Link></>}>
-      <div className="mb-5 flex rounded-lg bg-slate-100 p-1">
+      <div className="mb-5 flex rounded-lg bg-sunken p-1">
         {(["candidate", "admin"] as const).map((m) => (
           <button key={m} type="button" onClick={() => { setMode(m); setError(""); }}
                   className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                    mode === m ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
+                    mode === m ? "bg-accent-soft text-accent-text shadow-sm" : "text-ink-muted hover:text-ink"}`}>
             {m === "candidate" ? "Candidate" : "Administrator"}
           </button>
         ))}
@@ -119,7 +123,7 @@ export function LoginPage() {
                  value={form.password} onChange={(e) => set({ password: e.target.value })}
                  placeholder="••••••••" />
         </Field>
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         <Button type="submit" size="lg" loading={busy} className="w-full">Sign in</Button>
       </form>
     </Shell>
@@ -161,7 +165,7 @@ export function RegisterPage() {
   return (
     <Shell title="Register for your exam"
            subtitle="Enter the exam code you were sent. No account needed."
-           footer={<>Already registered? <Link className="font-medium text-brand-600 hover:underline" to="/login">Sign in</Link></>}>
+           footer={<>Already registered? <Link className="font-medium text-accent-text hover:underline" to="/login">Sign in</Link></>}>
       <form onSubmit={submit} className="space-y-4">
         <Field label="Exam code" hint="Given to you by the hiring team.">
           <input className="input font-mono uppercase" required autoFocus value={form.exam_code}
@@ -192,7 +196,7 @@ export function RegisterPage() {
                  value={form.confirm}
                  onChange={(e) => setForm({ ...form, confirm: e.target.value })} />
         </Field>
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         <Button type="submit" size="lg" loading={busy} className="w-full">Register</Button>
       </form>
     </Shell>
@@ -207,12 +211,12 @@ function Credentials({ result, copied, setCopied }: {
                 `\nEmail: ${result.email}\nCandidate ID: ${result.candidate_id}`;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+    <div className="flex min-h-screen items-center justify-center bg-app p-6">
       <div className="w-full max-w-lg space-y-5">
         <div className="text-center">
-          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-2xl text-emerald-700">✓</div>
+          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-ok-soft text-2xl text-ok">✓</div>
           <h1 className="mt-4 text-2xl font-semibold">You are registered</h1>
-          <p className="mt-1 text-sm text-slate-500">{exam.title}</p>
+          <p className="mt-1 text-sm text-ink-muted">{exam.title}</p>
         </div>
 
         <div className="card border-brand-200 bg-brand-50/50 p-5">
@@ -221,20 +225,20 @@ function Credentials({ result, copied, setCopied }: {
           </p>
           <dl className="mt-3 space-y-2">
             <div className="flex items-center justify-between gap-4">
-              <dt className="text-sm text-slate-600">Exam code</dt>
-              <dd className="font-mono text-base font-semibold text-slate-900">{result.exam_code}</dd>
+              <dt className="text-sm text-ink-muted">Exam code</dt>
+              <dd className="font-mono text-base font-semibold text-ink">{result.exam_code}</dd>
             </div>
             <div className="flex items-center justify-between gap-4">
-              <dt className="text-sm text-slate-600">Email</dt>
-              <dd className="font-mono text-sm font-semibold text-slate-900">{result.email}</dd>
+              <dt className="text-sm text-ink-muted">Email</dt>
+              <dd className="font-mono text-sm font-semibold text-ink">{result.email}</dd>
             </div>
             <div className="flex items-center justify-between gap-4">
-              <dt className="text-sm text-slate-600">Password</dt>
-              <dd className="text-sm text-slate-600">the one you just chose</dd>
+              <dt className="text-sm text-ink-muted">Password</dt>
+              <dd className="text-sm text-ink-muted">the one you just chose</dd>
             </div>
             <div className="flex items-center justify-between gap-4">
-              <dt className="text-sm text-slate-600">Candidate ID</dt>
-              <dd className="font-mono text-sm font-semibold text-slate-900">{result.candidate_id}</dd>
+              <dt className="text-sm text-ink-muted">Candidate ID</dt>
+              <dd className="font-mono text-sm font-semibold text-ink">{result.candidate_id}</dd>
             </div>
           </dl>
           <Button variant="secondary" size="sm" className="mt-3 w-full"
@@ -245,21 +249,21 @@ function Credentials({ result, copied, setCopied }: {
                   }}>
             {copied ? "Copied" : "Copy my details"}
           </Button>
-          <p className="mt-3 text-xs text-slate-600">{result.message}</p>
+          <p className="mt-3 text-xs text-ink-muted">{result.message}</p>
         </div>
 
         <div className="card p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Exam details</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Exam details</p>
           <dl className="mt-3 grid grid-cols-2 gap-y-2.5 text-sm">
-            <dt className="text-slate-500">Duration</dt>
+            <dt className="text-ink-muted">Duration</dt>
             <dd className="font-medium">{exam.duration_minutes} minutes</dd>
-            <dt className="text-slate-500">Questions</dt>
+            <dt className="text-ink-muted">Questions</dt>
             <dd className="font-medium">{exam.question_count} · {exam.total_marks} marks</dd>
-            <dt className="text-slate-500">Pass mark</dt>
+            <dt className="text-ink-muted">Pass mark</dt>
             <dd className="font-medium">{exam.passing_percent}%</dd>
-            <dt className="text-slate-500">Opens</dt>
+            <dt className="text-ink-muted">Opens</dt>
             <dd className="font-medium">{exam.starts_at ? when(exam.starts_at) : "As soon as it is published"}</dd>
-            <dt className="text-slate-500">Closes</dt>
+            <dt className="text-ink-muted">Closes</dt>
             <dd className="font-medium">{exam.ends_at ? when(exam.ends_at) : "No fixed end"}</dd>
           </dl>
         </div>

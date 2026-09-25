@@ -47,7 +47,7 @@ export function AttemptReview() {
                 <p className="text-xs text-brand-600">of 5</p>
               </div>
             )}
-            <p className="text-sm text-slate-700">{a.feedback.comment || "No comment left."}</p>
+            <p className="text-sm text-ink">{a.feedback.comment || "No comment left."}</p>
           </div>
         </Card>
       )}
@@ -56,7 +56,7 @@ export function AttemptReview() {
         <Card title={`Needs your review · ${needsReview.length}`}
               subtitle="Free-text answers that did not match. Everything else is graded objectively and needs no decision."
               padded={false}>
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-line">
             {needsReview.map((ans: any) => (
               <AnswerRow key={ans.answer_id} ans={ans} onReview={setReviewing} highlight />
             ))}
@@ -67,7 +67,7 @@ export function AttemptReview() {
       <Card title="All answers"
             subtitle="Multiple choice and code are graded automatically. Override any of them only if you have a reason."
             padded={false}>
-        <div className="divide-y divide-slate-100">
+        <div className="divide-y divide-line">
           {data.answers.map((ans: any) => (
             <AnswerRow key={ans.answer_id} ans={ans} onReview={setReviewing} />
           ))}
@@ -76,15 +76,15 @@ export function AttemptReview() {
 
       <Card title="Activity" subtitle="Events recorded during the attempt." padded={false}>
         {data.events.length === 0 ? (
-          <p className="p-5 text-sm text-slate-500">No events recorded.</p>
+          <p className="p-5 text-sm text-ink-muted">No events recorded.</p>
         ) : (
-          <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+          <ul className="max-h-72 divide-y divide-line overflow-y-auto">
             {data.events.map((e: any, i: number) => (
               <li key={i} className="flex items-center justify-between px-5 py-2.5 text-sm">
                 <Badge tone={["TAB_SWITCH", "FULLSCREEN_EXIT", "WINDOW_BLUR"].includes(e.type) ? "amber" : "slate"}>
                   {e.type}
                 </Badge>
-                <span className="text-xs text-slate-500">{when(e.created_at)}</span>
+                <span className="text-xs text-ink-muted">{when(e.created_at)}</span>
               </li>
             ))}
           </ul>
@@ -103,12 +103,12 @@ function AnswerRow({ ans, onReview, highlight }: {
   ans: any; onReview: (a: any) => void; highlight?: boolean;
 }) {
   return (
-    <div className={`p-5 ${highlight ? "bg-amber-50/40" : ""}`}>
+    <div className={`p-5 ${highlight ? "bg-warn-soft/40" : ""}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-400">Q{ans.position}</span>
-            <h3 className="text-sm font-semibold text-slate-900">{ans.title}</h3>
+            <span className="text-xs font-semibold text-ink-faint">Q{ans.position}</span>
+            <h3 className="text-sm font-semibold text-ink">{ans.title}</h3>
             <Badge tone="slate">{ans.type}</Badge>
             {(ans.tags ?? []).slice(0, 3).map((t: string) => (
               <Badge key={t} tone="blue">{t}</Badge>))}
@@ -119,40 +119,40 @@ function AnswerRow({ ans, onReview, highlight }: {
 
           <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
             <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Candidate answer</dt>
-              <dd className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-slate-800">
+              <dt className="text-xs font-medium uppercase tracking-wide text-ink-faint">Candidate answer</dt>
+              <dd className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised px-3 py-2 font-mono text-xs text-ink">
                 {ans.given || "—"}
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">Expected</dt>
-              <dd className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-emerald-50 px-3 py-2 font-mono text-xs text-emerald-900">
+              <dt className="text-xs font-medium uppercase tracking-wide text-ink-faint">Expected</dt>
+              <dd className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-ok-soft px-3 py-2 font-mono text-xs text-ok">
                 {ans.expected || "—"}
               </dd>
             </div>
           </dl>
 
           {ans.detail?.test_results && (
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-ink-muted">
               Tests passed: {ans.detail.passed ?? 0} of {ans.detail.total ?? ans.detail.test_results.length}
             </p>
           )}
 
           {ans.reviews.map((r: any, i: number) => (
-            <p key={i} className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p key={i} className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
               <strong>{r.reviewer ?? "Unknown"}</strong> changed {r.original_score} → {r.updated_score}
               {r.comment && <> — “{r.comment}”</>}{" "}
-              <span className="text-amber-700">({when(r.created_at)})</span>
+              <span className="text-warn">({when(r.created_at)})</span>
             </p>
           ))}
         </div>
 
         <div className="shrink-0 text-right">
           <p className="text-2xl font-semibold tabular-nums">
-            {ans.final_score}<span className="text-base text-slate-400"> / {ans.max_score}</span>
+            {ans.final_score}<span className="text-base text-ink-faint"> / {ans.max_score}</span>
           </p>
           {ans.final_score !== ans.auto_score && (
-            <p className="text-xs text-slate-400">auto: {ans.auto_score}</p>
+            <p className="text-xs text-ink-faint">auto: {ans.auto_score}</p>
           )}
           <Button variant={highlight ? "primary" : "secondary"} size="sm" className="mt-2"
                   onClick={() => onReview(ans)}>
@@ -186,11 +186,11 @@ function ReviewDialog({ answer, onClose, onSaved }: { answer: any; onClose: () =
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={save} loading={busy}>Save override</Button></>}>
       <div className="space-y-4">
-        <div className="rounded-lg bg-slate-50 p-3 text-sm">
-          <p className="font-medium text-slate-800">{answer.title}</p>
-          <p className="mt-1 font-mono text-xs text-slate-600">Answered: {answer.given}</p>
-          <p className="mt-0.5 font-mono text-xs text-emerald-700">Expected: {answer.expected}</p>
-          <p className="mt-2 text-xs text-slate-500">
+        <div className="rounded-lg bg-raised p-3 text-sm">
+          <p className="font-medium text-ink">{answer.title}</p>
+          <p className="mt-1 font-mono text-xs text-ink-muted">Answered: {answer.given}</p>
+          <p className="mt-0.5 font-mono text-xs text-ok">Expected: {answer.expected}</p>
+          <p className="mt-2 text-xs text-ink-muted">
             Automatic score {answer.auto_score} of {answer.max_score}
           </p>
         </div>
@@ -203,7 +203,7 @@ function ReviewDialog({ answer, onClose, onSaved }: { answer: any; onClose: () =
                     onChange={(e) => setComment(e.target.value)}
                     placeholder="e.g. Spelling slip; the answer is clearly correct." />
         </Field>
-        {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
       </div>
     </Modal>
   );

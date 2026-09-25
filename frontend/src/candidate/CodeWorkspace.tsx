@@ -119,15 +119,15 @@ export function CodeWorkspace({
   const passedCount = results?.filter((r) => r.passed).length ?? 0;
 
   return (
-    <div className="flex h-[calc(100vh-132px)] overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <div className="flex h-[calc(100vh-132px)] overflow-hidden rounded-xl border border-line bg-surface">
       {/* -------------------------------------------------- problem ------ */}
-      <div className="overflow-y-auto border-r border-slate-200" style={{ width: `${split}%` }}>
+      <div className="overflow-y-auto border-r border-line" style={{ width: `${split}%` }}>
         <div className="p-5">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
+            <h2 className="text-lg font-semibold text-ink">{title}</h2>
             <Badge tone="indigo">{marks} mark{marks === 1 ? "" : "s"}</Badge>
           </div>
-          <p className="mt-1.5 text-xs text-slate-500">
+          <p className="mt-1.5 text-xs text-ink-muted">
             Answer in {languages.length === 1 ? languages[0].label
               : `any of ${languages.map((l) => l.label).join(", ")}`}. Your solution
             is judged on what it prints, not on how it is written.
@@ -137,9 +137,9 @@ export function CodeWorkspace({
           {hint && (
             <div className="mt-4">
               {hintText ? (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Hint</p>
-                  <Markdown source={hintText} className="mt-1 text-amber-900" />
+                <div className="rounded-lg border border-warn/30 bg-warn-soft px-4 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-warn">Hint</p>
+                  <Markdown source={hintText} className="mt-1 text-warn" />
                 </div>
               ) : (
                 <Button variant="secondary" size="sm" onClick={async () => {
@@ -155,22 +155,22 @@ export function CodeWorkspace({
 
           {sampleTests.length > 0 && (
             <div className="mt-6 space-y-3">
-              <h3 className="text-sm font-semibold text-slate-900">Examples</h3>
+              <h3 className="text-sm font-semibold text-ink">Examples</h3>
               {sampleTests.map((t, i) => (
-                <div key={i} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div key={i} className="rounded-lg border border-line bg-raised p-3">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
                     Example {i + 1}
                   </p>
                   <dl className="space-y-1.5 font-mono text-xs">
-                    <div><dt className="text-slate-500">Input</dt>
-                         <dd className="whitespace-pre-wrap text-slate-800">{t.stdin.trim() || "—"}</dd></div>
-                    <div><dt className="text-slate-500">Output</dt>
-                         <dd className="whitespace-pre-wrap text-slate-800">{t.expected_stdout.trim() || "—"}</dd></div>
+                    <div><dt className="text-ink-muted">Input</dt>
+                         <dd className="whitespace-pre-wrap text-ink">{t.stdin.trim() || "—"}</dd></div>
+                    <div><dt className="text-ink-muted">Output</dt>
+                         <dd className="whitespace-pre-wrap text-ink">{t.expected_stdout.trim() || "—"}</dd></div>
                   </dl>
                 </div>
               ))}
               {hiddenCount > 0 && (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-ink-muted">
                   Plus {hiddenCount} hidden test{hiddenCount === 1 ? "" : "s"} run when you submit the exam.
                 </p>
               )}
@@ -182,13 +182,13 @@ export function CodeWorkspace({
       {/* --------------------------------------------------- handle ------ */}
       <div role="separator" aria-orientation="vertical"
            onMouseDown={() => { dragging.current = true; document.body.style.cursor = "col-resize"; }}
-           className="w-1.5 shrink-0 cursor-col-resize bg-slate-100 transition hover:bg-brand-400" />
+           className="w-1.5 shrink-0 cursor-col-resize bg-sunken transition hover:bg-brand-400" />
 
       {/* ---------------------------------------------- editor + console - */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-slate-500">Language</span>
+            <span className="text-xs font-medium text-ink-muted">Language</span>
             {languages.length === 1 ? (
               <Badge tone="slate">{languages[0].label}</Badge>
             ) : (
@@ -198,11 +198,11 @@ export function CodeWorkspace({
                           aria-pressed={language === l.key}
                           className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                             language === l.key
-                              ? "bg-slate-800 text-white"
-                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
+                              ? "bg-accent text-ink-inverse"
+                              : "bg-sunken text-ink-muted hover:bg-hover"}`}>
                     {l.short ?? l.label}
                     {drafts[l.key]?.trim() && language !== l.key && (
-                      <span className="ml-1 text-emerald-500" title="You have code here">•</span>
+                      <span className="ml-1 text-ok" title="You have code here">•</span>
                     )}
                   </button>
                 ))}
@@ -210,7 +210,7 @@ export function CodeWorkspace({
             )}
           </div>
           <div className="flex items-center gap-2">
-            {running && <span className="flex items-center gap-1.5 text-xs text-slate-500">
+            {running && <span className="flex items-center gap-1.5 text-xs text-ink-muted">
               <Spinner className="h-3 w-3" />running</span>}
             <Button size="sm" variant="secondary" onClick={run} loading={running}>
               Run examples
@@ -226,15 +226,15 @@ export function CodeWorkspace({
                                     autocompletion: false }} />
         </div>
 
-        <div className="flex h-[38%] min-h-[180px] flex-col border-t border-slate-200">
-          <div className="flex items-center gap-1 border-b border-slate-200 px-3 py-1.5">
+        <div className="flex h-[38%] min-h-[180px] flex-col border-t border-line">
+          <div className="flex items-center gap-1 border-b border-line px-3 py-1.5">
             {(["tests", "result"] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)}
                       className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                        tab === t ? "bg-slate-100 text-slate-900" : "text-slate-500 hover:bg-slate-50"}`}>
+                        tab === t ? "bg-sunken text-ink" : "text-ink-muted hover:bg-hover"}`}>
                 {t === "tests" ? "Test cases" : "Result"}
                 {t === "result" && results && (
-                  <span className={`ml-1.5 ${passedCount === results.length ? "text-emerald-600" : "text-rose-600"}`}>
+                  <span className={`ml-1.5 ${passedCount === results.length ? "text-ok" : "text-danger"}`}>
                     {passedCount}/{results.length}
                   </span>
                 )}
@@ -245,24 +245,24 @@ export function CodeWorkspace({
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {tab === "tests" && (
               sampleTests.length === 0 ? (
-                <p className="text-sm text-slate-500">No example tests for this question.</p>
+                <p className="text-sm text-ink-muted">No example tests for this question.</p>
               ) : (
                 <div>
                   <div className="mb-2 flex gap-1.5">
                     {sampleTests.map((_, i) => (
                       <button key={i} onClick={() => setActiveCase(i)}
                               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                                activeCase === i ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>
+                                activeCase === i ? "bg-accent text-ink-inverse" : "bg-sunken text-ink-muted"}`}>
                         Case {i + 1}
                       </button>
                     ))}
                   </div>
                   <dl className="space-y-2 font-mono text-xs">
-                    <div><dt className="mb-0.5 text-slate-500">Input</dt>
-                      <dd className="whitespace-pre-wrap rounded bg-slate-50 p-2 text-slate-800">
+                    <div><dt className="mb-0.5 text-ink-muted">Input</dt>
+                      <dd className="whitespace-pre-wrap rounded bg-raised p-2 text-ink">
                         {sampleTests[activeCase]?.stdin.trim() || "—"}</dd></div>
-                    <div><dt className="mb-0.5 text-slate-500">Expected output</dt>
-                      <dd className="whitespace-pre-wrap rounded bg-slate-50 p-2 text-slate-800">
+                    <div><dt className="mb-0.5 text-ink-muted">Expected output</dt>
+                      <dd className="whitespace-pre-wrap rounded bg-raised p-2 text-ink">
                         {sampleTests[activeCase]?.expected_stdout.trim() || "—"}</dd></div>
                   </dl>
                 </div>
@@ -271,11 +271,11 @@ export function CodeWorkspace({
 
             {tab === "result" && (
               <>
-                {running && <p className="flex items-center gap-2 text-sm text-slate-500">
+                {running && <p className="flex items-center gap-2 text-sm text-ink-muted">
                   <Spinner className="h-4 w-4" />Running in an isolated container…</p>}
-                {message && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{message}</p>}
+                {message && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{message}</p>}
                 {!running && !message && !results && (
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-ink-muted">
                     Press <span className="font-medium">Run examples</span> to check your code
                     against the examples before you submit.
                   </p>
@@ -284,7 +284,7 @@ export function CodeWorkspace({
                   <div className="space-y-2">
                     {results.map((r, i) => (
                       <div key={i} className={`rounded-lg border px-3 py-2 text-xs ${
-                        r.passed ? "border-emerald-200 bg-emerald-50" : "border-rose-200 bg-rose-50"}`}>
+                        r.passed ? "border-ok/30 bg-ok-soft" : "border-danger/30 bg-danger-soft"}`}>
                         <div className="flex items-center justify-between">
                           <span className="font-medium">{r.name || `Case ${i + 1}`}</span>
                           <Badge tone={r.passed ? "green" : "red"}>
@@ -293,11 +293,11 @@ export function CodeWorkspace({
                         </div>
                         {!r.passed && !r.hidden && (
                           <dl className="mt-2 grid gap-2 font-mono sm:grid-cols-3">
-                            <div><dt className="text-slate-500">input</dt>
+                            <div><dt className="text-ink-muted">input</dt>
                                  <dd className="whitespace-pre-wrap">{r.stdin?.trim() || "—"}</dd></div>
-                            <div><dt className="text-slate-500">expected</dt>
+                            <div><dt className="text-ink-muted">expected</dt>
                                  <dd className="whitespace-pre-wrap">{r.expected?.trim() || "—"}</dd></div>
-                            <div><dt className="text-slate-500">yours</dt>
+                            <div><dt className="text-ink-muted">yours</dt>
                                  <dd className="whitespace-pre-wrap">{r.actual?.trim() || r.stderr?.trim() || "—"}</dd></div>
                           </dl>
                         )}
