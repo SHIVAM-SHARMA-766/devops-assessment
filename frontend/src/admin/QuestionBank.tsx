@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { PageHeader } from "../components/Layout";
 import { useLive } from "../lib/live";
+import { when } from "../lib/format";
 import { Badge, Button, Card, EmptyState, ErrorState, Icon, IconButton, Loading, Row, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { TYPES } from "./QuestionEditor";
@@ -10,43 +11,55 @@ import { TYPES } from "./QuestionEditor";
 const TYPE_TONE: Record<string, any> = {
   mcq: "blue", msq: "indigo", short: "slate", practical: "amber", programming: "green",
 };
-
+const TYPE_DOT: Record<string, string> = {
+  mcq: "bg-info", msq: "bg-accent", short: "bg-ink-faint",
+  practical: "bg-warn", programming: "bg-ok",
+};
 const LEVELS = ["basic", "medium", "advanced"] as const;
+const PAGE = 50;
 
-interface Usage { exams: number; live: boolean }
+interface Filter {
+  tags: string[]; type: string; level: string; search: string;
+  usage: string; archived: boolean; sort: string;
+}
+
+const EMPTY: Filter = { tags: [], type: "", level: "", search: "",
+                        usage: "any", archived: false, sort: "code" };
 
 export function QuestionBank() {
-  const [rows, setRows] = useState<any[] | null>(null);
-  const [all, setAll] = useState<any[]>([]);
-  const [usage, setUsage] = useState<Record<string, Usage>>({});
-  const [tags, setTags] = useState<{ tag: string; count: number }[]>([]);
-  const [error, setError] = useState("");
   const [params, setParams] = useSearchParams();
-  const [filter, setFilter] = useState({
-    tag: params.get("tag") ?? "", type: "", level: "", search: "",
-  });
-  const [matrix, setMatrix] = useState(false);
+  const [filter, setFilter] = useState<Filter>({
+    ...EMPTY, tags: params.get("tag") ? [params.get("tag")!] : [] });
+  const [page, setPage] = useState(0);
+  const [data, setData] = useState<any>(null);
+  const [facets, setFacets] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [tagSearch, setTagSearch] = useState("");
   const nav = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
 
-  const load = () => {
-    const q = new URLSearchParams({ limit: "500" });
-    if (filter.tag) q.set("tag", filter.tag);
+  const load = useCallback(() => {
+    const q = new URLSearchParams();
+    filter.tags.forEach((t) => q.append("tags", t));
     if (filter.type) q.set("type", filter.type);
     if (filter.level) q.set("difficulty", filter.level);
-    if (filter.search) q.set("search", filter.search);
-    api.get<any[]>(`/admin/questions?${q}`).then(setRows).catch((e) => setError(e.message));
-  };
-  useEffect(() => { load(); }, [filter.tag, filter.type, filter.level]);
+    if (filter.search.trim()) q.set("search", filter.search.trim());
+    if (filter.usage !== "any") q.set("usage", filter.usage);
+    if (filter.archived) q.set("archived", "true");
+    q.set("sort", filter.sort);
+    q.set("offset", String(page * PAGE));
+    q.set("limit", String(PAGE));
+    api.get<any>(`/admin/questions/browse?${q}`).then(setData).catch((e) => setError(e.message));
+  }, [filter, page]);
+
+  useEffect(() => { load(); }, [load]);
   useLive(load, 30000);
-  useEffect(() => {
-    // The unfiltered bank, once: the rail's counts and the coverage matrix have
-    // to describe the whole bank, not whatever the current filter left behind.
-    api.get<any[]>("/admin/questions?limit=500").then(setAll).catch(() => {});
-    api.get<Record<string, Usage>>("/admin/questions/usage").then(setUsage).catch(() => {});
-    api.get<any[]>("/admin/tags").then(setTags).catch(() => {});
+
+  const refreshFacets = useCallback(() => {
+    api.get<any>("/admin/questions/facets").then(setFacets).catch(() => {});
   }, []);
+  useEffect(() => { refreshFacets(); }, [refreshFacets]);
 
   // Deep link from the command palette: ?open=<id> goes to that question.
   useEffect(() => {
@@ -54,123 +67,128 @@ export function QuestionBank() {
     if (!openId) return;
     setParams({}, { replace: true });
     nav(`/admin/questions/${openId}`);
-  }, [params, nav]);
+  }, [params, nav, setParams]);
 
-  const refresh = () => {
-    load();
-    api.get<any[]>("/admin/questions?limit=500").then(setAll).catch(() => {});
-    api.get<any[]>("/admin/tags").then(setTags).catch(() => {});
-    api.get<Record<string, Usage>>("/admin/questions/usage").then(setUsage).catch(() => {});
-  };
+  const set = (patch: Partial<Filter>) => { setFilter({ ...filter, ...patch }); setPage(0); };
+  const toggleTag = (tag: string) =>
+    set({ tags: filter.tags.includes(tag)
+      ? filter.tags.filter((t) => t !== tag)
+      : [...filter.tags, tag] });
 
   const remove = async (row: any) => {
-    const used = usage[String(row.id)];
     const ok = await confirm({
       title: "Delete this question?",
-      body: used?.exams
-        ? `"${row.title}" is on ${used.exams} exam${used.exams === 1 ? "" : "s"}` +
-          `${used.live ? ", one of them live" : ""}. Deleting removes it from ` +
-          `${used.exams === 1 ? "that exam" : "those exams"} as well.`
+      body: row.used
+        ? `"${row.title}" is on ${row.used} exam${row.used === 1 ? "" : "s"}. ` +
+          "Deleting removes it from them as well."
         : `"${row.title}" is on no exam. It will be removed from the bank.`,
       confirmLabel: "Delete", danger: true,
     });
     if (!ok) return;
-    try { await api.del(`/admin/questions/${row.id}`); toast.success("Question deleted"); refresh(); }
-    catch (e: any) { toast.error(e.message); }
+    try {
+      await api.del(`/admin/questions/${row.id}`);
+      toast.success("Question deleted");
+      load(); refreshFacets();
+    } catch (e: any) { toast.error(e.message); }
   };
 
   const duplicate = async (row: any) => {
-    // Copying through the API rather than opening a pre-filled form: the copy
-    // exists straight away, and its page is the one you land on.
-    const body = { ...row, id: undefined, code: `${row.code}-copy`,
-                   title: `${row.title} (copy)` };
     try {
-      const made = await api.post<any>("/admin/questions", body);
+      const full = await api.get<any[]>(`/admin/questions?search=${encodeURIComponent(row.title)}`);
+      const source = full.find((q) => q.id === row.id);
+      if (!source) throw new Error("Could not read that question");
+      const made = await api.post<any>("/admin/questions", {
+        ...source, id: undefined, code: `${source.code}-copy`,
+        title: `${source.title} (copy)`,
+      });
       toast.success("Question duplicated");
       nav(`/admin/questions/${made.id}`);
     } catch (e: any) { toast.error(e.message); }
   };
 
-  const counts = useMemo(() => {
-    const byType: Record<string, number> = {};
-    const byLevel: Record<string, number> = {};
-    for (const r of all) {
-      byType[r.type] = (byType[r.type] ?? 0) + 1;
-      byLevel[r.difficulty] = (byLevel[r.difficulty] ?? 0) + 1;
-    }
-    return { byType, byLevel };
-  }, [all]);
-
   if (error) return <ErrorState message={error} onRetry={load} />;
 
-  const active = filter.tag || filter.type || filter.level || filter.search;
-  const set = (patch: Partial<typeof filter>) => setFilter({ ...filter, ...patch });
+  const active = filter.tags.length > 0 || filter.type || filter.level ||
+                 filter.search || filter.usage !== "any" || filter.archived;
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const shownTags = (facets?.tags ?? []).filter((t: any) =>
+    !tagSearch.trim() || t.tag.includes(tagSearch.trim().toLowerCase()));
 
   return (
     <>
       <PageHeader title="Question bank"
-                  subtitle="Reusable questions, organised by tag. One bank, any number of exams."
-                  actions={<>
-                    <Button variant="secondary" icon="filter" onClick={() => setMatrix((v) => !v)}>
-                      {matrix ? "Hide coverage" : "Coverage"}
-                    </Button>
-                    <Button icon="plus" onClick={() => nav("/admin/questions/new")}>New question</Button>
-                  </>} />
-
-      {matrix && (
-        <div className="mb-5">
-          <Coverage rows={all} onPick={(tag, level) => { set({ tag, level }); setMatrix(false); }} />
-        </div>
-      )}
+                  subtitle={facets
+                    ? `${facets.total} questions · ${facets.tags.length} tags` +
+                      (facets.archived ? ` · ${facets.archived} archived` : "")
+                    : "Reusable questions, organised by tag."}
+                  actions={<Button icon="plus" onClick={() => nav("/admin/questions/new")}>
+                    New question</Button>} />
 
       <div className="grid gap-5 lg:grid-cols-[210px_1fr]">
         {/* ------------------------------------------------------- the rail -- */}
         <aside className="space-y-5 lg:sticky lg:top-[72px] lg:self-start">
+          <Facet title="Type">
+            {TYPES.map((t) => (
+              <FilterRow key={t.value} label={t.label}
+                         count={facets?.types?.[t.value] ?? 0}
+                         on={filter.type === t.value}
+                         onClick={() => set({ type: filter.type === t.value ? "" : t.value })}>
+                <span className={`h-1.5 w-1.5 rounded-full ${TYPE_DOT[t.value]}`} />
+              </FilterRow>
+            ))}
+          </Facet>
+
+          <Facet title="Level">
+            {LEVELS.map((l) => (
+              <FilterRow key={l} label={l[0].toUpperCase() + l.slice(1)}
+                         count={facets?.levels?.[l] ?? 0}
+                         on={filter.level === l}
+                         onClick={() => set({ level: filter.level === l ? "" : l })} />
+            ))}
+          </Facet>
+
+          <Facet title="Usage">
+            {[["any", "Any"], ["never", "Never used"], ["used", "Used before"]].map(([v, label]) => (
+              <FilterRow key={v} label={label} on={filter.usage === v}
+                         onClick={() => set({ usage: v })} />
+            ))}
+          </Facet>
+
           <div>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Type</p>
-            <div className="space-y-0.5">
-              {TYPES.map((t) => (
-                <FilterRow key={t.value} label={t.label} count={counts.byType[t.value] ?? 0}
-                           on={filter.type === t.value}
-                           onClick={() => set({ type: filter.type === t.value ? "" : t.value })}>
-                  <span className={`h-1.5 w-1.5 rounded-full ${TYPE_DOT[t.value]}`} />
-                </FilterRow>
+            <p className="mb-2 flex items-baseline justify-between text-[11px] font-semibold
+                          uppercase tracking-wider text-ink-faint">
+              Tags
+              {filter.tags.length > 0 && (
+                <button onClick={() => set({ tags: [] })}
+                        className="normal-case tracking-normal text-accent-text">clear</button>
+              )}
+            </p>
+            {/* Several tags narrow rather than widen: a question must carry
+                all of them, which is what picking two is for. */}
+            <p className="mb-1.5 text-xs text-ink-muted">
+              Pick several to narrow: questions must have all of them.
+            </p>
+            <input className="input mb-2 h-8 text-[13px]" placeholder="Find a tag"
+                   value={tagSearch} onChange={(e) => setTagSearch(e.target.value)} />
+            <div className="max-h-[340px] space-y-0.5 overflow-y-auto">
+              {shownTags.slice(0, 60).map((t: any) => (
+                <FilterRow key={t.tag} label={t.tag} count={t.count}
+                           on={filter.tags.includes(t.tag)}
+                           onClick={() => toggleTag(t.tag)} />
               ))}
             </div>
           </div>
 
-          <div>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Level</p>
-            <div className="space-y-0.5">
-              {LEVELS.map((l) => (
-                <FilterRow key={l} label={l} count={counts.byLevel[l] ?? 0}
-                           on={filter.level === l}
-                           onClick={() => set({ level: filter.level === l ? "" : l })} />
-              ))}
-            </div>
-          </div>
-
-          {tags.length > 0 && (
-            <div>
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Tags</p>
-              <div className="flex flex-wrap gap-1">
-                {tags.slice(0, 40).map((t) => (
-                  <button key={t.tag}
-                          onClick={() => set({ tag: filter.tag === t.tag ? "" : t.tag })}
-                          className={`rounded-md px-1.5 py-0.5 text-xs ring-1 ring-inset transition ${
-                            filter.tag === t.tag
-                              ? "bg-accent text-ink-inverse ring-accent"
-                              : "bg-surface text-ink-muted ring-line hover:bg-hover hover:text-ink"}`}>
-                    {t.tag} <span className="opacity-60">{t.count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <label className="flex items-center gap-2 text-[13px] text-ink">
+            <input type="checkbox" className="h-4 w-4 accent-accent" checked={filter.archived}
+                   onChange={(e) => set({ archived: e.target.checked })} />
+            Show archived
+          </label>
 
           {active && (
             <Button variant="secondary" size="sm" className="w-full"
-                    onClick={() => setFilter({ tag: "", type: "", level: "", search: "" })}>
+                    onClick={() => { setFilter(EMPTY); setPage(0); }}>
               Clear filters
             </Button>
           )}
@@ -179,73 +197,96 @@ export function QuestionBank() {
         {/* ------------------------------------------------------ the table -- */}
         <Card padded={false}>
           <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-            <div className="relative min-w-[200px] max-w-sm flex-1">
+            <div className="relative min-w-[220px] max-w-sm flex-1">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint">
                 <Icon name="search" className="h-4 w-4" />
               </span>
-              <input className="input pl-9" placeholder="Search code, title…"
+              <input className="input pl-9" placeholder="Search title or code"
                      value={filter.search}
-                     onChange={(e) => set({ search: e.target.value })}
-                     onKeyDown={(e) => e.key === "Enter" && load()} />
+                     onChange={(e) => set({ search: e.target.value })} />
             </div>
-            <Button variant="secondary" size="sm" onClick={load}>Search</Button>
-            <span className="ml-auto text-xs text-ink-muted">
-              {rows?.length ?? 0} of {all.length}
+            <select className="input max-w-[170px]" value={filter.sort}
+                    onChange={(e) => set({ sort: e.target.value })}>
+              <option value="code">Sort: code</option>
+              <option value="newest">Sort: newest</option>
+              <option value="least_used">Sort: least used</option>
+              <option value="most_used">Sort: most used</option>
+            </select>
+            <span className="ml-auto text-xs text-ink-muted tabular-nums">
+              {total === 0 ? "nothing" :
+                `${page * PAGE + 1}–${Math.min(total, (page + 1) * PAGE)} of ${total}`}
             </span>
           </div>
 
-          {!rows ? <Loading /> : rows.length === 0 ? (
+          {filter.tags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
+              <span className="text-xs text-ink-faint">Must have</span>
+              {filter.tags.map((t) => (
+                <button key={t} onClick={() => toggleTag(t)}
+                        className="flex items-center gap-1 rounded-md bg-accent px-2 py-0.5
+                                   text-xs text-ink-inverse">
+                  {t} <Icon name="close" className="h-3 w-3" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!data ? <Loading /> : data.items.length === 0 ? (
             <div className="p-5">
               <EmptyState icon="bank" title="No questions match"
                           body={[filter.type && TYPES.find((t) => t.value === filter.type)?.label,
-                                 filter.level, filter.tag && `tag "${filter.tag}"`,
+                                 filter.level,
+                                 filter.tags.length ? filter.tags.join(" + ") : "",
+                                 filter.usage !== "any" ? filter.usage.replace("_", " ") : "",
                                  filter.search && `"${filter.search}"`]
                                  .filter(Boolean).join(" · ") || "Nothing in the bank yet."}
                           action={<Button icon="plus" onClick={() => nav("/admin/questions/new")}>
                             New question</Button>} />
             </div>
           ) : (
-            <Table head={<tr>
-                     <th className="th">Question</th><th className="th">Type</th>
-                     <th className="th">Tags</th><th className="th">Level</th>
-                     <th className="th">Marks</th>
-                     <th className="th sr-only">Actions</th></tr>}>
-              {rows.map((r) => {
-                const used = usage[String(r.id)];
-                return (
+            <>
+              <Table head={<tr>
+                       <th className="th w-28">Code</th><th className="th">Question</th>
+                       <th className="th w-40">Type</th><th className="th w-32">Tags</th>
+                       <th className="th w-24">Level</th><th className="th w-16">Marks</th>
+                       <th className="th w-16 text-right">Used</th>
+                       <th className="th w-28">Last used</th>
+                       <th className="th sr-only">Actions</th></tr>}>
+                {data.items.map((r: any) => (
                   <Row key={r.id} onClick={() => nav(`/admin/questions/${r.id}`)}>
+                    <td className="td font-mono text-xs text-ink-muted">{r.code}</td>
                     <td className="td">
-                      <p className="font-medium text-ink">{r.title}</p>
-                      <p className="mt-0.5 font-mono text-xs text-ink-faint">{r.code}</p>
+                      <span className="font-medium text-ink">{r.title}</span>
+                      {!r.is_active && <Badge tone="slate">archived</Badge>}
                     </td>
                     <td className="td">
                       <Badge tone={TYPE_TONE[r.type]}>
                         {TYPES.find((t) => t.value === r.type)?.label ?? r.type}
                       </Badge>
-                      {r.type === "programming" && (
-                        <p className="mt-0.5 text-2xs text-ink-faint">
-                          {(r.allowed_languages ?? []).length === 0
-                            ? "any language" : r.allowed_languages.join(", ")}
-                        </p>
-                      )}
                     </td>
                     <td className="td">
                       <div className="flex flex-wrap gap-1">
                         {(r.tags ?? []).length === 0
                           ? <span className="text-xs text-ink-faint">untagged</span>
-                          : r.tags.slice(0, 3).map((t: string) => (
+                          : r.tags.slice(0, 2).map((t: string) => (
                               <button key={t}
-                                      onClick={(e) => { e.stopPropagation(); set({ tag: t }); }}
+                                      onClick={(e) => { e.stopPropagation(); toggleTag(t); }}
                                       className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-ink-muted
                                                  transition hover:bg-hover hover:text-ink">
                                 {t}
                               </button>))}
-                        {(r.tags ?? []).length > 3 &&
-                          <span className="text-2xs text-ink-faint">+{r.tags.length - 3}</span>}
+                        {(r.tags ?? []).length > 2 &&
+                          <span className="text-2xs text-ink-faint">+{r.tags.length - 2}</span>}
                       </div>
                     </td>
-                    <td className="td"><LevelPill level={r.difficulty} /></td>
+                    <td className="td"><LevelPill level={r.level} /></td>
                     <td className="td tabular-nums">{r.marks}</td>
+                    <td className="td text-right tabular-nums">
+                      {r.used || <span className="text-ink-faint">—</span>}
+                    </td>
+                    <td className="td text-xs text-ink-muted">
+                      {r.last_used ? when(r.last_used) : <span className="text-ok">Never</span>}
+                    </td>
                     <td className="td whitespace-nowrap text-right">
                       <IconButton icon="copy" label="Duplicate"
                                   onClick={(e) => { e.stopPropagation(); duplicate(r); }} />
@@ -254,101 +295,54 @@ export function QuestionBank() {
                                   onClick={(e) => { e.stopPropagation(); remove(r); }} />
                     </td>
                   </Row>
-                );
-              })}
-            </Table>
+                ))}
+              </Table>
+
+              {pages > 1 && (
+                <div className="flex items-center justify-between border-t border-line px-4 py-2.5">
+                  <Button variant="secondary" size="sm" disabled={page === 0}
+                          onClick={() => setPage(page - 1)}>Previous</Button>
+                  <span className="text-xs text-ink-muted tabular-nums">
+                    Page {page + 1} of {pages}
+                  </span>
+                  <Button variant="secondary" size="sm" disabled={page + 1 >= pages}
+                          onClick={() => setPage(page + 1)}>Next</Button>
+                </div>
+              )}
+            </>
           )}
         </Card>
       </div>
-
     </>
   );
 }
 
+function Facet({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{title}</p>
+      <div className="space-y-0.5">{children}</div>
+    </div>
+  );
+}
+
 function FilterRow({ label, count, on, onClick, children }: {
-  label: string; count: number; on: boolean; onClick: () => void; children?: React.ReactNode;
+  label: string; count?: number; on: boolean; onClick: () => void; children?: React.ReactNode;
 }) {
   return (
     <button onClick={onClick} aria-pressed={on}
             className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]
-                        capitalize transition ${on
+                        transition ${on
                           ? "bg-accent-soft font-medium text-accent-text"
                           : "text-ink-muted hover:bg-hover hover:text-ink"}`}>
       {children}
       <span className="flex-1 truncate">{label}</span>
-      <span className="tabular-nums text-xs text-ink-faint">{count}</span>
+      {count !== undefined && (
+        <span className="tabular-nums text-xs text-ink-faint">{count}</span>
+      )}
     </button>
   );
 }
-
-/**
- * The bank as tag against level.
- *
- * A list of questions answers "what do I have"; this answers "what am I
- * missing", which is the question someone building next month's exam is
- * actually asking. An empty cell is the finding.
- */
-function Coverage({ rows, onPick }: {
-  rows: any[]; onPick: (tag: string, level: string) => void;
-}) {
-  const grid = useMemo(() => {
-    const byTag: Record<string, Record<string, number>> = {};
-    for (const r of rows) {
-      for (const tag of r.tags ?? []) {
-        byTag[tag] ??= {};
-        byTag[tag][r.difficulty] = (byTag[tag][r.difficulty] ?? 0) + 1;
-      }
-    }
-    return Object.entries(byTag)
-      .map(([tag, levels]) => ({
-        tag, levels,
-        total: LEVELS.reduce((sum, l) => sum + (levels[l] ?? 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-  }, [rows]);
-
-  if (grid.length === 0) return null;
-
-  return (
-    <Card title="Bank by tag × level" subtitle="Click a cell to filter. An empty cell is a gap."
-          padded={false}>
-      <div className="max-h-[320px] overflow-y-auto">
-        <table className="w-full">
-          <thead className="sticky top-0 bg-raised">
-            <tr>
-              <th className="th">Tag</th>
-              {LEVELS.map((l) => <th key={l} className="th text-right capitalize">{l}</th>)}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {grid.map((row) => (
-              <tr key={row.tag}>
-                <td className="td">{row.tag}</td>
-                {LEVELS.map((l) => {
-                  const n = row.levels[l] ?? 0;
-                  return (
-                    <td key={l} className="td text-right">
-                      <button onClick={() => onPick(row.tag, l)}
-                              className={`min-w-[2.5rem] rounded px-2 py-0.5 tabular-nums transition
-                                          hover:bg-hover ${n === 0 ? "text-danger" : "text-ink"}`}>
-                        {n}
-                      </button>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
-}
-
-const TYPE_DOT: Record<string, string> = {
-  mcq: "bg-info", msq: "bg-accent", short: "bg-ink-faint",
-  practical: "bg-warn", programming: "bg-ok",
-};
 
 /** Level as a graded pill: three of these in a column read as a scale. */
 function LevelPill({ level }: { level: string }) {

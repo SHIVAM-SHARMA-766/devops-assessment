@@ -12,6 +12,7 @@ from app.api.deps import client_ip, require_admin
 from app.core import audit
 from app.core.languages import catalogue, is_supported
 from app.db import get_db
+from app.services import blueprint
 from app.models import (
     Difficulty,
     Exam,
@@ -182,6 +183,114 @@ def question_usage(db: Session = Depends(get_db), _: User = Depends(require_admi
         if status_value is ExamStatus.LIVE:
             entry["live"] = True
     return out
+
+
+@router.get("/questions/browse")
+def browse_questions(
+    tags: list[str] = Query(default_factory=list),
+    type: str | None = None,
+    difficulty: str | None = None,
+    search: str | None = None,
+    usage: str = "any",
+    archived: bool = False,
+    sort: str = "code",
+    offset: int = 0,
+    limit: int = Query(50, le=200),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """The bank, a page at a time, with the facets to narrow it.
+
+    Separate from the plain list because the two are asked different things.
+    Everything else wants "give me the questions"; this wants a page of them,
+    the counts to build the filters from, and how used each one is — and a bank
+    of five thousand cannot be handed over whole to answer that.
+
+    Tags are ANDed: picking two narrows, it does not widen.
+    """
+    stmt = select(Question).options(
+        selectinload(Question.options), selectinload(Question.test_cases)
+    )
+    if not archived:
+        stmt = stmt.where(Question.is_active.is_(True))
+    for tag in tags:
+        cleaned = tag.strip().lower()
+        if cleaned:
+            stmt = stmt.where(Question.tags.contains([cleaned]))
+    if type:
+        stmt = stmt.where(Question.type == QuestionType(type))
+    if difficulty:
+        stmt = stmt.where(Question.difficulty == Difficulty(difficulty))
+    if search:
+        needle = f"%{search.strip()}%"
+        stmt = stmt.where(Question.title.ilike(needle) | Question.code.ilike(needle))
+
+    rows = list(db.scalars(stmt).all())
+    used = blueprint.usage_map(db)
+
+    if usage == "never":
+        rows = [q for q in rows if q.id not in used]
+    elif usage == "used":
+        rows = [q for q in rows if q.id in used]
+
+    if sort == "newest":
+        rows.sort(key=lambda q: q.id, reverse=True)
+    elif sort == "least_used":
+        rows.sort(key=lambda q: (used.get(q.id, {}).get("exams", 0), q.code))
+    elif sort == "most_used":
+        rows.sort(key=lambda q: (-used.get(q.id, {}).get("exams", 0), q.code))
+    else:
+        rows.sort(key=lambda q: q.code)
+
+    page = rows[offset: offset + limit]
+    return {
+        "items": [
+            {
+                "id": q.id, "code": q.code, "title": q.title, "type": q.type.value,
+                "level": q.difficulty.value, "tags": q.tags, "marks": q.marks,
+                "is_active": q.is_active,
+                "allowed_languages": q.allowed_languages,
+                "used": used.get(q.id, {}).get("exams", 0),
+                "last_used": used.get(q.id, {}).get("last_used"),
+            }
+            for q in page
+        ],
+        "total": len(rows),
+        "offset": offset,
+        "limit": limit,
+    }
+
+
+@router.get("/questions/facets")
+def question_facets(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """What the whole bank holds, for the filter rail.
+
+    Computed over every question rather than the current page, or the counts
+    beside each filter would change every time one was applied.
+    """
+    rows = db.scalars(select(Question)).all()
+    by_type: dict[str, int] = {}
+    by_level: dict[str, int] = {}
+    by_tag: dict[str, int] = {}
+    archived = 0
+    for q in rows:
+        if not q.is_active:
+            archived += 1
+            continue
+        by_type[q.type.value] = by_type.get(q.type.value, 0) + 1
+        by_level[q.difficulty.value] = by_level.get(q.difficulty.value, 0) + 1
+        for tag in q.tags or []:
+            by_tag[tag] = by_tag.get(tag, 0) + 1
+
+    live = len(rows) - archived
+    return {
+        "total": live,
+        "archived": archived,
+        "types": by_type,
+        "levels": by_level,
+        "tags": sorted(({"tag": t, "count": c} for t, c in by_tag.items()),
+                       key=lambda r: (-r["count"], r["tag"])),
+    }
 
 
 @router.get("/questions", response_model=list[QuestionAdminOut])
