@@ -26,7 +26,6 @@ function toIso(local: string) {
 export function ExamList() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState("");
   const nav = useNavigate();
 
@@ -44,7 +43,7 @@ export function ExamList() {
   return (
     <>
       <PageHeader title="Exams" subtitle="Create, schedule and monitor assessments."
-                  actions={<Button icon="plus" onClick={() => setCreating(true)}>New exam</Button>} />
+                  actions={<Button icon="plus" onClick={() => nav("/admin/exams/new")}>New exam</Button>} />
 
       <Card padded={false}>
         <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-4 py-3">
@@ -67,7 +66,7 @@ export function ExamList() {
               title={filter ? `No ${filter} exams` : "No exams yet"}
               body={filter ? "Try another filter."
                            : "Create an exam, add questions from the bank, share the code and publish it."}
-              action={!filter && <Button icon="plus" onClick={() => setCreating(true)}>New exam</Button>} />
+              action={!filter && <Button icon="plus" onClick={() => nav("/admin/exams/new")}>New exam</Button>} />
           </div>
         ) : (
           <Table head={<tr>
@@ -110,147 +109,7 @@ export function ExamList() {
         )}
       </Card>
 
-      {creating && <ExamForm onClose={() => setCreating(false)}
-                             onSaved={(id) => { setCreating(false); nav(`/admin/exams/${id}`); }} />}
     </>
-  );
-}
-
-function ExamForm({ exam, onClose, onSaved }: { exam?: any; onClose: () => void; onSaved: (id: number) => void }) {
-  const [form, setForm] = useState<any>({
-    title: exam?.title ?? "", description: exam?.description ?? "",
-    duration_minutes: exam?.duration_minutes ?? 90,
-    starts_at: toLocalInput(exam?.starts_at ?? null), ends_at: toLocalInput(exam?.ends_at ?? null),
-    max_attempts: exam?.max_attempts ?? 1, passing_percent: exam?.passing_percent ?? 50,
-    shuffle_questions: exam?.shuffle_questions ?? true, shuffle_options: exam?.shuffle_options ?? true,
-    allow_navigation: exam?.allow_navigation ?? true,
-    show_results_to_candidate: exam?.show_results_to_candidate ?? true,
-    reveal_correct_answers: exam?.reveal_correct_answers ?? false,
-    negative_marking: exam?.negative_marking ?? true,
-    require_fullscreen: exam?.require_fullscreen ?? true,
-    violation_warn_at: exam?.violation_warn_at ?? 1,
-    violation_flag_at: exam?.violation_flag_at ?? 3,
-    violation_autosubmit_at: exam?.violation_autosubmit_at ?? 0,
-    form_id: exam?.form_id ?? null,
-  });
-  const [forms, setForms] = useState<any[]>([]);
-  useEffect(() => { api.get<any[]>("/admin/forms").then(setForms).catch(() => {}); }, []);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const toast = useToast();
-  const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
-
-  const save = async () => {
-    setBusy(true); setError("");
-    const body = { ...form, starts_at: toIso(form.starts_at), ends_at: toIso(form.ends_at) };
-    try {
-      const saved = exam
-        ? await api.put<any>(`/admin/exams/${exam.id}`, body)
-        : await api.post<any>("/admin/exams", body);
-      toast.success(exam ? "Exam updated" : "Exam created");
-      onSaved(saved.id);
-    } catch (e: any) { setError(e.message); }
-    finally { setBusy(false); }
-  };
-
-  const toggles: [string, string, string][] = [
-    ["shuffle_questions", "Shuffle questions", "Each candidate gets a different order."],
-    ["shuffle_options", "Shuffle options", "Option order differs per candidate."],
-    ["allow_navigation", "Allow navigation", "Candidates can move between questions."],
-    ["show_results_to_candidate", "Show result to candidate", "Score is visible after submitting."],
-    ["reveal_correct_answers", "Reveal correct answers", "Only enable after hiring is done."],
-    ["negative_marking", "Negative marking",
-     "Apply the negative marks each question carries. Off means a wrong answer costs nothing."],
-    ["require_fullscreen", "Require fullscreen", "Prompt fullscreen when the exam starts."],
-  ];
-
-  return (
-    <Modal open onClose={onClose} wide title={exam ? "Exam settings" : "New exam"}
-           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
-                     <Button onClick={save} loading={busy}>{exam ? "Save" : "Create exam"}</Button></>}>
-      <div className="space-y-5">
-        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
-        <Field label="Title"><input className="input" value={form.title}
-               onChange={(e) => set({ title: e.target.value })}
-               placeholder="DevOps Fresher Assessment — September 2026" /></Field>
-        <Field label="Description">
-          <textarea className="input min-h-[70px]" value={form.description}
-                    onChange={(e) => set({ description: e.target.value })} />
-        </Field>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Opens at" hint="Leave blank to open immediately once published.">
-            <input className="input" type="datetime-local" value={form.starts_at}
-                   onChange={(e) => set({ starts_at: e.target.value })} />
-          </Field>
-          <Field label="Closes at" hint="An attempt can never run past this.">
-            <input className="input" type="datetime-local" value={form.ends_at}
-                   onChange={(e) => set({ ends_at: e.target.value })} />
-          </Field>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Duration (minutes)">
-            <input className="input" type="number" min={5} max={600} value={form.duration_minutes}
-                   onChange={(e) => set({ duration_minutes: Number(e.target.value) })} />
-          </Field>
-          <Field label="Max attempts">
-            <input className="input" type="number" min={1} max={10} value={form.max_attempts}
-                   onChange={(e) => set({ max_attempts: Number(e.target.value) })} />
-          </Field>
-          <Field label="Passing score (%)">
-            <input className="input" type="number" min={0} max={100} value={form.passing_percent}
-                   onChange={(e) => set({ passing_percent: Number(e.target.value) })} />
-          </Field>
-        </div>
-
-        <Field label="Registration form"
-               hint={form.form_id
-                 ? "Registration is not complete until this form is filled in."
-                 : "Optional. Without one, registration asks for a name, an email and a phone number."}>
-          <select className="input" value={form.form_id ?? ""}
-                  onChange={(e) => set({ form_id: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">No extra details</option>
-            {forms.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name} · {f.fields.length} question{f.fields.length === 1 ? "" : "s"}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <div className="rounded-lg border border-line p-4">
-          <h4 className="mb-3 text-sm font-semibold">Behaviour</h4>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {toggles.map(([key, label, hint]) => (
-              <label key={key} className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-hover">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={form[key]}
-                       onChange={(e) => set({ [key]: e.target.checked })} />
-                <span><span className="block text-sm font-medium text-ink">{label}</span>
-                      <span className="text-xs text-ink-muted">{hint}</span></span>
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-line p-4">
-          <h4 className="mb-1 text-sm font-semibold">Violation policy</h4>
-          <p className="mb-3 text-xs text-ink-muted">
-            Tab switches and fullscreen exits are counted. A browser cannot reliably
-            prevent switching, so these are signals for a human, not a lock.
-          </p>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Warn at"><input className="input" type="number" min={0} value={form.violation_warn_at}
-                   onChange={(e) => set({ violation_warn_at: Number(e.target.value) })} /></Field>
-            <Field label="Flag at"><input className="input" type="number" min={0} value={form.violation_flag_at}
-                   onChange={(e) => set({ violation_flag_at: Number(e.target.value) })} /></Field>
-            <Field label="Auto-submit at" hint="0 disables.">
-              <input className="input" type="number" min={0} value={form.violation_autosubmit_at}
-                     onChange={(e) => set({ violation_autosubmit_at: Number(e.target.value) })} /></Field>
-          </div>
-        </div>
-      </div>
-    </Modal>
   );
 }
 
@@ -266,7 +125,6 @@ export function ExamBuilder() {
   const [deleting, setDeleting] = useState(false);
   const [picker, setPicker] = useState(false);
   const [assigning, setAssigning] = useState(false);
-  const [settings, setSettings] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
   const nav = useNavigate();
@@ -329,7 +187,8 @@ export function ExamBuilder() {
           </span>
         </>}
         actions={<>
-          <Button variant="secondary" size="sm" onClick={() => setSettings(true)}>Settings</Button>
+          <Button variant="secondary" size="sm"
+                  onClick={() => nav(`/admin/exams/${id}/setup`)}>Settings</Button>
           {exam.status === "live" && (
             <Button variant="secondary" size="sm" icon="play"
                     onClick={() => nav(`/admin/exams/${id}/monitor`)}>Monitor</Button>
@@ -384,8 +243,6 @@ export function ExamBuilder() {
       {assigning && <CandidatePicker examId={id} existing={[]}
                                      onClose={() => setAssigning(false)}
                                      onAdded={() => { setAssigning(false); load(); }} />}
-      {settings && <ExamForm exam={exam} onClose={() => setSettings(false)}
-                             onSaved={() => { setSettings(false); load(); }} />}
       <DeleteExamDialog open={deleting} exam={exam} onClose={() => setDeleting(false)}
                         onDeleted={() => nav("/admin/exams")} />
     </>

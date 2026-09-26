@@ -12,6 +12,7 @@ import { LiveProvider } from "./lib/live";
 
 import { AdminDashboard, AuditLog, Results } from "./admin/Results";
 import { ExamBuilder, ExamList } from "./admin/Exams";
+import { ExamWizard } from "./admin/ExamWizard";
 import { Monitor } from "./admin/Monitor";
 import { QuestionBank } from "./admin/QuestionBank";
 import { QuestionPage } from "./admin/QuestionPage";
@@ -61,6 +62,9 @@ function App() {
 
         <Route path="/admin" element={<Guard role="admin"><AdminDashboard /></Guard>} />
         <Route path="/admin/exams" element={<Guard role="admin"><ExamList /></Guard>} />
+        <Route path="/admin/exams/new" element={<Guard role="admin"><ExamWizard /></Guard>} />
+        <Route path="/admin/exams/:examId/setup"
+               element={<Guard role="admin"><ExamWizard /></Guard>} />
         <Route path="/admin/exams/:examId" element={<Guard role="admin"><ExamBuilder /></Guard>} />
         <Route path="/admin/exams/:examId/candidates/:userId"
                element={<Guard role="admin"><CandidateDetail /></Guard>} />

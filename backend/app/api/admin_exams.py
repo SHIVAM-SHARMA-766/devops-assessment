@@ -12,6 +12,7 @@ from app.api.deps import client_ip, require_admin
 from app.core import audit
 from app.core.codes import normalise_code, unique_exam_code
 from app.core.security import hash_password
+from app.services import attempts as svc
 from app.services.attempts import pool_shortfall
 from app.db import get_db
 from app.models import (
@@ -99,6 +100,29 @@ def update_exam(
         raise HTTPException(422, "The exam window must end after it starts")
 
     data = body.model_dump()
+
+    # Once an exam is live the paper is fixed. Two candidates sitting the same
+    # exam an hour apart must have been asked the same thing, and a candidate
+    # halfway through has already been served a paper built from these rules.
+    # Only the things that cannot change the paper stay editable.
+    if exam.status is ExamStatus.LIVE:
+        unlocked = {"description", "ends_at", "registration_open",
+                    "registration_code", "form_id", "show_results_to_candidate",
+                    "reveal_correct_answers"}
+        changed = [
+            key for key, value in data.items()
+            if key not in unlocked and getattr(exam, key, None) != value
+        ]
+        if changed:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This exam is live, so " + ", ".join(sorted(changed)) +
+                " cannot change. Close it first, or extend the closing time instead.")
+        if body.ends_at and exam.ends_at and body.ends_at < svc._aware(exam.ends_at):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "A live exam's closing time can be extended, not brought forward.")
+
     requested = normalise_code(data.pop("registration_code", None))
     if requested and requested != (exam.registration_code or ""):
         if db.scalar(select(Exam).where(Exam.registration_code == requested,

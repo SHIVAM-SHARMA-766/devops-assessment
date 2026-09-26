@@ -30,6 +30,18 @@ from app.models import (
 THEORY_TYPES = {QuestionType.MCQ, QuestionType.MSQ, QuestionType.SHORT}
 
 
+# Rough minutes a type takes when the question itself does not say. Generous
+# and approximate on purpose: this exists to stop a ninety-minute paper holding
+# three hours of work, not to predict anybody's pace.
+DEFAULT_MINUTES = {
+    QuestionType.MCQ: 1,
+    QuestionType.MSQ: 2,
+    QuestionType.SHORT: 2,
+    QuestionType.PRACTICAL: 20,
+    QuestionType.PROGRAMMING: 20,
+}
+
+
 def part_of(question_type: QuestionType) -> str:
     return "theory" if question_type in THEORY_TYPES else "practical"
 
@@ -231,6 +243,13 @@ def exam_shape(db: Session, exam: Exam) -> dict:
         served += 1
         marks += link.effective_marks
 
+    effort = 0.0
+    overlap = 0.0
+    for link in loose:
+        effort += link.question.expected_time_minutes or \
+            DEFAULT_MINUTES.get(link.question.type, 2)
+        overlap += 1          # everyone gets it, so it is shared by definition
+
     for row in rows:
         bucket = parts.setdefault(part_of(row.question_type),
                                   {"questions": 0, "marks": 0.0, "rows": 0})
@@ -239,5 +258,30 @@ def exam_shape(db: Session, exam: Exam) -> dict:
         bucket["rows"] += 1
         served += row.serve_count
         marks += row.serve_count * row.marks
-    return {"question_count": int(served), "marks": marks, "parts": parts,
-            "row_count": len(rows)}
+
+        shortlist = db.scalars(
+            select(Question)
+            .join(ExamQuestion, ExamQuestion.question_id == Question.id)
+            .where(ExamQuestion.exam_id == exam.id, ExamQuestion.row_id == row.id)
+        ).all()
+        if shortlist:
+            per = sum(q.expected_time_minutes or DEFAULT_MINUTES.get(q.type, 2)
+                      for q in shortlist) / len(shortlist)
+        else:
+            per = DEFAULT_MINUTES.get(row.question_type, 2)
+        effort += per * row.serve_count
+        held = max(len(shortlist), row.serve_count)
+        overlap += (row.serve_count ** 2) / held if held else 0
+    return {
+        "question_count": int(served),
+        "marks": marks,
+        "parts": parts,
+        "row_count": len(rows),
+        "effort_minutes": round(effort),
+        # How much of two candidates' papers is the same question.
+        #
+        # A row that serves S of P gives two independent draws an expected
+        # overlap of S x S / P. Summed over the rows, that is how alike any two
+        # papers are — the number that says whether pooling is doing anything.
+        "overlap": round(overlap, 1),
+    }

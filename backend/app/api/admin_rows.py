@@ -18,6 +18,7 @@ from app.db import get_db
 from app.models import (
     Difficulty,
     Exam,
+    ExamStatus,
     ExamQuestion,
     ExamRow,
     Question,
@@ -34,6 +35,15 @@ def _get_exam(db: Session, exam_id: int) -> Exam:
     exam = db.get(Exam, exam_id)
     if not exam:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+    return exam
+
+
+def _editable(exam: Exam) -> Exam:
+    """Refuse to change the paper of an exam people are already sitting."""
+    if exam.status is ExamStatus.LIVE:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This exam is live, so its questions are locked. Close it to change them.")
     return exam
 
 
@@ -95,7 +105,7 @@ def replace_rows(
     one screen, and a half-applied blueprint is worse than a rejected one.
     Shortlisted questions survive as long as their row does.
     """
-    exam = _get_exam(db, exam_id)
+    exam = _editable(_get_exam(db, exam_id))
 
     for i, row in enumerate(body.rows, start=1):
         if row.serve_count > row.pick_count:
@@ -193,7 +203,7 @@ def autofill_row(
     db: Session = Depends(get_db), admin: User = Depends(require_admin),
 ):
     """Fill the row to its pick count, freshest and least used first."""
-    exam = _get_exam(db, exam_id)
+    exam = _editable(_get_exam(db, exam_id))
     row = _get_row(db, exam_id, row_id)
 
     position = db.scalar(select(func.coalesce(func.max(ExamQuestion.position), 0)).where(
@@ -210,7 +220,7 @@ def autofill_row(
 
 @router.post("/exams/{exam_id}/rows/autofill")
 def autofill_all(exam_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
-    exam = _get_exam(db, exam_id)
+    exam = _editable(_get_exam(db, exam_id))
     rows = db.scalars(
         select(ExamRow).where(ExamRow.exam_id == exam_id).order_by(ExamRow.position)).all()
     added = 0
@@ -224,7 +234,7 @@ def pick_question(
     exam_id: int, row_id: int, question_id: int,
     db: Session = Depends(get_db), _: User = Depends(require_admin),
 ):
-    exam = _get_exam(db, exam_id)
+    exam = _editable(_get_exam(db, exam_id))
     row = _get_row(db, exam_id, row_id)
     question = db.get(Question, question_id)
     if question is None:
@@ -253,6 +263,7 @@ def unpick_question(
     exam_id: int, row_id: int, question_id: int,
     db: Session = Depends(get_db), _: User = Depends(require_admin),
 ):
+    _editable(_get_exam(db, exam_id))
     link = db.scalar(select(ExamQuestion).where(
         ExamQuestion.exam_id == exam_id, ExamQuestion.row_id == row_id,
         ExamQuestion.question_id == question_id))
@@ -266,7 +277,7 @@ def unpick_question(
 def swap_stale(exam_id: int, request: Request, db: Session = Depends(get_db),
                admin: User = Depends(require_admin)):
     """Drop every held-back question and refill the rows it left short."""
-    exam = _get_exam(db, exam_id)
+    exam = _editable(_get_exam(db, exam_id))
     skip = blueprint.held_back(db, exam)
     if not skip:
         return {"swapped": 0, **list_rows(exam_id, db, admin)}
