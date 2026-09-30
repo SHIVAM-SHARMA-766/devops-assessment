@@ -40,14 +40,27 @@ class Settings(BaseSettings):
     upload_max_mb: int = 8
     upload_max_per_registration: int = 6
 
-    # Brute force is an attack on an ACCOUNT, so the tight limit is per email.
-    # The per-IP limit has to stay generous: 200 candidates sitting in one lab
-    # share a single NAT address, and locking that out mid-exam would be an
-    # outage of our own making.
+    # Brute force is an attack on an ACCOUNT, so the limit that matters is per
+    # email — and it costs a shared address nothing, because every candidate has
+    # their own.
     rate_limit_login_email: str = "10/60"
-    rate_limit_login_ip: str = "200/60"
-    rate_limit_register_ip: str = "100/300"
+
+    # The per-IP limits are OFF, because an exam hall is one address. Two
+    # hundred candidates behind a college's NAT made roughly five hundred
+    # requests between them in the first few minutes, against a hundred per five
+    # minutes — so the limiter's own success case was half the room locked out
+    # of an exam that had already started. Blank means no limit; set a spec like
+    # "200/60" if this ever faces the open internet rather than a hall.
+    rate_limit_login_ip: str = ""
+    rate_limit_register_ip: str = ""
+
+    # Per candidate, not per address: this one stops somebody hammering Run,
+    # and a lab full of people sharing an address is not that.
     rate_limit_execute: str = "30/60"
+
+    # DEBUG adds library noise; INFO is one line per request plus whatever
+    # the application says deliberately.
+    log_level: str = "INFO"
 
     @property
     def cors_list(self) -> list[str]:

@@ -29,7 +29,15 @@ def parse(spec: str) -> tuple[int, int]:
 
 
 def hit(key: str, spec: str) -> bool:
-    """Return True if the call is allowed."""
+    """Return True if the call is allowed.
+
+    An empty spec is no limit at all. That is a real setting rather than an
+    oversight: the per-IP limits ship off, because the address they would count
+    is an exam hall's NAT and the people behind it are the ones sitting the
+    paper.
+    """
+    if not (spec or "").strip() or spec.strip() in {"0", "off", "none"}:
+        return True
     limit, window = parse(spec)
     client = get_redis()
     if client is not None:
