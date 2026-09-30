@@ -18,9 +18,10 @@ path is a tmpfs, which does not exist until the container starts.
 from __future__ import annotations
 
 import base64
+import secrets
 import shlex
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import docker
 from docker.errors import APIError, ImageNotFound, NotFound
@@ -37,6 +38,19 @@ class RunOutput:
     exit_code: int
     duration_ms: int
     timed_out: bool
+
+
+@dataclass
+class BatchOutput:
+    """One submission built once and run against every test case."""
+    runs: list[RunOutput] = field(default_factory=list)
+    compiled: bool = True
+    compile_stderr: str = ""
+    duration_ms: int = 0
+    # Set when the container itself never produced usable results — an image
+    # that will not start, a daemon that refused. Distinct from the code being
+    # wrong, and reported as such.
+    error: str = ""
 
 
 def get_client() -> docker.DockerClient:
@@ -138,6 +152,229 @@ def run_code(
     )
 
 
+# The sandbox's report is one line per test case, tagged with a value the
+# candidate's code cannot guess, so nothing it prints can be mistaken for the
+# harness talking. Payloads are base64 so the bytes survive exactly — an
+# `exact` comparison would otherwise turn on a trailing newline.
+def _batch_script(*, writer: str, file_keys: list[str], count: int,
+                  compile_command: str | None, run_command: str,
+                  timeout: int, compile_timeout: int, limit: int, tag: str) -> str:
+    """The shell the container runs: build once, then each case in turn.
+
+    Written to be careful about the obvious ways a submission could interfere
+    with its own grading now that the cases share a container:
+
+      * the build and the source are made read-only before any candidate code
+        runs, so one case cannot rewrite what the next one executes;
+      * each case gets an empty working directory of its own, removed after;
+      * the inputs arrive as environment variables which are copied into shell
+        variables and unset before anything is run, so they are not in the
+        environment of the process being graded;
+      * `timeout` signals the whole process group, so nothing outlives the case
+        that started it.
+    """
+    unset_files = "".join(f"unset {key}\n" for key in file_keys)
+    build = ""
+    if compile_command:
+        build = rf"""
+timeout -s KILL {compile_timeout} sh -c {shlex.quote("cd /code && " + compile_command)} \
+    > /tmp/cout 2> /tmp/cerr
+RC=$?
+if [ $RC -ne 0 ]; then
+  printf '%s build %s 0 ' "$D" "$RC"
+  head -c {limit} /tmp/cout | base64 -w 0
+  printf ' '
+  head -c {limit} /tmp/cerr | base64 -w 0
+  printf '\n'
+  exit 0
+fi
+"""
+    return rf"""
+D='{tag}'
+{writer}
+I=0
+while [ $I -lt {count} ]; do
+  eval "IN_$I=\$SBX_IN_$I"
+  eval "unset SBX_IN_$I"
+  I=$((I + 1))
+done
+{unset_files}{build}
+# Nothing under /code may change once the build is done: not the source, not
+# the compiled output, not between one test case and the next.
+chmod -R a-w /code 2>/dev/null || true
+
+I=0
+while [ $I -lt {count} ]; do
+  rm -rf /tmp/w
+  mkdir -p /tmp/w
+  eval "printf %s \"\$IN_$I\"" | base64 -d > /tmp/w/stdin.txt
+  cd /tmp/w
+  S=$(date +%s%N)
+  timeout -s KILL {timeout} sh -c {shlex.quote(run_command)} \
+      < /tmp/w/stdin.txt > /tmp/w/out 2> /tmp/w/err
+  RC=$?
+  E=$(date +%s%N)
+  cd /
+  printf '%s %s %s %s ' "$D" "$I" "$RC" "$(( (E - S) / 1000000 ))"
+  head -c {limit} /tmp/w/out | base64 -w 0
+  printf ' '
+  head -c {limit} /tmp/w/err | base64 -w 0
+  printf '\n'
+  I=$((I + 1))
+done
+rm -rf /tmp/w
+"""
+
+
+def _decode(chunk: str) -> str:
+    try:
+        return base64.b64decode(chunk.encode(), validate=True).decode("utf-8", errors="replace")
+    except Exception:                                   # noqa: BLE001
+        return ""
+
+
+def run_batch(
+    *,
+    image: str,
+    run_command: str,
+    files: dict[str, str],
+    inputs: list[str],
+    timeout: int,
+    compile_command: str | None = None,
+    compile_timeout: int = 30,
+    memory_mb: int | None = None,
+    cpus: float | None = None,
+) -> BatchOutput:
+    """Build a submission once and run it against every test case.
+
+    A container per test case meant Java paid for `javac` again on every one,
+    which is most of the four seconds a Java test used to take and none of it
+    the candidate's fault. Nothing about the isolation changes: it is the same
+    hardened, networkless container, and the code inside it belongs to one
+    candidate either way.
+    """
+    if not inputs:
+        return BatchOutput(runs=[])
+
+    client = get_client()
+    memory_mb = memory_mb or settings.sandbox_mem_mb
+    cpus = cpus or settings.sandbox_cpus
+    tag = secrets.token_hex(12)
+
+    env, writer = _materialise(files)
+    file_keys = list(env)
+    for index, stdin in enumerate(inputs):
+        env[f"SBX_IN_{index}"] = base64.b64encode(stdin.encode()).decode()
+
+    script = _batch_script(
+        writer=writer, file_keys=file_keys, count=len(inputs),
+        compile_command=compile_command, run_command=run_command,
+        timeout=timeout, compile_timeout=compile_timeout,
+        limit=settings.run_max_output_bytes, tag=tag)
+
+    # Every case may take its full allowance, so the container's own deadline
+    # is their sum. It is the same total a container per case could take.
+    overall = compile_timeout + timeout * len(inputs) + 15
+
+    container = client.containers.create(
+        image=image,
+        command=["sh", "-c", script],
+        environment=env,
+        working_dir="/code",
+        mem_limit=f"{memory_mb}m",
+        memswap_limit=f"{memory_mb}m",
+        nano_cpus=int(cpus * 1_000_000_000),
+        pids_limit=settings.sandbox_pids,
+        tmpfs={"/tmp": "rw,noexec,nosuid,size=64m",
+               "/code": "rw,nosuid,size=32m,uid=1000,gid=1000"},
+        labels={"assessment": "run"},
+        **HARDENING,
+    )
+    started = time.monotonic()
+    killed = False
+    try:
+        container.start()
+        try:
+            container.wait(timeout=overall + 10)
+        except Exception:                               # noqa: BLE001
+            killed = True
+            try:
+                container.kill()
+            except (APIError, NotFound):
+                pass
+        raw = _truncate(container.logs(stdout=True, stderr=False))
+        noise = _truncate(container.logs(stdout=False, stderr=True))
+    finally:
+        try:
+            container.remove(force=True)
+        except (APIError, NotFound):
+            pass
+
+    elapsed = int((time.monotonic() - started) * 1000)
+    reports: dict[int, RunOutput] = {}
+    build_failure: RunOutput | None = None
+    for line in raw.splitlines():
+        if not line.startswith(tag + " "):
+            continue
+        parts = line.split(" ")
+        if len(parts) < 6:
+            continue
+        _, index, code, millis, out, err = parts[:6]
+        try:
+            exit_code, duration = int(code), int(millis)
+        except ValueError:
+            continue
+        result = RunOutput(
+            stdout=_decode(out), stderr=_decode(err), exit_code=exit_code,
+            duration_ms=duration, timed_out=exit_code in (124, 137))
+        if index == "build":
+            build_failure = result
+        else:
+            try:
+                reports[int(index)] = result
+            except ValueError:
+                continue
+
+    if build_failure is not None:
+        # A submission that does not compile fails every case, with the
+        # compiler's own words rather than a blank.
+        message = (build_failure.stderr or build_failure.stdout).strip()
+        return BatchOutput(
+            runs=[RunOutput(stdout="", stderr=message, exit_code=build_failure.exit_code,
+                            duration_ms=0, timed_out=build_failure.timed_out)
+                  for _ in inputs],
+            compiled=False, compile_stderr=message, duration_ms=elapsed)
+
+    missing = [i for i in range(len(inputs)) if i not in reports]
+    if missing:
+        # The container died, was killed, or never got that far. Those cases
+        # are failures, not passes: an unreported case must never be counted as
+        # correct.
+        reason = ("the sandbox was stopped before it finished" if killed
+                  else (noise.strip() or "the sandbox produced no result"))
+        for index in missing:
+            reports[index] = RunOutput(stdout="", stderr=reason, exit_code=-1,
+                                       duration_ms=0, timed_out=killed)
+
+    return BatchOutput(
+        runs=[reports[i] for i in range(len(inputs))],
+        duration_ms=elapsed,
+        error="" if not missing else reason,
+    )
+
+
+def _lab_env(flag: str, setup: str | None) -> dict[str, str]:
+    """What the lab's entrypoint needs, and nothing the candidate should see.
+
+    The entrypoint unsets both before it drops privileges, so neither the flag
+    nor the script that planted it survives into the candidate's shell.
+    """
+    env = {"EXAM_FLAG": flag}
+    if (setup or "").strip():
+        env["LAB_SETUP_B64"] = base64.b64encode(setup.encode()).decode()
+    return env
+
+
 def start_terminal(
     *,
     name: str,
@@ -146,6 +383,7 @@ def start_terminal(
     memory_mb: int,
     cpus: float,
     network_enabled: bool = False,
+    setup: str | None = None,
 ) -> str:
     """Start a long-lived shell container serving ttyd on the sandbox network."""
     client = get_client()
@@ -157,7 +395,7 @@ def start_terminal(
         image=image,
         name=name,
         detach=True,
-        environment={"EXAM_FLAG": flag},
+        environment=_lab_env(flag, setup),
         mem_limit=f"{memory_mb}m",
         memswap_limit=f"{memory_mb}m",
         nano_cpus=int(cpus * 1_000_000_000),

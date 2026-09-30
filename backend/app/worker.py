@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.core.languages import RUNTIMES as LANGUAGES
+from app.core import observability
 from app.core.security import derive_flag
 from app.db import SessionLocal
 from app.models import (
@@ -36,14 +37,16 @@ from app.services import attempts as attempt_svc
 from app.services.evaluation import evaluate, languages_for
 from app.services import queue, sandbox, uploads
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+observability.setup(settings.log_level)
 log = logging.getLogger("worker")
 
 # Runtime details live in app.core.languages so the API can validate against
 # the same list rather than a copy that drifts.
 RUNTIMES = {
     key: {"image": r.image, "file": r.filename, "cmd": r.command,
-          "memory_mb": r.memory_mb, "extra_seconds": r.extra_seconds}
+          "compile": r.compile_command, "run": r.run_command,
+          "memory_mb": r.memory_mb, "compile_seconds": r.compile_seconds,
+          "startup_seconds": r.startup_seconds}
     for key, r in LANGUAGES.items()
 }
 
@@ -63,7 +66,92 @@ def normalise_output(text: str) -> str:
     return "\n".join(line.rstrip() for line in (text or "").strip().splitlines())
 
 
-def run_tests(question: Question, code: str, language: str, hidden: bool) -> dict:
+NUMERIC_EPSILON = 1e-6
+
+
+def _numbers_match(expected: str, actual: str) -> bool:
+    """Token by token, with anything numeric compared as a number.
+
+    A question whose answer is 0.1 + 0.2 should not turn on whether the
+    candidate's runtime prints 0.30000000000000004.
+    """
+    want, got = expected.split(), actual.split()
+    if len(want) != len(got):
+        return False
+    for a, b in zip(want, got):
+        try:
+            if abs(float(a) - float(b)) > NUMERIC_EPSILON:
+                return False
+        except ValueError:
+            if a != b:
+                return False
+    return True
+
+
+def run_checker(question: Question, case, actual: str, timeout: int) -> bool:
+    """Ask the author's own script whether the output is right.
+
+    Runs in the same locked-down sandbox as candidate code — the script is
+    admin-authored, but an admin account is exactly what gets taken over, and
+    there is no reason for it to run anywhere with more than it needs.
+    """
+    runtime = RUNTIMES["python"]
+    out = sandbox.run_code(
+        image=runtime["image"],
+        command="python3 checker.py input.txt expected.txt actual.txt",
+        files={
+            "checker.py": question.checker_code or "",
+            "input.txt": case.stdin,
+            "expected.txt": case.expected_stdout,
+            "actual.txt": actual,
+        },
+        timeout=timeout,
+        memory_mb=runtime.get("memory_mb"),
+    )
+    return out.exit_code == 0 and not out.timed_out
+
+
+def output_matches(question: Question, case, actual: str, timeout: int) -> bool:
+    """Whether this run's stdout counts as the expected output."""
+    mode = getattr(question, "compare_mode", "trim") or "trim"
+    if mode == "checker":
+        return run_checker(question, case, actual, timeout)
+    if mode == "exact":
+        return actual == case.expected_stdout
+    if mode == "tokens":
+        return actual.split() == case.expected_stdout.split()
+    if mode == "numeric":
+        return _numbers_match(case.expected_stdout, actual)
+    return normalise_output(actual) == normalise_output(case.expected_stdout)
+
+
+def time_budget(question: Question, language: str, runtime: dict) -> int:
+    """Seconds one test case may take, before the sandbox's own safety margin.
+
+    The base limit is the question's; the multiplier is the author's allowance
+    for a slower runtime, so the same problem stays solvable in Java without
+    making the Python limit generous enough to pass a bad algorithm.
+
+    Building is no longer in here. It happens once per submission and has its
+    own allowance, so a Java case is no longer given twenty seconds it does not
+    need in order to cover a `javac` that has already run.
+    """
+    if question.time_limit_ms:
+        base = question.time_limit_ms / 1000
+    elif question.time_limit_seconds:
+        base = float(question.time_limit_seconds)
+    else:
+        base = float(settings.run_timeout_seconds)
+
+    multiplier = float((question.language_multipliers or {}).get(language, 1.0) or 1.0)
+    # Starting a runtime is a fixed cost per case — the JVM is most of a second
+    # before a line of the candidate's code runs — so it is added rather than
+    # taken out of the time they have to solve the problem.
+    return max(1, int(round(base * multiplier)) + runtime.get("startup_seconds", 0))
+
+
+def run_tests(question: Question, code: str, language: str, hidden: bool,
+              reveal: bool = False) -> dict:
     runtime = RUNTIMES.get(language)
     if runtime is None:
         return {"error": f"unsupported language {language}", "tests": [],
@@ -74,43 +162,56 @@ def run_tests(question: Question, code: str, language: str, hidden: bool) -> dic
     if not cases:
         cases = list(question.test_cases)
 
-    # Compiled languages pay a fixed startup cost that has nothing to do with
-    # how hard the question is, so it is added rather than eaten from the budget.
-    timeout = (question.time_limit_seconds or settings.run_timeout_seconds) \
-        + runtime.get("extra_seconds", 0)
+    timeout = time_budget(question, language, runtime)
+
+    # One container for the whole submission: built once, then every case in
+    # turn. Java used to pay for `javac` on each case, which was four seconds a
+    # case and none of it the candidate's code.
+    batch = sandbox.run_batch(
+        image=runtime["image"],
+        compile_command=runtime.get("compile"),
+        run_command=runtime["run"],
+        files={runtime["file"]: code},
+        inputs=[case.stdin for case in cases],
+        timeout=timeout,
+        compile_timeout=runtime.get("compile_seconds") or 30,
+        memory_mb=question.memory_mb or runtime.get("memory_mb"),
+    )
 
     results, passed, last = [], 0, None
-    for case in cases:
-        out = sandbox.run_code(
-            image=runtime["image"],
-            command=runtime["cmd"],
-            files={runtime["file"]: code, "stdin.txt": case.stdin},
-            timeout=timeout,
-            memory_mb=runtime.get("memory_mb"),
-        )
+    for case, out in zip(cases, batch.runs):
         last = out
         ok = (not out.timed_out and out.exit_code == 0
-              and normalise_output(out.stdout) == normalise_output(case.expected_stdout))
+              and output_matches(question, case, out.stdout, timeout))
         passed += 1 if ok else 0
         entry = {
             "name": case.name, "passed": ok, "weight": case.weight,
             "hidden": case.is_hidden, "timed_out": out.timed_out,
             "exit_code": out.exit_code, "duration_ms": out.duration_ms,
         }
-        if not case.is_hidden:
+        if reveal or not case.is_hidden:
             # A hidden case never leaks its input, expectation, or the output
-            # the candidate's code produced for it.
+            # the candidate's code produced for it — unless the author is the
+            # one asking, which is the whole point of checking a reference.
             entry |= {"stdin": case.stdin, "expected": case.expected_stdout,
                       "actual": out.stdout, "stderr": out.stderr}
         results.append(entry)
 
-    return {
+    outcome = {
         "tests": results, "passed": passed, "total": len(cases),
         "stdout": last.stdout if last else "", "stderr": last.stderr if last else "",
         "exit_code": last.exit_code if last else -1,
-        "duration_ms": sum(r["duration_ms"] for r in results),
+        # What the grading actually cost, build included — the number an
+        # invigilator watching a queue wants, not the sum of the cases.
+        "duration_ms": batch.duration_ms,
         "timed_out": any(r["timed_out"] for r in results),
     }
+    if not batch.compiled:
+        # Say it once, plainly, rather than leaving the same compiler error
+        # repeated against every case as the only explanation.
+        outcome["error"] = "the submission did not build"
+        outcome["stderr"] = batch.compile_stderr
+    return outcome
 
 
 def handle_run(db, job: ExecutionJob) -> ExecutionResult:
@@ -123,6 +224,28 @@ def handle_run(db, job: ExecutionJob) -> ExecutionResult:
         exit_code=outcome["exit_code"], duration_ms=outcome["duration_ms"],
         timed_out=outcome["timed_out"], passed_count=outcome["passed"],
         total_count=outcome["total"], detail={"tests": outcome["tests"]},
+    )
+
+
+def handle_verify(db, job: ExecutionJob) -> ExecutionResult:
+    """Run the author's own solution against every test.
+
+    A reference solution that does not pass is the cheapest way to catch a
+    wrong expected output, a limit that is too tight for the language, or a
+    test with no input — all of which otherwise surface as a candidate's
+    unexplained zero on exam day.
+    """
+    question = db.get(Question, job.question_id)
+    language = job.payload.get("language") or question.reference_language \
+        or languages_for(question)[0]
+    outcome = run_tests(question, question.reference_solution or "", language,
+                        hidden=True, reveal=True)
+    return ExecutionResult(
+        job_id=job.id, stdout=outcome["stdout"], stderr=outcome["stderr"],
+        exit_code=outcome["exit_code"], duration_ms=outcome["duration_ms"],
+        timed_out=outcome["timed_out"], passed_count=outcome["passed"],
+        total_count=outcome["total"],
+        detail={"tests": outcome["tests"], "language": language},
     )
 
 
@@ -194,6 +317,7 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
             name=session.container_name, image=env.image, flag=flag,
             memory_mb=env.memory_mb, cpus=env.cpu_limit,
             network_enabled=env.network_enabled,
+            setup=env.setup_script,
         )
         session.container_id = container_id
         session.internal_host = session.container_name
@@ -212,6 +336,10 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
 
 def process(job_id: int) -> None:
     db = SessionLocal()
+    # The id the request that queued this job carried, so the worker's lines and
+    # the API's lines about the same candidate answer the same search.
+    token = observability.request_id.set(f"job-{job_id}")
+    started = time.monotonic()
     try:
         job = db.get(ExecutionJob, job_id)
         if job is None or job.status is not JobStatus.QUEUED:
@@ -219,12 +347,15 @@ def process(job_id: int) -> None:
         job.status = JobStatus.RUNNING
         job.started_at = datetime.now(timezone.utc)
         db.commit()
+        observability.actor.set(f"attempt#{job.attempt_id}" if job.attempt_id else "")
 
         try:
             if job.kind is JobKind.RUN:
                 db.add(handle_run(db, job))
             elif job.kind is JobKind.GRADE:
                 db.add(handle_grade(db, job))
+            elif job.kind is JobKind.VERIFY:
+                db.add(handle_verify(db, job))
             elif job.kind in (JobKind.SANDBOX_START, JobKind.SANDBOX_RESET):
                 handle_sandbox(db, job)
             job.status = JobStatus.DONE
@@ -235,8 +366,14 @@ def process(job_id: int) -> None:
 
         job.finished_at = datetime.now(timezone.utc)
         db.commit()
+        log.info("job %s %s", job_id, job.status.value,
+                 extra={"job": job_id, "kind": job.kind.value,
+                        "job_status": job.status.value,
+                        "question_id": job.question_id,
+                        "duration_ms": int((time.monotonic() - started) * 1000)})
     finally:
         db.close()
+        observability.request_id.reset(token)
 
 
 def sweep_uploads(db) -> None:
@@ -301,6 +438,28 @@ def sweep() -> None:
         db.close()
 
 
+def sweeper() -> None:
+    """Expiry on its own thread, because it cannot wait behind a Java compile.
+
+    The sweep used to run between jobs on the main loop: dequeue, process,
+    then maybe sweep. That is fine until the queue is busy — and the queue is
+    busiest at exactly the moment an exam ends and everyone submits at once,
+    which is also when attempts are running out of time. A ten-second sweep
+    then became however long the grading backlog took.
+
+    Nothing is lost when a sweep is late: a candidate whose time has passed is
+    closed by the API on their next request. What is lost is punctuality — the
+    invigilator's screen keeps showing people as still sitting, and their
+    results arrive late — so the tidying gets its own thread.
+    """
+    while _running:
+        sweep()
+        for _ in range(10):
+            if not _running:
+                return
+            time.sleep(1)
+
+
 def drain(lane: str) -> None:
     """Consume one lane until the worker is told to stop."""
     while _running:
@@ -324,16 +483,13 @@ def main() -> None:
     # minute while three other people submitted code.
     threading.Thread(target=drain, args=("sandbox",), daemon=True,
                      name="sandbox-lane").start()
+    threading.Thread(target=sweeper, daemon=True, name="sweeper").start()
 
-    last_sweep = 0.0
     while _running:
         try:
             job_id = queue.dequeue(timeout=3)
             if job_id is not None:
                 process(job_id)
-            if time.time() - last_sweep > 10:
-                sweep()
-                last_sweep = time.time()
         except Exception:
             log.exception("worker loop error")
             time.sleep(2)
