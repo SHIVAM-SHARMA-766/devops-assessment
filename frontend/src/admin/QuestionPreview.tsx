@@ -1,5 +1,8 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
 import { Icon } from "../components/ui";
 import { Markdown } from "../components/Markdown";
+import { toQuestionBody } from "./questionBody";
 
 const TYPE_LABEL: Record<string, string> = {
   mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
@@ -7,164 +10,275 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 /**
- * The question as a candidate meets it, built from the form as it is typed.
+ * The question exactly as a candidate will be served it.
  *
- * Deliberately a separate component from the exam runner rather than the runner
- * reused: the runner is wired to an attempt, and bending it to accept a
- * half-written form would make the thing candidates actually sit harder to
- * read. What has to match is the arrangement a candidate sees, and that is
- * what this mirrors.
+ * This asks the server and renders what comes back, rather than drawing a
+ * second picture from the form. It used to be the second picture, and the two
+ * disagreed: a question could carry a code snippet that the preview rendered
+ * and the exam never sent, so "what does this print?" reached candidates with
+ * nothing to read. The preview was right about the author's intent and wrong
+ * about the candidate's screen, which is the only thing a preview is for.
  *
- * Nothing here is interactive. An author clicking an option should not have to
+ * So the body posted here is the same body Save posts, and the response is
+ * produced by the candidate's own serializer. If something is missing from the
+ * exam it is missing from this box too — which is the point.
+ *
+ * Nothing is interactive. An author clicking an option should not have to
  * wonder whether they just changed the answer key.
  */
 export function QuestionPreview({ form }: { form: any }) {
-  const marks = Number(form.marks) || 0;
-  const negative = Number(form.negative_marks) || 0;
-  const options: { text: string; is_correct: boolean }[] =
-    (form.options ?? []).filter((o: any) => (o.text ?? "").trim());
-  const examples = (form.test_cases ?? []).filter((t: any) => !t.is_hidden);
-  const hidden = (form.test_cases ?? []).filter((t: any) => t.is_hidden).length;
+  const [view, setView] = useState<any>(null);
+  const [stale, setStale] = useState(false);
+  const [error, setError] = useState("");
+  const latest = useRef(0);
+
+  // Exactly what Save would post, not the editor's raw state.
+  const body = JSON.stringify(toQuestionBody(form));
+  useEffect(() => {
+    setStale(true);
+    const ticket = ++latest.current;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await api.post<any>("/admin/questions/preview", JSON.parse(body));
+        if (ticket === latest.current) { setView(r); setError(""); }
+      } catch (e: any) {
+        if (ticket === latest.current) setError(e.message);
+      } finally {
+        if (ticket === latest.current) setStale(false);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [body]);
+
+  if (!form.type) {
+    return (
+      <div className="rounded-xl border border-line bg-surface px-4 py-8 text-center text-sm text-ink-faint">
+        Pick a question type to see what a candidate would get.
+      </div>
+    );
+  }
+  if (!view) {
+    return (
+      <div className="rounded-xl border border-line bg-surface px-4 py-8 text-center text-sm text-ink-faint">
+        {error || "Building the candidate's view…"}
+      </div>
+    );
+  }
+
+  const c = view.candidate;
+  const author = view.author ?? {};
+  const correct: number[] = author.correct_option_ids ?? [];
+  const marks = Number(c.marks) || 0;
+  const negative = Number(c.negative_marks) || 0;
+  const options: { id: number; text: string }[] = c.options ?? [];
+  const examples: any[] = c.sample_tests ?? [];
+
+  // Things the author filled in that the candidate would not receive. This is
+  // the class of bug the shared serializer exists to prevent; if one ever
+  // reappears, it says so here instead of in an exam hall.
+  const dropped: string[] = [];
+  if ((form.snippet ?? "").trim() && !(c.snippet ?? "").trim()) dropped.push("the snippet");
+  if ((form.hint ?? "").trim() && !c.has_hint) dropped.push("the hint");
+  if ((form.options ?? []).filter((o: any) => (o.text ?? "").trim()).length > options.length)
+    dropped.push("some options");
+  if (form.type === "programming") {
+    if ((form.input_format ?? "").trim() && !(c.input_format ?? "").trim())
+      dropped.push("the input format");
+    if ((form.output_format ?? "").trim() && !(c.output_format ?? "").trim())
+      dropped.push("the output format");
+  }
 
   return (
-    <div className="pointer-events-none select-none rounded-xl border border-line bg-surface"
-         aria-label="Candidate preview">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-        <span className="text-sm font-semibold text-ink">Q1</span>
-        <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">
-          {TYPE_LABEL[form.type] ?? form.type}
-        </span>
-        <span className="text-xs text-ink-muted">{marks} mark{marks === 1 ? "" : "s"}</span>
-        {negative > 0 && (
-          <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
-            −{negative} if wrong
-          </span>
-        )}
-        {(form.tags ?? []).slice(0, 3).map((t: string) => (
-          <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">{t}</span>
-        ))}
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-ink-muted">
+          What the server sends to a candidate
+          {stale && <span className="ml-1.5 text-ink-faint">· updating…</span>}
+        </p>
+        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 
-      <div className="px-4 py-4">
-        <h2 className="text-[17px] font-semibold leading-snug text-ink">
-          {form.title || <span className="text-ink-faint">Untitled question</span>}
-        </h2>
-        {form.body_md
-          ? <Markdown source={form.body_md} className="mt-2 text-sm" />
-          : <p className="mt-2 text-sm text-ink-faint">No question text yet.</p>}
+      {dropped.length > 0 && (
+        <p role="alert" className="flex items-start gap-1.5 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">
+          <Icon name="alert" className="mt-0.5 h-3.5 w-3.5" />
+          <span>A candidate would not receive {dropped.join(", ")}. This is a bug — do
+                not publish a question in this state.</span>
+        </p>
+      )}
 
-        {form.snippet?.trim() && (
-          <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
-                          leading-relaxed text-slate-100"><code>{form.snippet}</code></pre>
-        )}
-
-        {form.hint?.trim() && (
-          <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line
-                        px-2 py-1 text-xs text-ink-muted">
-            Show hint <span className="text-ink-faint">· costs 0 marks</span>
-          </p>
-        )}
-
-        <div className="mt-4">
-          {(form.type === "mcq" || form.type === "msq") && (
-            <>
-              <p className="mb-2 text-xs text-ink-muted">
-                {form.type === "msq"
-                  ? `Select all that apply · ${form.msq_scoring === "partial"
-                      ? "partial credit" : "all or nothing"}`
-                  : "One answer."}
-              </p>
-              <div className="space-y-2">
-                {options.length === 0 && (
-                  <p className="text-sm text-ink-faint">No options written yet.</p>
-                )}
-                {options.map((o, n) => (
-                  <div key={n}
-                       className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
-                    <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border
-                                     border-line-strong text-[11px] tabular-nums text-ink-faint">
-                      {n + 1}
-                    </span>
-                    <span className="text-sm text-ink">{o.text}</span>
-                    {/* The key is never on the candidate's screen; it is here
-                        because the author is the one checking it. */}
-                    {o.is_correct && (
-                      <span className="ml-auto shrink-0 text-xs text-ok" title="Correct answer">
-                        <Icon name="check" className="h-4 w-4" />
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </>
+      <div className={`pointer-events-none select-none rounded-xl border border-line bg-surface
+                       ${stale ? "opacity-70" : ""}`}
+           aria-label="Candidate preview">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+          <span className="text-sm font-semibold text-ink">Q1</span>
+          <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">
+            {TYPE_LABEL[c.type] ?? c.type}
+          </span>
+          <span className="text-xs text-ink-muted">{marks} mark{marks === 1 ? "" : "s"}</span>
+          {negative > 0 && (
+            <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
+              −{negative} if wrong
+            </span>
           )}
+          {(c.tags ?? []).slice(0, 3).map((t: string) => (
+            <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">{t}</span>
+          ))}
+        </div>
 
-          {form.type === "short" && (
-            <div>
-              <p className="label">Your answer</p>
-              <div className="flex gap-2">
-                <div className="input max-w-sm text-ink-faint">Type your answer</div>
-                <span className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-ink-inverse">
-                  Submit answer
-                </span>
-              </div>
-            </div>
-          )}
+        <div className="px-4 py-4">
+          <h2 className="text-[17px] font-semibold leading-snug text-ink">
+            {c.title || <span className="text-ink-faint">Untitled question</span>}
+          </h2>
+          {c.body_md
+            ? <Markdown source={c.body_md} className="mt-2 text-sm" />
+            : <p className="mt-2 text-sm text-ink-faint">No question text yet.</p>}
 
-          {form.type === "practical" && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <p className="label">Your answer (flag)</p>
-                <div className="input font-mono text-ink-faint">FLAG{"{…}"}</div>
-              </div>
-              <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
-                candidate@lab:~$ <span className="animate-pulse">▋</span>
-              </div>
-            </div>
-          )}
-
-          {form.type === "programming" && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-1.5">
-                {((form.allowed_languages ?? []).length
-                  ? form.allowed_languages
-                  : ["python", "javascript", "java", "bash"]).map((l: string) => (
-                  <span key={l} className="rounded-md bg-sunken px-2 py-0.5 text-xs capitalize text-ink-muted">
-                    {l}
-                  </span>
-                ))}
-              </div>
-              <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
-                1 <span className="text-slate-500">// the candidate's editor</span>
-              </div>
-              {examples.length === 0 ? (
-                <p className="text-sm text-danger">
-                  No visible examples yet — a candidate cannot check their work.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {examples.map((t: any, i: number) => (
-                    <div key={i} className="rounded-lg border border-line bg-raised p-2.5">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                        {t.name || `Example ${i + 1}`}
-                      </p>
-                      <dl className="mt-1 space-y-1 font-mono text-xs">
-                        <div><dt className="text-ink-muted">in</dt>
-                             <dd className="whitespace-pre-wrap text-ink">{t.stdin?.trim() || "—"}</dd></div>
-                        <div><dt className="text-ink-muted">out</dt>
-                             <dd className="whitespace-pre-wrap text-ink">{t.expected_stdout?.trim() || "—"}</dd></div>
-                      </dl>
-                    </div>
-                  ))}
-                  {hidden > 0 && (
-                    <p className="text-xs text-ink-muted">
-                      Plus {hidden} hidden test{hidden === 1 ? "" : "s"} on submit.
-                    </p>
-                  )}
+          {c.type === "programming" &&
+           ((c.input_format ?? "").trim() || (c.output_format ?? "").trim() || (c.constraints ?? "").trim()) && (
+            <div className="mt-3 space-y-2 rounded-lg border border-line bg-raised p-3">
+              {(c.input_format ?? "").trim() && (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Input</p>
+                  <p className="whitespace-pre-wrap text-sm text-ink">{c.input_format}</p>
                 </div>
+              )}
+              {(c.output_format ?? "").trim() && (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Output</p>
+                  <p className="whitespace-pre-wrap text-sm text-ink">{c.output_format}</p>
+                </div>
+              )}
+              {(c.constraints ?? "").trim() && (
+                <p className="text-xs text-ink-muted">{c.constraints}</p>
               )}
             </div>
           )}
+
+          {(c.snippet ?? "").trim() && (
+            <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
+                            leading-relaxed text-slate-100"><code>{c.snippet}</code></pre>
+          )}
+
+          {c.has_hint && (
+            <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line
+                          px-2 py-1 text-xs text-ink-muted">
+              Show hint <span className="text-ink-faint">· costs 0 marks</span>
+            </p>
+          )}
+
+          <div className="mt-4">
+            {(c.type === "mcq" || c.type === "msq") && (
+              <>
+                <p className="mb-2 text-xs text-ink-muted">
+                  {c.type === "msq"
+                    ? c.msq_scoring === "partial"
+                      ? "Select all that apply. Each wrong option cancels one correct option."
+                      : c.msq_scoring === "partial_strict"
+                        ? "Select all that apply. You get marks for each correct option, but any wrong option makes the question score 0."
+                        : "Select all that apply. Marks only if you pick exactly the correct options."
+                    : "Choose one answer."}
+                  {author.shuffle_options ? " (Option order is shuffled per candidate.)" : ""}
+                </p>
+                <div className="space-y-2">
+                  {options.length === 0 && (
+                    <p className="text-sm text-ink-faint">No options written yet.</p>
+                  )}
+                  {options.map((o, n) => (
+                    <div key={o.id}
+                         className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
+                      <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border
+                                       border-line-strong text-[11px] tabular-nums text-ink-faint">
+                        {n + 1}
+                      </span>
+                      <span className="text-sm text-ink">{o.text}</span>
+                      {/* The key is never in the candidate's payload; it comes
+                          back separately, because the author is the one
+                          checking it. */}
+                      {correct.includes(o.id) && (
+                        <span className="ml-auto shrink-0 text-xs text-ok" title="Correct answer">
+                          <Icon name="check" className="h-4 w-4" />
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {c.type === "short" && (
+              <div>
+                <p className="label">Your answer</p>
+                <div className="flex gap-2">
+                  <div className="input max-w-sm text-ink-faint">
+                    Type your answer{c.max_answer_length ? ` · up to ${c.max_answer_length} characters` : ""}
+                  </div>
+                  <span className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-ink-inverse">
+                    Submit answer
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {c.type === "practical" && (
+              <div className="space-y-3">
+                {!c.has_environment && (
+                  <p className="text-sm text-danger">
+                    No lab environment attached — the candidate gets no terminal.
+                  </p>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="label">Your answer (flag)</p>
+                    <div className="input font-mono text-ink-faint">{c.flag_format}</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
+                    candidate@lab:~$ <span className="animate-pulse">▋</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {c.type === "programming" && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(c.languages ?? []).map((l: any) => (
+                    <span key={l.key} className="rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-muted">
+                      {l.label}
+                    </span>
+                  ))}
+                </div>
+                <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
+                  1 <span className="text-slate-500">// the candidate's editor</span>
+                </div>
+                {examples.length === 0 ? (
+                  <p className="text-sm text-danger">
+                    No visible examples yet — a candidate cannot check their work.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {examples.map((t: any, i: number) => (
+                      <div key={i} className="rounded-lg border border-line bg-raised p-2.5">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                          {t.name || `Example ${i + 1}`}
+                        </p>
+                        <dl className="mt-1 space-y-1 font-mono text-xs">
+                          <div><dt className="text-ink-muted">in</dt>
+                               <dd className="whitespace-pre-wrap text-ink">{t.stdin?.trim() || "—"}</dd></div>
+                          <div><dt className="text-ink-muted">out</dt>
+                               <dd className="whitespace-pre-wrap text-ink">{t.expected_stdout?.trim() || "—"}</dd></div>
+                        </dl>
+                      </div>
+                    ))}
+                    {c.hidden_test_count > 0 && (
+                      <p className="text-xs text-ink-muted">
+                        Plus {c.hidden_test_count} hidden test{c.hidden_test_count === 1 ? "" : "s"} on submit.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

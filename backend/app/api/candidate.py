@@ -6,6 +6,7 @@ import hmac
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_candidate
@@ -24,13 +25,10 @@ from app.models import (
     ExamStatus,
     Question,
     QuestionState,
-    QuestionType,
     User,
 )
 from app.schemas import AnswerIn, EventIn, FeedbackIn
-from app.core.languages import RUNTIMES
-from app.services import attempts as svc
-from app.services.evaluation import languages_for
+from app.services import attempts as svc, candidate_view
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
 
@@ -56,60 +54,22 @@ def _enforce_live(db: Session, attempt: ExamAttempt) -> None:
 
 
 def _serialize_question(item: AttemptQuestion, attempt: ExamAttempt, answer: CandidateAnswer | None) -> dict:
-    question: Question = item.exam_question.question
-    order = item.option_order or [o.id for o in question.options]
-    by_id = {o.id: o for o in question.options}
-    options = [
-        {"id": oid, "text": by_id[oid].text} for oid in order if oid in by_id
-    ]
+    """What the browser gets for one question of a live attempt.
 
-    payload: dict = {
-        "position": item.position,
-        "state": item.state.value,
-        "question_id": question.id,
-        "type": question.type.value,
-        "tags": question.tags,
-        "difficulty": question.difficulty.value,
-        "title": question.title,
-        "body_md": question.body_md,
-        "marks": item.exam_question.effective_marks,
-        "negative_marks": question.negative_marks,
-        "section": item.exam_question.section.name if item.exam_question.section else None,
-        "group": svc.question_group(question),
-        # The hint text itself is fetched on demand, so it is not sitting in the
-        # page source for every question from the moment the exam loads.
-        "has_hint": bool(question.hint),
-        "time_limit_seconds": question.time_limit_seconds,
-        "answer": (answer.payload if answer else {}) or {},
-    }
-
-    if question.type is QuestionType.MCQ or question.type is QuestionType.MSQ:
-        # is_correct is deliberately absent. The client never receives the key.
-        payload["options"] = options
-    if question.type is QuestionType.MSQ:
-        # How a partly-right answer is treated changes how the candidate plays
-        # it, so telling them is fairer than making them guess. It reveals
-        # nothing about which options are correct.
-        payload["msq_scoring"] = question.msq_scoring.value
-    if question.type is QuestionType.PROGRAMMING:
-        allowed = languages_for(question)
-        payload["languages"] = [
-            {"key": key, "label": RUNTIMES[key].label, "short": RUNTIMES[key].short,
-             # The question's own starter if the author wrote one, else the
-             # runtime's, so no candidate faces an empty editor.
-             "starter": (question.starters or {}).get(key) or RUNTIMES[key].starter}
-            for key in allowed
-        ]
-        payload["sample_tests"] = [
-            {"name": t.name, "stdin": t.stdin, "expected_stdout": t.expected_stdout}
-            for t in question.test_cases if not t.is_hidden
-        ]
-        payload["hidden_test_count"] = sum(1 for t in question.test_cases if t.is_hidden)
-    if question.type is QuestionType.PRACTICAL:
-        payload["has_environment"] = question.environment_id is not None
-        payload["flag_format"] = "FLAG{...}"
-
-    return payload
+    The shape itself lives in `services.candidate_view`, shared with the admin
+    preview. Two implementations of "what the candidate sees" is how a question
+    came to be served without the snippet it was asking about.
+    """
+    exam_question = item.exam_question
+    return candidate_view.question_payload(
+        exam_question.question,
+        marks=exam_question.effective_marks,
+        position=item.position,
+        state=item.state.value,
+        option_order=item.option_order,
+        section=exam_question.section.name if exam_question.section else None,
+        answer=(answer.payload if answer else {}) or {},
+    )
 
 
 @router.get("/exams")
@@ -344,12 +304,23 @@ def save_answer(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That question is not on your paper")
 
     question = item.exam_question.question
+
+    # Claim the row before writing to it.
+    #
+    # Autosave is not one request at a time: a debounce can fire while the
+    # candidate is clicking Next, and a slow save overlaps the one behind it.
+    # Selecting and then inserting meant both requests found nothing, both
+    # inserted, and the second lost the unique constraint — a 500 on a save the
+    # candidate was told had happened. The insert is a no-op when the row is
+    # already there, and the select after it sees whichever request won.
+    db.execute(
+        pg_insert(CandidateAnswer)
+        .values(attempt_id=attempt.id, question_id=question_id, payload={},
+                max_score=item.exam_question.effective_marks)
+        .on_conflict_do_nothing(index_elements=["attempt_id", "question_id"])
+    )
     answer = db.scalar(select(CandidateAnswer).where(
         CandidateAnswer.attempt_id == attempt.id, CandidateAnswer.question_id == question_id))
-    if answer is None:
-        answer = CandidateAnswer(attempt_id=attempt.id, question_id=question_id,
-                                 max_score=item.exam_question.effective_marks)
-        db.add(answer)
 
     # Autosave writes the payload only. Scores are never computed here, so a
     # candidate cannot learn whether an answer was right by watching responses.
