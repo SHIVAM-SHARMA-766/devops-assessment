@@ -32,7 +32,7 @@ const BLANK = {
   starts_at: "", ends_at: "", max_attempts: 1, passing_percent: 50,
   shuffle_questions: true, shuffle_options: true, allow_navigation: true,
   show_results_to_candidate: false, reveal_correct_answers: false,
-  negative_marking: true, require_fullscreen: true,
+  negative_marking: true, restrict_to_window: true, require_fullscreen: true,
   violation_warn_at: 1, violation_flag_at: 3, violation_autosubmit_at: 0,
   form_id: null as number | null, registration_open: false,
   freshness_exams: 0, skip_retaker_seen: true,
@@ -235,10 +235,28 @@ export function ExamWizard() {
                          onChange={(e) => set({ max_attempts: Number(e.target.value) })} />
                 </Field>
               </div>
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-surface-sunken/60 p-3">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent"
+                       checked={form.restrict_to_window} disabled={live}
+                       onChange={(e) => set({ restrict_to_window: e.target.checked })} />
+                <span className="text-sm">
+                  <span className="font-medium text-ink">Keep attempts inside the window</span>
+                  <span className="mt-0.5 block text-xs text-ink-muted">
+                    {form.restrict_to_window
+                      ? "The closing time is a hard stop. Someone who starts 30 minutes before it "
+                        + `closes gets 30 minutes, not ${form.duration_minutes}.`
+                      : `Everyone gets the full ${form.duration_minutes} minutes even if that runs `
+                        + "past the closing time. Fairer to a latecomer, but the last paper can "
+                        + "land well after the exam was meant to be over."}
+                  </span>
+                </span>
+              </label>
               {form.starts_at && form.ends_at && (
                 <p className="text-xs text-ink-muted">
-                  Candidates can start any time in the window. An attempt started near the end
-                  gets the time that is left, not the full {form.duration_minutes} minutes.
+                  Candidates can start any time in the window.{" "}
+                  {form.restrict_to_window
+                    ? "An attempt started near the end gets the time that is left."
+                    : `An attempt started near the end still gets ${form.duration_minutes} minutes.`}
                 </p>
               )}
             </Card>

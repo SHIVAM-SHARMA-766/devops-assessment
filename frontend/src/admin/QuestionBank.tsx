@@ -122,39 +122,19 @@ export function QuestionBank() {
                     ? `${facets.total} questions · ${facets.tags.length} tags` +
                       (facets.archived ? ` · ${facets.archived} archived` : "")
                     : "Reusable questions, organised by tag."}
-                  actions={<Button icon="plus" onClick={() => nav("/admin/questions/new")}>
-                    New question</Button>} />
+                  actions={<>
+                    <Button variant="secondary" icon="chart"
+                            title="How each question has performed, and which are worth reading again"
+                            onClick={() => nav("/admin/questions/analytics")}>
+                      Performance
+                    </Button>
+                    <Button icon="plus" onClick={() => nav("/admin/questions/new")}>
+                      New question</Button>
+                  </>} />
 
       <div className="grid gap-5 lg:grid-cols-[210px_1fr]">
         {/* ------------------------------------------------------- the rail -- */}
-        <aside className="space-y-5 lg:sticky lg:top-[72px] lg:self-start">
-          <Facet title="Type">
-            {TYPES.map((t) => (
-              <FilterRow key={t.value} label={t.label}
-                         count={facets?.types?.[t.value] ?? 0}
-                         on={filter.type === t.value}
-                         onClick={() => set({ type: filter.type === t.value ? "" : t.value })}>
-                <span className={`h-1.5 w-1.5 rounded-full ${TYPE_DOT[t.value]}`} />
-              </FilterRow>
-            ))}
-          </Facet>
-
-          <Facet title="Level">
-            {LEVELS.map((l) => (
-              <FilterRow key={l} label={l[0].toUpperCase() + l.slice(1)}
-                         count={facets?.levels?.[l] ?? 0}
-                         on={filter.level === l}
-                         onClick={() => set({ level: filter.level === l ? "" : l })} />
-            ))}
-          </Facet>
-
-          <Facet title="Usage">
-            {[["any", "Any"], ["never", "Never used"], ["used", "Used before"]].map(([v, label]) => (
-              <FilterRow key={v} label={label} on={filter.usage === v}
-                         onClick={() => set({ usage: v })} />
-            ))}
-          </Facet>
-
+        <aside className="space-y-4 lg:sticky lg:top-[72px] lg:self-start">
           <div>
             <p className="mb-2 flex items-baseline justify-between text-[11px] font-semibold
                           uppercase tracking-wider text-ink-faint">
@@ -171,7 +151,7 @@ export function QuestionBank() {
             </p>
             <input className="input mb-2 h-8 text-[13px]" placeholder="Find a tag"
                    value={tagSearch} onChange={(e) => setTagSearch(e.target.value)} />
-            <div className="max-h-[340px] space-y-0.5 overflow-y-auto">
+            <div className="max-h-[60vh] space-y-0.5 overflow-y-auto">
               {shownTags.slice(0, 60).map((t: any) => (
                 <FilterRow key={t.tag} label={t.tag} count={t.count}
                            on={filter.tags.includes(t.tag)}
@@ -205,7 +185,31 @@ export function QuestionBank() {
                      value={filter.search}
                      onChange={(e) => set({ search: e.target.value })} />
             </div>
-            <select className="input max-w-[170px]" value={filter.sort}
+            <select className="input max-w-[150px]" value={filter.type}
+                    onChange={(e) => set({ type: e.target.value })}>
+              <option value="">Any type</option>
+              {TYPES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}{facets?.types?.[t.value] ? ` (${facets.types[t.value]})` : ""}
+                </option>
+              ))}
+            </select>
+            <select className="input max-w-[140px]" value={filter.level}
+                    onChange={(e) => set({ level: e.target.value })}>
+              <option value="">Any level</option>
+              {LEVELS.map((l) => (
+                <option key={l} value={l}>
+                  {l[0].toUpperCase() + l.slice(1)}{facets?.levels?.[l] ? ` (${facets.levels[l]})` : ""}
+                </option>
+              ))}
+            </select>
+            <select className="input max-w-[140px]" value={filter.usage}
+                    onChange={(e) => set({ usage: e.target.value })}>
+              <option value="any">Any usage</option>
+              <option value="never">Never used</option>
+              <option value="used">Used before</option>
+            </select>
+            <select className="input max-w-[150px]" value={filter.sort}
                     onChange={(e) => set({ sort: e.target.value })}>
               <option value="code">Sort: code</option>
               <option value="newest">Sort: newest</option>
@@ -258,6 +262,7 @@ export function QuestionBank() {
                     <td className="td">
                       <span className="font-medium text-ink">{r.title}</span>
                       {!r.is_active && <Badge tone="slate">archived</Badge>}
+                      {r.is_draft && <Badge tone="amber">draft</Badge>}
                     </td>
                     <td className="td">
                       <Badge tone={TYPE_TONE[r.type]}>
@@ -314,15 +319,6 @@ export function QuestionBank() {
         </Card>
       </div>
     </>
-  );
-}
-
-function Facet({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{title}</p>
-      <div className="space-y-0.5">{children}</div>
-    </div>
   );
 }
 

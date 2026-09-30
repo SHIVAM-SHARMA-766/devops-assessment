@@ -33,7 +33,7 @@ def main():
     anon = Api()
     check("a closed exam refuses public registration",
           anon.post("/public/register", json={
-              "full_name": "Too Early", "email": f"{fx.unique('early')}@example.com",
+              "full_name": "Too Early", "phone": "9876500000", "email": f"{fx.unique('early')}@example.com",
               "exam_code": code, "password": "CandPass12345"}).status_code, 404)
 
     section("an empty exam cannot open registration")
@@ -48,7 +48,7 @@ def main():
     check("the code is unchanged", r.json()["registration_code"], code)
 
     reg = anon.post("/public/register", json={
-        "full_name": "Walk In", "email": f"{fx.unique('walk')}@example.com",
+        "full_name": "Walk In", "phone": "9876500000", "email": f"{fx.unique('walk')}@example.com",
         "exam_code": code, "password": "CandPass12345"})
     check("now the public form accepts it", reg.status_code, 201)
 
@@ -69,7 +69,7 @@ def main():
     a.post(f"/admin/exams/{exam_id}/registration?open=false")
     check("a closed exam refuses new registrations",
           anon.post("/public/register", json={
-              "full_name": "Too Late", "email": f"{fx.unique('late')}@example.com",
+              "full_name": "Too Late", "phone": "9876500000", "email": f"{fx.unique('late')}@example.com",
               "exam_code": code, "password": "CandPass12345"}).status_code, 404)
 
     section("authorization")

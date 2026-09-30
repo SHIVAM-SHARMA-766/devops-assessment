@@ -130,6 +130,9 @@ def matches(db: Session, row: ExamRow, search: str | None = None) -> list[Questi
     stmt = select(Question).where(
         Question.type == row.question_type,
         Question.is_active.is_(True),
+        # A draft is a question still being written. It can be found in the
+        # bank, but it cannot be put on a paper by accident.
+        Question.is_draft.is_(False),
     ).options(selectinload(Question.options))
     if row.difficulty is not None:
         stmt = stmt.where(Question.difficulty == row.difficulty)

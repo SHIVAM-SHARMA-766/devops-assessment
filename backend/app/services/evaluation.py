@@ -38,44 +38,68 @@ class Evaluation:
     detail: dict = field(default_factory=dict)
 
 
-def normalize(text: str, case_sensitive: bool, trailing_slash: bool = False) -> str:
-    """Whitespace collapsed always; case and a trailing slash by question.
+def normalize(text: str, case_sensitive: bool, trailing_slash: bool = False,
+              collapse: bool = True) -> str:
+    """Case, spacing and a trailing slash, each by the question's choice.
 
-    A path typed with a trailing slash is the same path. Whether that counts is
-    the author's call, because sometimes the slash is the answer.
+    A path typed with a trailing slash is the same path, and two spaces between
+    words is usually a typo. Whether either counts is the author's call, because
+    sometimes the slash — or the spacing in a config line — is the answer.
     """
-    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    cleaned = (text or "").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned) if collapse else cleaned
     if trailing_slash and len(cleaned) > 1:
         cleaned = cleaned.rstrip("/")
     return cleaned if case_sensitive else cleaned.casefold()
 
 
-def accepted_entries(question: Question) -> list[tuple[str, str]]:
-    """(value, kind) for each accepted answer.
+KINDS = {"text", "regex", "number"}
+
+
+def accepted_entries(question: Question) -> list[tuple[str, str, float]]:
+    """(value, kind, tolerance) for each accepted answer.
 
     Stored either as a bare string, which is what every question written before
-    patterns existed holds, or as {"value": ..., "kind": "text" | "regex"}.
+    patterns existed holds, or as {"value": ..., "kind": ..., "tolerance": ...}.
     """
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, float]] = []
     for entry in question.accepted_answers or []:
+        tolerance = 0.0
         if isinstance(entry, dict):
             value = str(entry.get("value") or "")
             kind = entry.get("kind") or "text"
+            try:
+                tolerance = float(entry.get("tolerance") or 0)
+            except (TypeError, ValueError):
+                tolerance = 0.0
         else:
             value, kind = str(entry), "text"
         if value:
-            out.append((value, "regex" if kind == "regex" else "text"))
+            out.append((value, kind if kind in KINDS else "text", tolerance))
     return out
+
+
+def as_number(text: str) -> float | None:
+    """The number a candidate typed, or None if they did not type one.
+
+    Thousands separators are dropped because 1,024 and 1024 are the same
+    answer, and nobody means a list when they answer "how many".
+    """
+    try:
+        return float(text.replace(",", "").strip())
+    except (AttributeError, ValueError):
+        return None
 
 
 def short_matches(question: Question, given: str) -> tuple[bool, str]:
     """Does this answer match, and what was actually compared."""
     slash = bool(getattr(question, "ignore_trailing_slash", False))
-    cleaned = normalize(given, question.case_sensitive, slash)
+    collapse = bool(getattr(question, "collapse_whitespace", True))
+    cleaned = normalize(given, question.case_sensitive, slash, collapse)
     if not cleaned:
         return False, cleaned
 
-    for value, kind in accepted_entries(question):
+    for value, kind, tolerance in accepted_entries(question):
         if kind == "regex":
             flags = 0 if question.case_sensitive else re.IGNORECASE
             try:
@@ -85,7 +109,13 @@ def short_matches(question: Question, given: str) -> tuple[bool, str]:
                     return True, cleaned
             except re.error:
                 continue          # a broken pattern never matches, never raises
-        elif cleaned == normalize(value, question.case_sensitive, slash):
+        elif kind == "number":
+            # 0.30 and .3 are the same answer; so is 1,024 and 1024. A tolerance
+            # covers the rounding an author expects rather than every spelling.
+            got, want = as_number(cleaned), as_number(value)
+            if got is not None and want is not None and abs(got - want) <= tolerance:
+                return True, cleaned
+        elif cleaned == normalize(value, question.case_sensitive, slash, collapse):
             return True, cleaned
     return False, cleaned
 
@@ -183,6 +213,11 @@ def _programming(question: Question, payload: dict, max_score: float) -> Evaluat
     passed_weight = sum(float(r.get("weight", 1.0)) for r in results if r.get("passed"))
     ratio = passed_weight / total_weight
     passed = sum(1 for r in results if r.get("passed"))
+
+    # All or nothing: a solution that fails one case is a solution that does not
+    # work, and some questions are asked that way on purpose.
+    if not getattr(question, "partial_scoring", True) and passed != len(results):
+        ratio = 0.0
 
     return Evaluation(
         score=round(max_score * ratio, 3),

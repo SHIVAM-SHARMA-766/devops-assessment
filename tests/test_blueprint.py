@@ -94,7 +94,7 @@ def main():
     for i in range(6):
         email = f"bp-{uuid4().hex[:8]}@example.com"
         Api().post("/public/register", json={
-            "full_name": "Draw", "email": email, "exam_code": code,
+            "full_name": "Draw", "phone": "9876500000", "email": email, "exam_code": code,
             "password": "CandPass12345"})
         c = Api(); c.login(email, "CandPass12345", code)
         att = c.post(f"/candidate/exams/{exam_id}/acknowledge") and \

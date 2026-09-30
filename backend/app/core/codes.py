@@ -54,3 +54,75 @@ def unique_candidate_id(db: Session, attempts: int = 40) -> str:
         if not db.scalar(select(User).where(User.candidate_id == code)):
             return code
     raise RuntimeError("could not allocate a unique candidate id")
+
+
+# Short prefixes for the tags a bank actually collects. Anything not here
+# falls back to the tag's own letters, so a new subject needs no code change —
+# the map only exists because "k8s" reads better than "KUB" and "bash" is
+# conventionally SH.
+TAG_PREFIXES = {
+    "linux": "LNX", "networking": "NET", "docker": "DKR", "kubernetes": "K8S",
+    "security": "SEC", "git": "GIT", "bash": "SH", "scripting": "SH",
+    "python": "PY", "javascript": "JS", "java": "JAV", "sql": "SQL",
+    "aws": "AWS", "gcp": "GCP", "azure": "AZ", "cloud": "CLD", "terraform": "TF",
+    "ci-cd": "CI", "cicd": "CI", "dsa": "DSA", "english": "ENG",
+    "windows": "WIN", "dns": "DNS", "http": "HTTP", "iam": "IAM",
+    "systemd": "SYS", "permissions": "PERM", "strings": "STR",
+}
+
+# What the question is, which is the part an admin sorts and searches by.
+TYPE_PREFIXES = {
+    "mcq": "MCQ", "msq": "MSQ", "short": "SHT",
+    "practical": "LAB", "programming": "PRG",
+}
+
+
+def tag_prefix(tags: list[str] | None) -> str:
+    """The subject part of a code, from the tag the author led with."""
+    first = next((t.strip().lower() for t in (tags or []) if t.strip()), "")
+    if not first:
+        return ""
+    if first in TAG_PREFIXES:
+        return TAG_PREFIXES[first]
+    letters = "".join(c for c in first if c.isalnum()).upper()
+    return letters[:4]
+
+
+def code_prefix(tags: list[str] | None, qtype: str = "") -> str:
+    """`MCQ-LNX`: what the question is, then what it is about.
+
+    Type leads because that is how the bank is read — an admin looking for
+    another multiple choice question scans a column of MCQ codes — and the tag
+    follows so the code still says what the question covers. A question with no
+    tags is simply `MCQ-0007`.
+    """
+    kind = TYPE_PREFIXES.get((qtype or "").lower(), "Q")
+    subject = tag_prefix(tags)
+    return f"{kind}-{subject}" if subject else kind
+
+
+def question_code(db: Session, tags: list[str] | None, qtype: str = "") -> str:
+    """A readable code derived from what the question is and what it covers.
+
+    Codes are read aloud in review meetings and typed into search boxes, so they
+    say something: MCQ-LNX-0042 rather than a number.
+    """
+    from app.models import Question
+
+    prefix = code_prefix(tags, qtype)
+    existing = db.scalars(
+        select(Question.code).where(Question.code.like(f"{prefix}-%"))
+    ).all()
+    highest = 0
+    for code in existing:
+        tail = code.rsplit("-", 1)[-1]
+        if tail.isdigit() and code[: -len(tail) - 1] == prefix:
+            highest = max(highest, int(tail))
+
+    # Loop rather than trusting the count: a code can be typed by hand, and the
+    # unique index is the thing that actually decides.
+    for n in range(highest + 1, highest + 200):
+        candidate = f"{prefix}-{n:04d}"
+        if not db.scalar(select(Question).where(Question.code == candidate)):
+            return candidate
+    raise RuntimeError(f"could not allocate a question code for {prefix}")

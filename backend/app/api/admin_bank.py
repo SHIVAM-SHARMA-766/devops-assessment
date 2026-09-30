@@ -10,14 +10,18 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_admin
 from app.core import audit
+from app.core.codes import TAG_PREFIXES, TYPE_PREFIXES, question_code
 from app.core.languages import catalogue, is_supported
 from app.db import get_db
-from app.services import blueprint
+from app.services import blueprint, candidate_view, queue
 from app.models import (
     Difficulty,
     Exam,
     ExamQuestion,
     ExamStatus,
+    ExecutionJob,
+    JobKind,
+    JobStatus,
     MSQScoring,
     Question,
     QuestionEnvironment,
@@ -31,6 +35,7 @@ from app.schemas import (
     EnvironmentOut,
     QuestionAdminOut,
     QuestionIn,
+    QuestionPreviewIn,
 )
 
 router = APIRouter(prefix="/admin", tags=["admin:bank"])
@@ -80,8 +85,28 @@ def _validate(body: QuestionIn) -> None:
         for key in body.starters:
             if not is_supported(key):
                 raise HTTPException(422, f"Starter code given for unknown language '{key}'")
-        if body.allowed_languages is not None and len(body.allowed_languages) == 0:
-            pass   # empty means "every supported language", which is the default
+        if body.compare_mode == "checker" and not (body.checker_code or "").strip():
+            raise HTTPException(422, "A custom checker needs a checker script")
+        if body.reference_language and not is_supported(body.reference_language):
+            raise HTTPException(422, f"Unknown language '{body.reference_language}'")
+        for key in body.language_multipliers:
+            if not is_supported(key):
+                raise HTTPException(422, f"Time multiplier given for unknown language '{key}'")
+        # Hidden tests carry the marks, so a set of them that all weigh nothing
+        # would score every submission zero however good it was.
+        hidden = [t for t in body.test_cases if t.is_hidden]
+        if hidden and not any(t.weight > 0 for t in hidden):
+            raise HTTPException(422, "Hidden tests must carry some weight between them")
+
+    if qtype is QuestionType.SHORT:
+        for entry in body.accepted_answers:
+            if isinstance(entry, str) or entry.kind != "number":
+                continue
+            try:
+                float(entry.value)
+            except ValueError:
+                raise HTTPException(
+                    422, f"'{entry.value}' is not a number") from None
 
 
 def _apply(question: Question, body: QuestionIn) -> None:
@@ -105,11 +130,15 @@ def _apply(question: Question, body: QuestionIn) -> None:
     question.tags = body.tags
     question.time_limit_seconds = body.time_limit_seconds
     question.accepted_answers = [
-        a if isinstance(a, str) else {"value": a.value, "kind": a.kind}
+        a if isinstance(a, str) else
+        ({"value": a.value, "kind": a.kind, "tolerance": a.tolerance}
+         if a.kind == "number" else {"value": a.value, "kind": a.kind})
         for a in body.accepted_answers
     ]
     question.case_sensitive = body.case_sensitive
     question.ignore_trailing_slash = body.ignore_trailing_slash
+    question.collapse_whitespace = body.collapse_whitespace
+    question.is_draft = body.is_draft
     question.max_answer_length = body.max_answer_length
     question.review_unmatched = body.review_unmatched
     question.msq_scoring = MSQScoring(body.msq_scoring)
@@ -123,6 +152,21 @@ def _apply(question: Question, body: QuestionIn) -> None:
     question.allowed_languages = list(body.allowed_languages)
     question.starters = {k: v for k, v in body.starters.items() if v.strip()}
     question.reference_solution = body.reference_solution
+    question.input_format = body.input_format
+    question.output_format = body.output_format
+    question.constraints = body.constraints
+    question.time_limit_ms = body.time_limit_ms
+    question.memory_mb = body.memory_mb
+    # Only for runtimes this question actually allows, and never 1x, so the
+    # stored map says what was deliberately slowed down.
+    question.language_multipliers = {
+        k: float(v) for k, v in body.language_multipliers.items()
+        if is_supported(k) and float(v) != 1.0
+    }
+    question.compare_mode = body.compare_mode
+    question.checker_code = body.checker_code
+    question.partial_scoring = body.partial_scoring
+    question.reference_language = body.reference_language
 
     question.options = [
         QuestionOption(text=o.text, is_correct=o.is_correct, position=i)
@@ -248,7 +292,7 @@ def browse_questions(
             {
                 "id": q.id, "code": q.code, "title": q.title, "type": q.type.value,
                 "level": q.difficulty.value, "tags": q.tags, "marks": q.marks,
-                "is_active": q.is_active,
+                "is_active": q.is_active, "is_draft": q.is_draft,
                 "allowed_languages": q.allowed_languages,
                 "used": used.get(q.id, {}).get("exams", 0),
                 "last_used": used.get(q.id, {}).get("last_used"),
@@ -318,6 +362,17 @@ def list_questions(
     return db.scalars(stmt.order_by(Question.id.desc()).limit(limit)).all()
 
 
+@router.get("/questions/code-prefixes")
+def code_prefixes(admin: User = Depends(require_admin)) -> dict:
+    """The tag-to-prefix map, so the editor can show the code before saving.
+
+    Served rather than mirrored in the frontend because the server allocates
+    the code, and two copies of this map would drift apart on the first tag
+    anyone adds.
+    """
+    return {"prefixes": TAG_PREFIXES, "types": TYPE_PREFIXES, "fallback": "Q"}
+
+
 @router.post("/questions", response_model=QuestionAdminOut, status_code=status.HTTP_201_CREATED)
 def create_question(
     body: QuestionIn,
@@ -326,8 +381,12 @@ def create_question(
     admin: User = Depends(require_admin),
 ):
     _validate(body)
-    if db.scalar(select(Question).where(Question.code == body.code.strip())):
-        raise HTTPException(status.HTTP_409_CONFLICT, f"Question code '{body.code}' already exists")
+    if body.code.strip():
+        if db.scalar(select(Question).where(Question.code == body.code.strip())):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"Question code '{body.code}' already exists")
+    else:
+        body.code = question_code(db, body.tags, body.type)
 
     question = Question(created_by_id=admin.id)
     _apply(question, body)
@@ -339,6 +398,50 @@ def create_question(
                  entity_id=question.id, payload={"code": question.code}, ip=client_ip(request))
     db.commit()
     return question
+
+
+@router.post("/questions/preview")
+def preview_question(body: QuestionPreviewIn, _: User = Depends(require_admin)):
+    """The question as a candidate would be served it, from the form as typed.
+
+    This runs the candidate's own serializer over a question built from the
+    form and never saved, so the preview cannot show something the exam would
+    not send. A separately written preview is how a snippet came to be visible
+    to the author, invisible to the candidate, and wrong for everybody.
+
+    Nothing is written. The Question and its options exist for the length of
+    this request and are deliberately never added to the session.
+    """
+    question = Question()
+    _apply(question, body)
+    # Transient rows have no ids, and the browser needs something stable to key
+    # options by and to mark the correct one with. 1..n stands in for the ids a
+    # save would allocate; it is a preview, so nothing else depends on them.
+    for n, option in enumerate(question.options, start=1):
+        option.id = n
+
+    return {
+        "candidate": candidate_view.question_payload(question, marks=body.marks),
+        "author": candidate_view.author_extras(question),
+    }
+
+
+@router.get("/questions/{question_id}/candidate-view")
+def question_candidate_view(question_id: int, db: Session = Depends(get_db),
+                            _: User = Depends(require_admin)):
+    """What a saved question sends to a candidate, read from the stored row.
+
+    The same serializer again, this time over what is actually in the database
+    — so "is this question really going out complete?" can be answered about a
+    question already in an exam, not only about one being typed.
+    """
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    return {
+        "candidate": candidate_view.question_payload(question, marks=question.marks),
+        "author": candidate_view.author_extras(question),
+    }
 
 
 @router.get("/questions/{question_id}", response_model=QuestionAdminOut)
@@ -362,6 +465,12 @@ def update_question(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
     _validate(body)
 
+    # A blank code on update means "leave it as it is". The editor only sends a
+    # code when someone typed one, and an edit must not rename a question that
+    # is already written on a shortlist.
+    if not body.code.strip():
+        body.code = question.code
+
     clash = db.scalar(select(Question).where(Question.code == body.code.strip(), Question.id != question_id))
     if clash:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Question code '{body.code}' already exists")
@@ -374,6 +483,52 @@ def update_question(
                  entity_id=question.id, ip=client_ip(request))
     db.commit()
     return question
+
+
+@router.post("/questions/{question_id}/verify", status_code=status.HTTP_202_ACCEPTED)
+def verify_reference(
+    question_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin),
+):
+    """Run the question's own reference solution against every test.
+
+    Queued like any other execution, because it runs candidate-grade code in
+    the same sandbox — the author's solution is not more trusted than anyone
+    else's, it is just written earlier.
+    """
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    if question.type is not QuestionType.PROGRAMMING:
+        raise HTTPException(422, "Only a programming question has a reference solution")
+    if not (question.reference_solution or "").strip():
+        raise HTTPException(422, "Write a reference solution first")
+    if not question.test_cases:
+        raise HTTPException(422, "Add a test case first")
+
+    job = ExecutionJob(question_id=question.id, kind=JobKind.VERIFY,
+                       payload={"language": question.reference_language})
+    db.add(job)
+    db.commit()
+    queue.enqueue(job.id)
+    return {"job_id": job.id}
+
+
+@router.get("/questions/verify/{job_id}")
+def verification(job_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """How the reference run went, once the worker has finished it."""
+    job = db.get(ExecutionJob, job_id)
+    if not job or job.kind is not JobKind.VERIFY:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such verification")
+
+    out = {"status": job.status.value, "error": job.error}
+    if job.status is JobStatus.DONE and job.result:
+        out |= {
+            "passed": job.result.passed_count, "total": job.result.total_count,
+            "duration_ms": job.result.duration_ms,
+            "language": (job.result.detail or {}).get("language"),
+            "tests": (job.result.detail or {}).get("tests", []),
+        }
+    return out
 
 
 @router.delete("/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -412,6 +567,38 @@ def create_environment(
     db.commit()
     db.refresh(env)
     audit.record(db, actor_id=admin.id, action="environment.create", entity="environment",
+                 entity_id=env.id, ip=client_ip(request))
+    db.commit()
+    return env
+
+
+@router.put("/environments/{environment_id}", response_model=EnvironmentOut)
+def update_environment(
+    environment_id: int,
+    body: EnvironmentIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Edit a lab environment — its image, limits, and the script that sets the task.
+
+    Running sandboxes are not touched: the setup script is read when a container
+    starts, so an edit applies to the next candidate rather than to someone
+    halfway through the question.
+    """
+    env = db.get(QuestionEnvironment, environment_id)
+    if not env:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Environment not found")
+    clash = db.scalar(select(QuestionEnvironment).where(
+        QuestionEnvironment.name == body.name, QuestionEnvironment.id != environment_id))
+    if clash:
+        raise HTTPException(status.HTTP_409_CONFLICT, "An environment with that name exists")
+
+    for field, value in body.model_dump().items():
+        setattr(env, field, value)
+    db.commit()
+    db.refresh(env)
+    audit.record(db, actor_id=admin.id, action="environment.update", entity="environment",
                  entity_id=env.id, ip=client_ip(request))
     db.commit()
     return env

@@ -119,6 +119,7 @@ class JobStatus(str, enum.Enum):
 class JobKind(str, enum.Enum):
     RUN = "run"            # candidate pressed Run: sample tests only
     GRADE = "grade"        # scoring: every test case
+    VERIFY = "verify"      # author checking their own reference solution
     SANDBOX_START = "sandbox_start"
     SANDBOX_RESET = "sandbox_reset"
 
@@ -196,12 +197,20 @@ class Question(Base, TimestampMixin):
     tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     time_limit_seconds: Mapped[int | None] = mapped_column(Integer)
 
+    # A question being written is not a question anyone can be asked. Drafts
+    # stay out of every exam picker until the author says it is finished, so
+    # half a question can be saved without it turning up in a paper.
+    is_draft: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
     # short answer. Each entry is either a plain string or
     # {"value": ..., "kind": "text" | "regex"}; the bare string form is what
     # every question written before patterns existed still holds.
     accepted_answers: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     case_sensitive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     ignore_trailing_slash: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Two spaces between words is a typo, not a wrong answer — but on a question
+    # about a config line's exact spacing it is the answer, so the author says.
+    collapse_whitespace: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     max_answer_length: Mapped[int | None] = mapped_column(Integer)
     # What happens when nothing matches: a person decides, or it is simply
     # wrong. Review is right for free text and wasteful for a closed list.
@@ -224,10 +233,29 @@ class Question(Base, TimestampMixin):
     static_answer: Mapped[str | None] = mapped_column(String(255))
 
     # programming
+    # The problem statement in the parts a candidate reads separately: what to
+    # do, what arrives on stdin, what to print, and the size of the input.
+    input_format: Mapped[str | None] = mapped_column(Text)
+    output_format: Mapped[str | None] = mapped_column(Text)
+    constraints: Mapped[str | None] = mapped_column(Text)
+    # Milliseconds, so half a second can be asked for. time_limit_seconds is the
+    # older whole-second field and still read when this is unset.
+    time_limit_ms: Mapped[int | None] = mapped_column(Integer)
+    memory_mb: Mapped[int | None] = mapped_column(Integer)
+    # {"java": 2.0}: the same problem in a slower runtime deserves more wall
+    # clock, or the question is about the language rather than the solution.
+    language_multipliers: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # How a candidate's stdout is compared with the expected output.
+    compare_mode: Mapped[str] = mapped_column(String(16), default="trim", nullable=False)
+    # Python, run in the sandbox when compare_mode is "checker".
+    checker_code: Mapped[str | None] = mapped_column(Text)
+    # Marks by weight of the tests passed, or nothing until everything passes.
+    partial_scoring: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    reference_language: Mapped[str | None] = mapped_column(String(32))
     # The question is the problem, not the language. Test cases are stdin and
     # stdout, so any runtime can satisfy them and the candidate picks.
-    allowed_languages: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
-    starters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    allowed_languages: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    starters: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     # Legacy single-language fields, kept so existing rows still read.
     language: Mapped[str | None] = mapped_column(String(32))
     starter_code: Mapped[str | None] = mapped_column(Text)
@@ -247,6 +275,11 @@ class Question(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint("marks > 0", name="ck_questions_marks_positive"),
         CheckConstraint("negative_marks >= 0", name="ck_questions_negative_non_negative"),
+        # The bank filters by tag containment, which on jsonb is an index scan
+        # and on anything else is a read of every question in the bank. Declared
+        # here rather than only in a migration, so a new installation gets it
+        # too — it used to exist only where the old patch list had run.
+        Index("ix_questions_tags", "tags", postgresql_using="gin"),
     )
 
 
@@ -314,7 +347,15 @@ class Exam(Base, TimestampMixin):
 
     # Superseded by exam_rows. Kept so an exam built before rows existed still
     # serves the paper it was built to serve; rows win when both are present.
-    pool_counts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    pool_counts: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+    # What happens to someone who starts near the end of the window.
+    #
+    # On: the window is a hard ceiling, so an attempt begun ten minutes before
+    # close gets ten minutes. Off: everyone gets the full duration even if that
+    # runs past the closing time — fair to the latecomer, and the reason to
+    # think twice is that it moves when the last paper actually lands.
+    restrict_to_window: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # Keeping a paper fresh. A question that was on last month's exam is a
     # question the internet may already have, and one a retaker has already
@@ -553,6 +594,59 @@ class CandidateAnswer(Base, TimestampMixin):
 # --------------------------------------------------------------------------- #
 # execution
 # --------------------------------------------------------------------------- #
+class MailSettings(Base, TimestampMixin):
+    """How this installation sends email, set by an admin in the UI.
+
+    One row. Nothing about a mail server belongs in the image or in the
+    environment: the people running a drive change providers, rotate an app
+    password, or move from a test mailbox to the company's own, and none of
+    that should need a deploy.
+    """
+    __tablename__ = "mail_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Which preset was chosen — gmail, microsoft, ses, custom … It decides the
+    # host, port and encryption, and is kept so the page reopens on the provider
+    # the admin picked rather than making them recognise their own settings.
+    provider: Mapped[str] = mapped_column(String(32), default="custom", nullable=False)
+    host: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    port: Mapped[int] = mapped_column(Integer, default=587, nullable=False)
+    # none | starttls | ssl
+    security: Mapped[str] = mapped_column(String(16), default="starttls", nullable=False)
+    username: Mapped[str | None] = mapped_column(String(255))
+    # Encrypted with a key derived from SECRET_KEY, so a database dump does not
+    # hand over the mailbox. It is never sent back to the browser either.
+    password_encrypted: Mapped[str | None] = mapped_column(Text)
+    from_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    from_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    reply_to: Mapped[str | None] = mapped_column(String(255))
+    # The address to put in an email. Taken from the request when blank, which
+    # is right on a laptop and wrong the moment there is a proxy or a domain.
+    site_url: Mapped[str | None] = mapped_column(String(255))
+    # What happened the last time anyone tried, so the settings page can say.
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class EmailLog(Base):
+    """Every send attempt, kept so "did they get it?" has an answer."""
+    __tablename__ = "email_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    subject: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    # registration | test | results | reminder
+    kind: Mapped[str] = mapped_column(String(32), default="", nullable=False, index=True)
+    # sent | failed | skipped
+    status: Mapped[str] = mapped_column(String(16), default="sent", nullable=False, index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    exam_id: Mapped[int | None] = mapped_column(ForeignKey("exams.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+
+
 class ExecutionJob(Base, TimestampMixin):
     __tablename__ = "execution_jobs"
 

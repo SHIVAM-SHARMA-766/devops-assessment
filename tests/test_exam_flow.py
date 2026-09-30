@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, time
+import json, sys, time
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from client import Api, admin
 from runner import check, section, run
@@ -80,6 +80,43 @@ def main():
           groups == sorted(groups, key=lambda g: 0 if g == "theory" else 1), True)
     check("the practical question is at the end", groups[-1], "practical")
     mc.close()
+
+    section("what the author sets is what the candidate is served")
+    # Written after the third time a field was authored, shown in the admin
+    # preview, and then quietly left out of the payload the exam sends — the
+    # statement's formats, then the code snippet, then the answer length limit.
+    # A question is only as good as the part of it that reaches the person
+    # sitting it, so every candidate-visible field is checked here at once.
+    rich = a.post("/admin/questions", json={
+        "type": "short", "title": "What this loop prints", "marks": 3,
+        "tags": ["scripting", "bash"], "difficulty": "medium",
+        "body_md": "Read the script below.\n\n**What does it print?**",
+        "snippet": "for i in 1 2 3\ndo\n    echo $i\ndone",
+        "hint": "Count the iterations.",
+        # The second form is a sentinel: "1 2 3" also appears in the snippet, so
+        # searching the payload for it proves nothing about leaking.
+        "accepted_answers": ["1 2 3", "one-two-three"], "max_answer_length": 40,
+        "explanation": "Three iterations, one echo each.",
+        "expected_time_minutes": 2}).json()
+    rich_exam = fx.make_exam(a, [rich["id"]])
+    fx.publish(a, rich_exam)
+    rc, ruid, _ = fx.make_candidate(a, rich_exam)
+    rich_att = fx.start(rc, rich_exam)
+    served = rc.get(f"/candidate/attempts/{rich_att}").json()["questions"][0]
+
+    check("the question text arrives", served["body_md"].startswith("Read the script"), True)
+    check("and the snippet it is about", "echo $i" in (served["snippet"] or ""), True)
+    check("the marks are the exam's", served["marks"], 3.0)
+    check("the tags arrive", set(served["tags"]), {"scripting", "bash"})
+    check("the level arrives", served["difficulty"], "medium")
+    check("a hint is offered but not given away", served["has_hint"], True)
+    check("the answer length limit is stated", served["max_answer_length"], 40)
+
+    blob = json.dumps(served)
+    check("the accepted answers are not sent", "one-two-three" in blob, False)
+    check("the explanation is not sent", "Three iterations" in blob, False)
+    check("nor is the hint text itself", "Count the iterations" in blob, False)
+    rc.close()
 
     section("attempt and the server clock")
     blocked = cand.post(f"/candidate/exams/{exam_id}/start")

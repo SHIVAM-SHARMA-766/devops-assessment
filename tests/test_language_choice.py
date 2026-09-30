@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, time
+import json, sys, time
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from client import Api, admin
 from runner import check, section, run
@@ -30,6 +30,9 @@ def make_question(a, **extra):
              "is_hidden": True, "weight": 1},
         ],
     }
+    body.setdefault("input_format", "One integer per line.")
+    body.setdefault("output_format", "Their sum.")
+    body.setdefault("constraints", "1 <= n <= 1000")
     body.update(extra)
     r = a.post("/admin/questions", json=body)
     assert r.status_code == 201, r.text
@@ -71,6 +74,16 @@ def main():
           all(l["starter"].strip() for l in paper["languages"]), True)
     check("the Java starter declares class Main",
           "class Main" in next(l for l in paper["languages"] if l["key"] == "java")["starter"], True)
+
+    section("the candidate gets the whole statement, not just the task")
+    check("what arrives on stdin", paper["input_format"], "One integer per line.")
+    check("what to print", paper["output_format"], "Their sum.")
+    check("and how big the input gets", paper["constraints"], "1 <= n <= 1000")
+    check("samples are shown", len(paper["sample_tests"]), 1)
+    check("hidden ones are counted, not shown", paper["hidden_test_count"], 1)
+    blob = json.dumps(paper)
+    check("no hidden test leaks its input", "hidden-stdin" in blob, False)
+    check("and no reference solution is sent", "reference_solution" in blob, False)
 
     section("the same question passes in every language")
     for language, code in SOLUTIONS.items():

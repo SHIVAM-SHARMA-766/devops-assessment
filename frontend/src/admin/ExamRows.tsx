@@ -123,8 +123,8 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
   const partOf = (r: Row) => TYPES.find((t) => t.value === r.type)?.part ?? "theory";
 
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-      <div className="space-y-5">
+    <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="min-w-0 space-y-5">
         {/* --------------------------------------------------- what it adds up to -- */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line
                         bg-surface px-5 py-3">
@@ -208,12 +208,17 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
               {mine.length === 0 ? (
                 <p className="px-5 pb-4 text-sm text-ink-muted">No {part.label.toLowerCase()} on this exam.</p>
               ) : (
-                <table className="w-full table-fixed">
+                <div className="overflow-x-auto">
+                  {/* A fixed-width table in a column that can lose 380px to the
+                      picker. Without a floor the tags column was squeezed to
+                      nothing and every word wrapped onto its own line; with one,
+                      the wrapper scrolls instead of collapsing. */}
+                  <table className="w-full min-w-[860px] table-fixed">
                   <colgroup>
-                    <col className="w-12" /><col />
-                    <col className="w-[184px]" /><col className="w-[132px]" />
-                    <col className="w-[76px]" /><col className="w-[76px]" /><col className="w-[84px]" />
-                    <col className="w-[120px]" /><col className="w-10" />
+                    <col className="w-10" /><col />
+                    <col className="w-[176px]" /><col className="w-[128px]" />
+                    <col className="w-[68px]" /><col className="w-[68px]" /><col className="w-[68px]" />
+                    <col className="w-[92px]" /><col className="w-9" />
                   </colgroup>
                   <thead>
                     <tr>
@@ -313,6 +318,7 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
                     })}
                   </tbody>
                 </table>
+                </div>
               )}
               <div className="border-t border-line px-5 py-2.5">
                 <Button variant="ghost" size="sm" icon="plus"
@@ -351,7 +357,11 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
         )}
       </div>
 
-      <aside className="xl:sticky xl:top-[72px]">
+      {/* The picker only takes a column of its own where there is room for one.
+          Sharing the width with a nine-column table squeezed the tags to nothing
+          on anything narrower, so below 2xl it sits under the table at full
+          width instead. */}
+      <aside className="relative min-w-0 2xl:sticky 2xl:top-[72px]">
         {active == null ? (
           <Card title="Pick questions for a row">
             <p className="text-sm text-ink-muted">
@@ -359,8 +369,13 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
             </p>
           </Card>
         ) : (
-          <RowPicker examId={examId} row={rows.find((r) => r.id === active)!}
-                     onChanged={load} />
+          <>
+            <button type="button" onClick={() => setActive(null)} aria-label="Close the picker"
+                    className="absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-lg
+                               text-ink-faint hover:bg-hover hover:text-ink">✕</button>
+            <RowPicker examId={examId} row={rows.find((r) => r.id === active)!}
+                       onChanged={load} />
+          </>
         )}
       </aside>
     </div>

@@ -41,37 +41,7 @@
     --shadow-pop: 0 10px 30px -10px rgb(15 23 42 / 0.22);
   }
 
-  :root[data-theme="dark"] {
-    --bg-app: 9 12 20;
-    --bg-surface: 17 22 33;
-    --bg-raised: 22 28 41;
-    --bg-hover: 28 35 50;
-    --bg-sunken: 13 17 26;
-
-    --border: 35 43 60;
-    --border-strong: 51 62 84;
-
-    --text: 233 238 246;
-    --text-muted: 148 163 184;
-    --text-faint: 100 116 139;
-    --text-inverse: 9 12 20;
-
-    --accent: 129 140 248;
-    --accent-hover: 165 180 252;
-    --accent-soft: 30 32 66;
-    --accent-text: 165 180 252;
-
-    --ok: 52 211 153;    --ok-soft: 6 42 35;
-    --warn: 251 191 36;  --warn-soft: 48 34 8;
-    --danger: 251 113 133; --danger-soft: 55 15 26;
-    --info: 56 189 248;  --info-soft: 8 34 51;
-
-    --ring: 67 56 202;
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.7);
-  }
-
-  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
   body {
     background: rgb(var(--bg-app));
     color: rgb(var(--text));

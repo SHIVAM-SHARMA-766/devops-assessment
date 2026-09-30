@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from datetime import datetime
 from typing import Any, Literal
 
@@ -28,7 +30,9 @@ class LoginIn(BaseModel):
 class PublicRegisterIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=160)
     email: EmailStr
-    phone: str | None = Field(default=None, max_length=32)
+    # Required: an email address bounces silently, and a phone number is how a
+    # panel actually reaches a fresher on interview day.
+    phone: str = Field(min_length=6, max_length=32)
     exam_code: str = Field(min_length=1, max_length=64)
     # Chosen by the candidate, not issued. Nothing to lose before exam day.
     password: str = Field(min_length=8, max_length=128)
@@ -36,6 +40,22 @@ class PublicRegisterIn(BaseModel):
     # holds the id of an upload made just before this call.
     form_values: dict[str, object] = Field(default_factory=dict)
 
+    @field_validator("phone")
+    @classmethod
+    def clean_phone(cls, value: str) -> str:
+        """Accept the spellings people actually type; store one of them.
+
+        `+91 98765 43210`, `098765-43210` and `9876543210` are the same number
+        written by three different candidates. Separators are dropped and the
+        country prefix is kept when it was given, so what the panel dials is
+        consistent without anyone being told off for using spaces.
+        """
+        raw = (value or "").strip()
+        plus = raw.startswith("+")
+        digits = re.sub(r"\D", "", raw)
+        if not 8 <= len(digits) <= 15:
+            raise ValueError("Enter a phone number we can reach you on")
+        return ("+" if plus else "") + digits
 
 class UserOut(ORMModel):
     id: int
@@ -84,11 +104,14 @@ class TestCaseOut(ORMModel):
 
 class AcceptedAnswerIn(BaseModel):
     value: str
-    kind: Literal["text", "regex"] = "text"
+    kind: Literal["text", "regex", "number"] = "text"
+    # How far off a number may be and still be right. 0 means exactly.
+    tolerance: float = Field(default=0.0, ge=0)
 
 
 class QuestionIn(BaseModel):
-    code: str = Field(min_length=2, max_length=64)
+    # Blank means "work one out from the first tag".
+    code: str = Field(default="", max_length=64)
     type: Literal["mcq", "msq", "short", "practical", "programming"]
     difficulty: Literal["basic", "medium", "advanced"] = "basic"
     title: str = Field(min_length=3, max_length=255)
@@ -104,11 +127,13 @@ class QuestionIn(BaseModel):
     snippet: str | None = None
     tags: list[str] = Field(default_factory=list)
     time_limit_seconds: int | None = None
+    is_draft: bool = False
 
     # Either "text" or {"value": ..., "kind": "text" | "regex"}.
     accepted_answers: list[AcceptedAnswerIn | str] = Field(default_factory=list)
     case_sensitive: bool = False
     ignore_trailing_slash: bool = False
+    collapse_whitespace: bool = True
     max_answer_length: int | None = Field(default=None, ge=1, le=2000)
     review_unmatched: bool = True
     msq_scoring: Literal["all_or_nothing", "partial", "partial_strict"] = "all_or_nothing"
@@ -119,6 +144,17 @@ class QuestionIn(BaseModel):
     per_candidate_flag: bool = True
     static_answer: str | None = None
 
+    input_format: str | None = None
+    output_format: str | None = None
+    constraints: str | None = None
+    time_limit_ms: int | None = Field(default=None, ge=100, le=30_000)
+    memory_mb: int | None = Field(default=None, ge=16, le=2048)
+    # {"java": 2.0}. Anything not listed runs at 1x.
+    language_multipliers: dict[str, float] = Field(default_factory=dict)
+    compare_mode: Literal["trim", "exact", "tokens", "numeric", "checker"] = "trim"
+    checker_code: str | None = None
+    partial_scoring: bool = True
+    reference_language: str | None = None
     # Which runtimes a candidate may answer in. Empty means every supported one.
     allowed_languages: list[str] = Field(default_factory=list)
     # Optional per-language starter; anything missing falls back to the runtime's.
@@ -171,6 +207,19 @@ class QuestionAdminOut(ORMModel):
     static_answer: str | None
     allowed_languages: list
     starters: dict
+    reference_solution: str | None = None
+    input_format: str | None = None
+    output_format: str | None = None
+    constraints: str | None = None
+    time_limit_ms: int | None = None
+    memory_mb: int | None = None
+    language_multipliers: dict = {}
+    compare_mode: str = "trim"
+    checker_code: str | None = None
+    partial_scoring: bool = True
+    reference_language: str | None = None
+    collapse_whitespace: bool = True
+    is_draft: bool = False
     is_active: bool
     options: list[OptionAdminOut] = []
     test_cases: list[TestCaseOut] = []
@@ -257,6 +306,7 @@ class ExamIn(BaseModel):
     show_results_to_candidate: bool = False
     reveal_correct_answers: bool = False
     negative_marking: bool = True
+    restrict_to_window: bool = True
     require_fullscreen: bool = True
     violation_warn_at: int = 1
     violation_flag_at: int = 3
@@ -289,6 +339,7 @@ class ExamOut(ORMModel):
     show_results_to_candidate: bool
     reveal_correct_answers: bool
     negative_marking: bool
+    restrict_to_window: bool
     require_fullscreen: bool
     violation_warn_at: int
     violation_flag_at: int
@@ -324,6 +375,58 @@ class EventIn(BaseModel):
 class ReviewIn(BaseModel):
     updated_score: float = Field(ge=-1000, le=1000)
     comment: str = ""
+
+
+class QuestionPreviewIn(QuestionIn):
+    """The same question body, while it is still being typed.
+
+    It inherits every field from QuestionIn rather than restating them, so a
+    field added to authoring is previewable the same day. Only the rules that
+    an unfinished draft trips are relaxed: a title three characters long and
+    marks not yet filled in are what a half-written question looks like, and
+    refusing to preview it would send an author back to guessing.
+    """
+    title: str = Field(default="", max_length=255)
+    marks: float = Field(default=1.0, ge=0)
+
+
+class MailSettingsIn(BaseModel):
+    enabled: bool = False
+    # gmail, microsoft, zoho, resend, brevo, sendgrid, mailgun, ses, custom.
+    # A known provider fills in the host, port and encryption on the server, so
+    # the browser cannot get them subtly wrong.
+    provider: str = Field(default="custom", max_length=32)
+    host: str = Field(default="", max_length=255)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: Literal["none", "starttls", "ssl"] = "starttls"
+    username: str = Field(default="", max_length=255)
+    # Blank means "keep what is stored"; clearing it is a separate, deliberate
+    # flag, because a form that shows a saved password as blank cannot tell the
+    # difference on its own.
+    password: str = Field(default="", max_length=255)
+    clear_password: bool = False
+    from_email: str = Field(default="", max_length=255)
+    from_name: str = Field(default="", max_length=160)
+    reply_to: str = Field(default="", max_length=255)
+    site_url: str = Field(default="", max_length=255)
+
+
+class MailSettingsOut(BaseModel):
+    enabled: bool
+    provider: str
+    host: str
+    port: int
+    security: str
+    username: str
+    from_email: str
+    from_name: str
+    reply_to: str
+    site_url: str
+    password_set: bool
+    last_test_at: datetime | None = None
+    last_test_ok: bool | None = None
+    last_error: str | None = None
+    ready: bool
 
 
 class EnvironmentIn(BaseModel):

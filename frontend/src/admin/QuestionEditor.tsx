@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { Badge, Button, Card, Field, IconButton } from "../components/ui";
 import { PageHeader } from "../components/Layout";
 import { QuestionPreview } from "./QuestionPreview";
+import { toQuestionBody } from "./questionBody";
 import { Markdown } from "../components/Markdown";
 import { TagInput } from "../components/TagInput";
+import { CodeQuestion, allowed, codeProblems } from "./CodeQuestion";
 import { useToast } from "../lib/toast";
 
 export const TYPES = [
@@ -54,13 +56,16 @@ export const ENVIRONMENT_KINDS = [
     blurb: "An isolated cloud account, wiped after the exam." },
 ];
 
+export type AnswerKind = "text" | "regex" | "number";
+export interface AcceptedAnswer { value: string; kind: AnswerKind; tolerance?: number }
+
 export const BLANK = {
   code: "", type: "", difficulty: "basic", title: "", body_md: "", hint: "",
   marks: 2, negative_marks: 0, negative_percent: null as number | null,
   expected_time_minutes: null as number | null,
   explanation: "", snippet: "",
   tags: [] as string[],
-  accepted_answers: [] as ({ value: string; kind: "text" | "regex" } | string)[],
+  accepted_answers: [] as (AcceptedAnswer | string)[],
   case_sensitive: false, ignore_trailing_slash: false,
   max_answer_length: null as number | null, review_unmatched: true,
   msq_scoring: "all_or_nothing", shuffle_options: true, pin_last_option: false,
@@ -69,6 +74,12 @@ export const BLANK = {
   allowed_languages: [] as string[], starters: {} as Record<string, string>,
   reference_solution: "",
   time_limit_seconds: 10,
+  is_draft: false, collapse_whitespace: true,
+  input_format: "", output_format: "", constraints: "",
+  time_limit_ms: 1000, memory_mb: 256,
+  language_multipliers: {} as Record<string, number>,
+  compare_mode: "trim", checker_code: "", partial_scoring: true,
+  reference_language: "python",
   options: [{ text: "", is_correct: true }, { text: "", is_correct: false },
             { text: "", is_correct: false }, { text: "", is_correct: false }],
   test_cases: [
@@ -136,40 +147,175 @@ function scoreTable(form: any, penalty: number): { label: string; score: number 
   ];
 }
 
-/** Everything that would be rejected by the API, checked before we send it. */
-function problems(form: any): string[] {
-  const out: string[] = [];
-  if (!form.code.trim()) out.push("A code is required.");
-  if (form.title.trim().length < 3) out.push("Give the question a title.");
+/** The most options a type can carry, and the fewest worth asking. */
+export const OPTION_LIMITS: Record<string, { min: number; max: number }> = {
+  mcq: { min: 3, max: 6 }, msq: { min: 3, max: 8 },
+};
 
-  if (form.type === "mcq" || form.type === "msq") {
-    const filled = form.options.filter((o: any) => o.text.trim());
-    if (filled.length < 2) out.push("Write at least two options.");
-    const correct = filled.filter((o: any) => o.is_correct);
-    if (correct.length === 0) out.push("Mark which option is correct.");
-    if (form.type === "mcq" && correct.length > 1)
-      out.push("A multiple-choice question can only have one correct option.");
-  }
-  if (form.type === "short") {
-    const filled = (form.accepted_answers ?? []).filter((a: any) =>
-      (typeof a === "string" ? a : a.value).trim());
-    if (filled.length === 0) out.push("List at least one accepted answer.");
-    for (const a of filled) {
-      if (typeof a === "string" || a.kind !== "regex") continue;
+const normalised = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** What is wrong with the options, in the order an author would fix it. */
+export function optionProblems(form: any): string[] {
+  const limits = OPTION_LIMITS[form.type];
+  if (!limits) return [];
+  const opts = form.options ?? [];
+  const out: string[] = [];
+
+  if (opts.length < limits.min) out.push(`Add at least ${limits.min} options.`);
+  if (opts.length > limits.max) out.push(`At most ${limits.max} options.`);
+
+  const empty = opts.filter((o: any) => !o.text.trim()).length;
+  if (empty) out.push(`${empty} option${empty > 1 ? "s are" : " is"} empty.`);
+
+  const seen = new Set<string>();
+  const duplicated = opts.some((o: any) => {
+    const key = normalised(o.text);
+    if (!key) return false;
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+  if (duplicated) out.push("Two options have the same text.");
+
+  const filled = opts.filter((o: any) => o.text.trim());
+  const correct = filled.filter((o: any) => o.is_correct);
+  if (correct.length === 0)
+    out.push(form.type === "mcq" ? "Mark the correct option."
+                                 : "Tick at least one correct option.");
+  if (form.type === "mcq" && correct.length > 1)
+    out.push("A multiple-choice question can only have one correct option.");
+  if (form.type === "msq" && correct.length === filled.length && filled.length > 0)
+    out.push("At least one option must be wrong.");
+  return out;
+}
+
+/** What is wrong with the accepted answers. */
+export function answerProblems(form: any): string[] {
+  const out: string[] = [];
+  const filled = (form.accepted_answers ?? []).filter((a: any) =>
+    (typeof a === "string" ? a : a.value).trim());
+  if (filled.length === 0) out.push("List at least one accepted answer.");
+  for (const a of filled) {
+    if (typeof a === "string") continue;
+    if (a.kind === "regex") {
       try { new RegExp(a.value); }
       catch { out.push(`"${a.value}" is not a usable pattern.`); }
     }
+    if (a.kind === "number" && Number.isNaN(Number(a.value)))
+      out.push(`"${a.value}" is not a number.`);
   }
+  return out;
+}
+
+type Check = { label: string; href: string; state: "ok" | "warn" | "todo"; note: string };
+
+/**
+ * The sections of this question and what each one still needs.
+ *
+ * An author should be able to tell, without scrolling, whether the question is
+ * finished and what is stopping it. The same rules as problems() — this one
+ * says where the trouble is, that one says whether to allow the save.
+ */
+export function checklistFor(form: any, languages: { key: string }[]): Check[] {
+  const tags = (form.tags ?? []).length;
+  const basicsOk = form.title.trim().length > 5 && tags > 0;
+  const out: Check[] = [{
+    label: "Basics", href: "#sec-basics", state: basicsOk ? "ok" : "todo",
+    note: basicsOk ? `${tags} tag${tags > 1 ? "s" : ""} · ${form.marks} marks`
+                   : "Title and at least one tag",
+  }];
+
+  if (form.type === "programming") {
+    const problems = codeProblems(form, languages);
+    const say = (prefix: string) => problems.find((p) => p.startsWith(prefix));
+    const tests = form.test_cases ?? [];
+    const hidden = tests.filter((t: any) => t.is_hidden);
+    const weights = hidden.reduce((a: number, t: any) => a + (Number(t.weight) || 0), 0);
+    const statement = !say("Write the task") && !say("Say what");
+    const langs = allowed(form, languages).length;
+
+    out.push(
+      { label: "Problem statement", href: "#sec-statement",
+        state: statement ? "ok" : "todo",
+        note: statement ? "Task, input, output" : "Task, input and output format" },
+      { label: "Languages and limits", href: "#sec-langs",
+        state: langs ? "ok" : "todo",
+        note: langs ? `${langs} allowed · ${(form.time_limit_ms ?? 1000) / 1000} s base`
+                    : "Allow at least one" },
+      { label: "Output check", href: "#sec-compare",
+        state: form.compare_mode === "checker" && !(form.checker_code ?? "").trim()
+          ? "warn" : "ok",
+        note: form.compare_mode === "checker" && !(form.checker_code ?? "").trim()
+          ? "Write the checker script" : "How output is compared" },
+      { label: "Test cases", href: "#sec-tests",
+        state: !tests.length ? "todo"
+          : (hidden.length && weights === 100 && tests.some((t: any) => !t.is_hidden)
+             && !tests.some((t: any) => !(t.expected_stdout ?? "").trim())) ? "ok" : "warn",
+        note: !tests.length ? "Add some tests"
+          : !tests.some((t: any) => !t.is_hidden) ? "Add at least one sample"
+          : !hidden.length ? "Add a hidden test to score on"
+          : tests.some((t: any) => !(t.expected_stdout ?? "").trim()) ? "A test has no expected output"
+          : weights !== 100 ? `Hidden weights add to ${weights}%`
+          : `${tests.length - hidden.length} sample · ${hidden.length} hidden` },
+      { label: "Reference solution", href: "#sec-ref",
+        state: (form.reference_solution ?? "").trim() ? "ok" : "todo",
+        note: (form.reference_solution ?? "").trim()
+          ? "Run it against all the tests" : "Write one and run it" },
+    );
+    return out;
+  }
+
+  const bodyOk = (form.body_md ?? "").trim().length > 10;
+  out.push({ label: "Question", href: "#sec-question", state: bodyOk ? "ok" : "todo",
+             note: bodyOk ? ((form.snippet ?? "").trim() ? "Text and snippet" : "Text")
+                          : "Write the question" });
+
+  if (form.type === "mcq" || form.type === "msq") {
+    const trouble = optionProblems(form);
+    const correct = (form.options ?? []).filter((o: any) => o.is_correct && o.text.trim()).length;
+    out.push({
+      label: "Options", href: "#sec-options", state: trouble.length ? "warn" : "ok",
+      note: trouble[0] ?? `${form.options.length} options · ${correct} correct`,
+    });
+  }
+  if (form.type === "short") {
+    const trouble = answerProblems(form);
+    const count = (form.accepted_answers ?? []).filter((a: any) =>
+      (typeof a === "string" ? a : a.value).trim()).length;
+    out.push({
+      label: "Accepted answers", href: "#sec-answers", state: trouble.length ? "warn" : "ok",
+      note: trouble[0] ?? `${count} accepted`,
+    });
+  }
+  if (form.type === "practical") {
+    out.push({
+      label: "Lab environment", href: "#sec-lab",
+      state: form.environment_id ? "ok" : "todo",
+      note: form.environment_id ? "Environment chosen" : "Choose an environment",
+    });
+  }
+
+  const penalty = Math.round((form.marks * (form.negative_percent ?? 0)) / 100 * 100) / 100;
+  out.push({
+    label: "Scoring", href: "#sec-scoring", state: "ok",
+    note: penalty ? `Wrong answer −${penalty}` : "No negative marking",
+  });
+  return out;
+}
+
+/** Everything that would be rejected by the API, checked before we send it. */
+function problems(form: any, languages: { key: string }[] = []): string[] {
+  const out: string[] = [];
+  if (form.title.trim().length < 3) out.push("Give the question a title.");
+  if ((form.tags ?? []).length === 0) out.push("Add at least one tag.");
+
+  if (form.type === "mcq" || form.type === "msq") out.push(...optionProblems(form));
+  if (form.type === "short") out.push(...answerProblems(form));
   if (form.type === "practical" && !form.environment_id)
     out.push("Choose the environment the candidate gets a shell in.");
   if (form.type === "practical" && !form.per_candidate_flag && !form.static_answer?.trim())
     out.push("Set a fixed answer, or switch on per-candidate flags.");
-  if (form.type === "programming") {
-    const cases = form.test_cases.filter((t: any) => t.expected_stdout.trim());
-    if (cases.length === 0) out.push("Add at least one test case with an expected output.");
-    if (!cases.some((t: any) => !t.is_hidden))
-      out.push("Leave at least one test visible so candidates can check their work.");
-  }
+  if (form.type === "programming") out.push(...codeProblems(form, languages));
   return out;
 }
 
@@ -192,24 +338,56 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
     allowed_languages: question?.allowed_languages ?? [],
     starters: question?.starters ?? {},
   }));
-  const [starterFor, setStarterFor] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  // The id a draft got when it was first saved, so a new question can be run
+  // and re-saved without leaving the page.
+  const [savedId, setSavedId] = useState<number | undefined>(question?.id);
   const [error, setError] = useState("");
   const toast = useToast();
 
+  // The server owns the numbering, so the placeholder shows the prefix and
+  // leaves the count as hashes rather than guessing a number that may be taken.
+  const [prefixes, setPrefixes] = useState<{ prefixes: Record<string, string>;
+                                            types: Record<string, string> }>(
+    { prefixes: {}, types: {} });
+  useEffect(() => {
+    api.get<any>("/admin/questions/code-prefixes")
+      .then((r) => setPrefixes({ prefixes: r.prefixes || {}, types: r.types || {} }))
+      .catch(() => {});
+  }, []);
+  // What the question is, then what it is about: MCQ-LNX-0007. The server owns
+  // the numbering, so the hashes stay hashes rather than a guess at what is free.
+  const autoCode = useMemo(() => {
+    const kind = prefixes.types[form.type] ?? form.type.slice(0, 3).toUpperCase();
+    const first = (form.tags || []).map((t: string) => t.trim().toLowerCase()).find(Boolean);
+    if (!first) return `${kind}-####`;
+    const letters = first.replace(/[^a-z0-9]/g, "").toUpperCase();
+    return `${kind}-${prefixes.prefixes[first] || letters.slice(0, 4)}-####`;
+  }, [form.tags, form.type, prefixes]);
+
   const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
-  const issues = useMemo(() => (form.type ? problems(form) : []), [form]);
+  const issues = useMemo(() => (form.type ? problems(form, languages) : []), [form, languages]);
 
   // Accepted answers are stored either as bare strings, which is what every
   // question written before patterns held, or as {value, kind}.
-  const answers: { value: string; kind: "text" | "regex" }[] =
+  const answers: AcceptedAnswer[] =
     (form.accepted_answers ?? []).map((a: any) =>
       typeof a === "string" ? { value: a, kind: "text" as const } : a);
-  const setAnswer = (i: number, patch: Partial<{ value: string; kind: "text" | "regex" }>) =>
+  const setAnswer = (i: number, patch: Partial<AcceptedAnswer>) =>
     set({ accepted_answers: answers.map((a, x) => (x === i ? { ...a, ...patch } : a)) });
 
   const penalty = Math.round((form.marks * (form.negative_percent ?? 0)) / 100 * 100) / 100;
+  // What one correct tick is worth, which is what makes the partial rules
+  // readable: "+1.5 each" rather than "partial credit".
+  const perCorrect = useMemo(() => {
+    const correct = (form.options ?? []).filter((o: any) => o.is_correct && o.text.trim()).length;
+    return Math.round((form.marks / Math.max(1, correct)) * 100) / 100;
+  }, [form.options, form.marks]);
   const outcomes = useMemo(() => scoreTable(form, penalty), [form, penalty]);
+  const checklist = useMemo(() => (form.type ? checklistFor(form, languages) : []),
+                            [form, languages]);
+  const done = checklist.filter((c) => c.state === "ok").length;
+  const ready = checklist.length > 0 && done === checklist.length && issues.length === 0;
   const chosen = TYPES.find((t) => t.value === form.type);
 
   const pickType = (value: string) => {
@@ -229,28 +407,28 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
     set({ type: value, ...defaults[value] });
   };
 
-  const save = async () => {
-    if (issues.length) { setError(issues[0]); return; }
+  const save = async (asDraft = false) => {
+    // A draft is saved as it stands: half a question is exactly what a draft is
+    // for, and the checklist already says what is still missing.
+    if (!asDraft && issues.length) { setError(issues[0]); return; }
     setBusy(true); setError("");
-    const body = { ...form };
-    body.options = ["mcq", "msq"].includes(body.type)
-      ? body.options.filter((o: any) => o.text.trim()) : [];
-    body.test_cases = body.type === "programming"
-      ? body.test_cases.filter((t: any) => t.expected_stdout.trim()) : [];
-    body.accepted_answers = body.type === "short"
-      ? (body.accepted_answers ?? [])
-          .map((a: any) => (typeof a === "string" ? { value: a, kind: "text" } : a))
-          .filter((a: any) => a.value.trim())
-      : [];
-    if (body.type !== "practical") body.environment_id = null;
-    if (body.type !== "programming") { body.allowed_languages = []; body.starters = {}; }
-    if (!body.hint?.trim()) body.hint = null;
+    // The same shaping the preview sends, so what was checked is what is saved.
+    const body = toQuestionBody(form, asDraft);
 
     try {
-      if (isNew) await api.post("/admin/questions", body);
-      else await api.put(`/admin/questions/${question.id}`, body);
-      toast.success(isNew ? "Question created" : "Question updated");
-      onSaved();
+      const saved = isNew
+        ? await api.post<any>("/admin/questions", body)
+        : await api.put<any>(`/admin/questions/${question.id}`, body);
+      // Keep editing rather than leaving: a draft is saved to come back to, and
+      // the reference solution can only be run against a question that exists.
+      if (asDraft) {
+        setForm((f: any) => ({ ...f, code: saved.code, is_draft: true }));
+        setSavedId(saved.id);
+        toast.success(`Draft saved as ${saved.code}`);
+      } else {
+        toast.success(isNew ? "Question added to the bank" : "Question updated");
+        onSaved();
+      }
     } catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -316,26 +494,67 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   return (
     <>
       <PageHeader
-        title={isNew ? `New ${chosen?.label.toLowerCase()} question` : form.title || form.code}
-        subtitle={isNew ? undefined : form.code}
-        meta={<Badge tone={chosen?.tone ?? "slate"}>{chosen?.label}</Badge>}
+        title={isNew && !savedId ? `New ${chosen?.label.toLowerCase()} question`
+                                 : form.title || form.code}
+        subtitle={form.code || chosen?.detail}
+        meta={<>
+          <Badge tone={chosen?.tone ?? "slate"}>{chosen?.label}</Badge>
+          {form.is_draft && <Badge tone="amber">Draft</Badge>}
+        </>}
         actions={<>
-          {isNew && <Button variant="ghost" onClick={() => set({ type: "" })}>← Change type</Button>}
+          {isNew && !savedId &&
+            <Button variant="ghost" onClick={() => set({ type: "" })}>← Change type</Button>}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} loading={busy} disabled={issues.length > 0}>
-            {isNew ? "Create question" : "Save changes"}
+          <Button variant="secondary" onClick={() => save(true)} loading={busy}>
+            Save draft
+          </Button>
+          <Button onClick={() => save(false)} loading={busy} disabled={issues.length > 0}>
+            {isNew && !savedId ? "Add to bank" : "Save changes"}
           </Button>
         </>} />
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+      <div className="grid items-start gap-6 xl:grid-cols-[190px_minmax(0,1fr)_380px]">
+      {/* What is finished and what is not, without scrolling for it. */}
+      <aside className="hidden xl:sticky xl:top-[72px] xl:block">
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+          This question
+        </p>
+        <nav className="space-y-0.5">
+          {checklist.map((item) => (
+            <a key={item.label} href={item.href}
+               className="flex items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-hover">
+              <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border
+                                text-[10px] font-bold ${
+                item.state === "ok" ? "border-ok bg-ok text-ink-inverse"
+                  : item.state === "warn" ? "border-warn bg-warn-soft text-warn"
+                  : "border-line-strong bg-surface text-transparent"}`}>
+                {item.state === "ok" ? "✓" : item.state === "warn" ? "!" : "·"}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium text-ink">{item.label}</span>
+                <span className={`block text-xs ${
+                  item.state === "warn" ? "text-warn" : "text-ink-muted"}`}>{item.note}</span>
+              </span>
+            </a>
+          ))}
+        </nav>
+        <p className="mt-3 border-t border-line pt-3 text-xs text-ink-muted">
+          {ready ? "Ready to add to the bank."
+                 : `${checklist.length - done} of ${checklist.length} sections need attention before this can go into the bank.`}
+        </p>
+      </aside>
+
       <div className="space-y-6">
         {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
         {/* ------------------------------------------------- basics ------ */}
-        <Section title="Basics">
+        <Section title="Basics" id="sec-basics">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Question code" hint="Unique, e.g. lin-mcq-01">
+            <Field label="Question code"
+                   hint={form.code ? "Used in shortlists and search. Renaming it is allowed."
+                                   : "Assigned on save, from the type and the first tag."}>
               <input className="input font-mono" value={form.code}
+                     placeholder={autoCode}
                      onChange={(e) => set({ code: e.target.value })} />
             </Field>
             <Field label="Level" >
@@ -348,7 +567,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
             </Field>
           </div>
           <Field label="Tags"
-                 hint="How the bank is organised and filtered. Pick from what is already in use where you can.">
+                 hint="Exam rows find this question by these tags, so add every subject it belongs to. The first one names the code.">
             <TagInput value={form.tags} onChange={(t) => set({ tags: t })} suggestions={tags} />
           </Field>
           <Field label="Title" hint="What the candidate sees on the question card.">
@@ -356,10 +575,24 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                    onChange={(e) => set({ title: e.target.value })}
                    placeholder="Current working directory" />
           </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Default marks"
+                   hint="An exam row can override this for its own paper.">
+              <input className="input" type="number" min={0.5} step={0.5} value={form.marks}
+                     onChange={(e) => set({ marks: Number(e.target.value) })} />
+            </Field>
+            <Field label="Expected time (min)"
+                   hint="Used to check the paper fits the clock.">
+              <input className="input" type="number" min={0} max={240}
+                     value={form.expected_time_minutes ?? ""}
+                     onChange={(e) => set({ expected_time_minutes:
+                       e.target.value === "" ? null : Number(e.target.value) })} />
+            </Field>
+          </div>
         </Section>
 
         {/* -------------------------------------------------- content ---- */}
-        <Section title="Question text">
+        <Section title="Question text" id="sec-question">
           <textarea className="input min-h-[170px] font-mono text-[13px]" value={form.body_md}
                     onChange={(e) => set({ body_md: e.target.value })}
                     placeholder={"Set the scene, then ask the question.\n\n" +
@@ -388,19 +621,33 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
         {/* ---------------------------------------------- type specific -- */}
         {(form.type === "mcq" || form.type === "msq") && (
-          <Section title="Options"
+          <Section title="Options" id="sec-options"
                    aside={<span className="text-xs text-ink-muted">
-                     {form.type === "mcq" ? "Tick the one correct option"
-                                          : "Tick every correct option"}
+                     {form.type === "mcq"
+                       ? "Click the circle next to the one correct answer."
+                       : "Tick every correct option. Candidates are not told how many are correct."}
                    </span>}>
             {form.type === "msq" && (
-              <Field label="Scoring">
-                <select className="input max-w-xs" value={form.msq_scoring}
-                        onChange={(e) => set({ msq_scoring: e.target.value })}>
-                  <option value="all_or_nothing">All or nothing</option>
-                  <option value="partial_strict">Partial, any wrong tick scores 0</option>
-                  <option value="partial">Partial, wrong picks cancel right ones</option>
-                </select>
+              <Field label="How partial answers score">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {[
+                    { id: "partial_strict", name: "Partial, any wrong scores 0",
+                      desc: `+${perCorrect} for each correct option. One wrong tick and the question scores 0.` },
+                    { id: "partial", name: "Partial, wrong cancels right",
+                      desc: `+${perCorrect} per correct, −${perCorrect} per wrong. Never below 0.` },
+                    { id: "all_or_nothing", name: "All or nothing",
+                      desc: `${form.marks} marks only for exactly the correct set.` },
+                  ].map((rule) => (
+                    <button key={rule.id} type="button"
+                            onClick={() => set({ msq_scoring: rule.id })}
+                            className={`rounded-lg border p-3 text-left transition ${
+                              form.msq_scoring === rule.id
+                                ? "border-accent bg-accent-soft" : "border-line hover:bg-hover"}`}>
+                      <span className="block text-sm font-medium text-ink">{rule.name}</span>
+                      <span className="block text-xs text-ink-muted">{rule.desc}</span>
+                    </button>
+                  ))}
+                </div>
               </Field>
             )}
             <div className="space-y-2">
@@ -419,6 +666,9 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                   <input className="input" placeholder={`Option ${i + 1}`} value={o.text}
                          onChange={(e) => setOption(i, { text: e.target.value })} />
                   {o.is_correct && <span className="shrink-0 text-xs text-ok">Correct</span>}
+                  {form.pin_last_option && i === form.options.length - 1 && !o.is_correct && (
+                    <span className="shrink-0 text-xs text-ink-faint">Stays last</span>
+                  )}
                   <div className="flex shrink-0">
                     <button type="button" aria-label="Move up" disabled={i === 0}
                             className="rounded p-1 text-ink-faint hover:text-ink disabled:opacity-30"
@@ -435,6 +685,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
               ))}
             </div>
             <Button variant="secondary" size="sm"
+                    disabled={form.options.length >= (OPTION_LIMITS[form.type]?.max ?? 8)}
                     onClick={() => set({ options: [...form.options, { text: "", is_correct: false }] })}>
               Add option
             </Button>
@@ -462,27 +713,40 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                 </span>
               </label>
             </div>
-            <p className="hint">Blank options are dropped.</p>
+            <p className="hint">
+              Blank options are dropped. Between {OPTION_LIMITS[form.type]?.min} and{" "}
+              {OPTION_LIMITS[form.type]?.max} options, no two the same.
+            </p>
           </Section>
         )}
 
         {form.type === "short" && (
-          <Section title="Accepted answers">
+          <Section title="Accepted answers" id="sec-answers">
             <p className="text-xs text-ink-muted">
-              Any match gets full marks. A pattern must match the whole answer, not part of it.
+              Any match gets full marks. A pattern must match the whole answer, not part of it,
+              and a number is compared as a number, so 1,024 and 1024.0 are the same answer.
             </p>
             <div className="space-y-2">
               {answers.map((entry, i) => (
                 <div key={i} className="flex items-start gap-2">
                   <span className="pt-2.5 text-xs tabular-nums text-ink-faint">{i + 1}</span>
                   <input className="input flex-1 font-mono text-[13px]" value={entry.value}
-                         placeholder="/etc/network/interfaces"
+                         placeholder={entry.kind === "number" ? "6" : "/etc/network/interfaces"}
                          onChange={(e) => setAnswer(i, { value: e.target.value })} />
                   <select className="input w-40" value={entry.kind}
-                          onChange={(e) => setAnswer(i, { kind: e.target.value as any })}>
+                          onChange={(e) => setAnswer(i, { kind: e.target.value as AnswerKind })}>
                     <option value="text">Text</option>
                     <option value="regex">Pattern (regex)</option>
+                    <option value="number">Number</option>
                   </select>
+                  {entry.kind === "number" && (
+                    <label className="flex items-center gap-1 pt-1.5 text-sm text-ink-muted">
+                      ±
+                      <input className="input w-20 text-center" type="number" min={0} step="any"
+                             value={entry.tolerance ?? 0}
+                             onChange={(e) => setAnswer(i, { tolerance: Number(e.target.value) })} />
+                    </label>
+                  )}
                   <IconButton icon="close" label="Remove answer"
                               onClick={() => set({ accepted_answers:
                                 answers.filter((_, x) => x !== i) })} />
@@ -506,7 +770,9 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                 Ignore upper/lower case
               </label>
               <label className="flex items-center gap-2 text-sm text-ink">
-                <input type="checkbox" className="h-4 w-4 accent-accent" checked disabled />
+                <input type="checkbox" className="h-4 w-4 accent-accent"
+                       checked={form.collapse_whitespace}
+                       onChange={(e) => set({ collapse_whitespace: e.target.checked })} />
                 Ignore extra spaces
               </label>
               <label className="flex items-center gap-2 text-sm text-ink">
@@ -549,7 +815,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         )}
 
         {form.type === "practical" && (
-          <Section title="Lab environment">
+          <Section title="Lab environment" id="sec-lab">
             {/* The machine kinds a lab will eventually be able to ask for.
                 Listed, not offered: each one is a different runtime to build
                 and pay for, and naming them is how the plan stays visible
@@ -608,163 +874,33 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         )}
 
         {form.type === "programming" && (
-          <Section title="Code and tests">
-            <Field label="Languages a candidate may answer in"
-                   hint="Tests compare what the program prints, so the same question works in any of them. Leave all ticked unless the question is genuinely about one language.">
-              <div className="flex flex-wrap gap-2">
-                {languages.map((l) => {
-                  const all = form.allowed_languages.length === 0;
-                  const on = all || form.allowed_languages.includes(l.key);
-                  return (
-                    <button key={l.key} type="button"
-                            onClick={() => {
-                              // An empty list means "all", so the first click
-                              // has to materialise the full set before removing.
-                              const current = all ? languages.map((x) => x.key)
-                                                  : [...form.allowed_languages];
-                              const next = current.includes(l.key)
-                                ? current.filter((k) => k !== l.key)
-                                : [...current, l.key];
-                              set({ allowed_languages:
-                                next.length === languages.length ? [] : next });
-                            }}
-                            className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
-                              on ? "border-brand-400 bg-brand-50 text-brand-700"
-                                 : "border-line-strong bg-surface text-ink-muted hover:bg-hover"}`}>
-                      {on ? "✓ " : ""}{l.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {form.allowed_languages.length === 0 && (
-                <p className="mt-2 text-xs text-ok">
-                  Every language, including any added to the platform later.
-                </p>
-              )}
-              {form.allowed_languages.length > 0 &&
-               form.allowed_languages.length < languages.length && (
-                <p className="mt-2 text-xs text-warn">
-                  Candidates who do not know {form.allowed_languages.length === 1
-                    ? "this language" : "one of these"} cannot answer this question.
-                </p>
-              )}
-            </Field>
-
-            <Field label="Time limit per test (seconds)"
-                   hint="Compiled languages get extra time for compilation automatically.">
-              <input className="input max-w-[160px]" type="number" min={1} max={60}
-                     value={form.time_limit_seconds ?? 10}
-                     onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
-            </Field>
-
-            <div className="rounded-lg border border-line p-3">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium text-ink">Starter code</p>
-                <span className="text-xs text-ink-muted">
-                  optional — each language already has a sensible default
-                </span>
-              </div>
-              <div className="mb-2 flex flex-wrap gap-1">
-                {languages
-                  .filter((l) => form.allowed_languages.length === 0 ||
-                                 form.allowed_languages.includes(l.key))
-                  .map((l) => (
-                    <button key={l.key} type="button"
-                            onClick={() => setStarterFor(starterFor === l.key ? "" : l.key)}
-                            className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                              starterFor === l.key ? "bg-accent text-ink-inverse"
-                                                   : "bg-sunken text-ink-muted"}`}>
-                      {l.label}
-                      {form.starters[l.key]?.trim() && <span className="ml-1 text-ok">•</span>}
-                    </button>
-                  ))}
-              </div>
-              {starterFor && (
-                <textarea className="input min-h-[120px] font-mono text-[13px]"
-                          placeholder={languages.find((l) => l.key === starterFor)?.starter}
-                          value={form.starters[starterFor] ?? ""}
-                          onChange={(e) => set({
-                            starters: { ...form.starters, [starterFor]: e.target.value } })} />
-              )}
-            </div>
-
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <p className="text-sm font-medium text-ink">Test cases</p>
-                <Button variant="secondary" size="sm"
-                        onClick={() => set({ test_cases: [...form.test_cases, {
-                          name: `Hidden ${form.test_cases.length}`, stdin: "",
-                          expected_stdout: "", is_hidden: true, weight: 1 }] })}>
-                  Add test
-                </Button>
-              </div>
-              <div className="space-y-3">
-                {form.test_cases.map((t: any, i: number) => (
-                  <div key={i} className={`rounded-lg border p-3 ${
-                    t.is_hidden ? "border-line bg-raised" : "border-ok/30 bg-ok-soft/40"}`}>
-                    <div className="mb-2 flex flex-wrap items-center gap-3">
-                      <input className="input max-w-[170px]" placeholder="Name" value={t.name}
-                             onChange={(e) => setCase(i, { name: e.target.value })} />
-                      <label className="flex items-center gap-1.5 text-xs text-ink-muted">
-                        <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
-                               checked={!t.is_hidden}
-                               onChange={(e) => setCase(i, { is_hidden: !e.target.checked })} />
-                        Visible to candidate
-                      </label>
-                      <button type="button" aria-label="Remove test"
-                              className="ml-auto rounded p-1 text-ink-faint hover:bg-danger-soft hover:text-danger"
-                              onClick={() => set({ test_cases: form.test_cases.filter((_: any, k: number) => k !== i) })}>✕</button>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <textarea className="input font-mono text-xs" placeholder="Input (stdin)"
-                                value={t.stdin} onChange={(e) => setCase(i, { stdin: e.target.value })} />
-                      <textarea className="input font-mono text-xs" placeholder="Expected output"
-                                value={t.expected_stdout}
-                                onChange={(e) => setCase(i, { expected_stdout: e.target.value })} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="hint">
-                Visible tests appear as worked examples the candidate can run themselves.
-                Hidden tests only run when the exam is submitted. Trailing whitespace is ignored
-                when comparing output.
-              </p>
-            </div>
-          </Section>
+          <CodeQuestion form={form} set={set} languages={languages}
+                        questionId={savedId} saved={!!savedId} />
         )}
 
         {/* -------------------------------------------------- scoring ---- */}
-        <Section title="Scoring">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Marks">
-              <input className="input" type="number" min={0.5} step={0.5} value={form.marks}
-                     onChange={(e) => set({ marks: Number(e.target.value) })} />
-            </Field>
-            <Field label="Wrong answer costs"
-                   hint={`= −${penalty} marks. A blank answer never loses marks.`}>
-              <select className="input" value={form.negative_percent ?? 0}
-                      onChange={(e) => set({ negative_percent: Number(e.target.value) })}>
-                <option value={0}>Nothing</option>
-                <option value={25}>25% of marks</option>
-                <option value={33}>33% of marks</option>
-                <option value={50}>50% of marks</option>
-                <option value={100}>The full marks</option>
-              </select>
-            </Field>
-            <Field label="Expected time" hint="Minutes. Used to check the paper fits the clock.">
-              <input className="input" type="number" min={0} max={240}
-                     value={form.expected_time_minutes ?? ""}
-                     onChange={(e) => set({ expected_time_minutes:
-                       e.target.value === "" ? null : Number(e.target.value) })} />
-            </Field>
-          </div>
-
-          {form.type === "programming" && (
-            <Field label="Time limit" hint="Seconds each run is given.">
-              <input className="input max-w-[160px]" type="number" min={1} max={60}
-                     value={form.time_limit_seconds ?? 10}
-                     onChange={(e) => set({ time_limit_seconds: Number(e.target.value) })} />
+        <Section title="Scoring" id="sec-scoring"
+                 aside={<span className="text-xs text-ink-muted">
+                   Worth {form.marks} marks. Candidates see the rule on the question.
+                 </span>}>
+          {form.type !== "programming" && (
+            <Field label="Negative marking for a wrong answer"
+                   hint={penalty ? `= −${penalty} marks for a wrong answer. Blank scores 0.`
+                                 : "Wrong and blank both score 0. Guessing costs nothing."}>
+              <div className="flex flex-wrap gap-2">
+                {[{ v: 0, l: "None" }, { v: 25, l: "25% of marks" },
+                  { v: 33, l: "One third of marks" }, { v: 50, l: "50% of marks" },
+                  { v: 100, l: "The full marks" }].map((choice) => (
+                  <button key={choice.v} type="button"
+                          onClick={() => set({ negative_percent: choice.v })}
+                          className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
+                            (form.negative_percent ?? 0) === choice.v
+                              ? "border-accent bg-accent-soft text-ink"
+                              : "border-line-strong bg-surface text-ink-muted hover:bg-hover"}`}>
+                    {choice.l}
+                  </button>
+                ))}
+              </div>
             </Field>
           )}
 
@@ -808,8 +944,9 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
             <p className="mr-auto text-xs text-warn">{issues[0]}</p>
           )}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} loading={busy} disabled={issues.length > 0}>
-            {isNew ? "Create question" : "Save changes"}
+          <Button variant="secondary" onClick={() => save(true)} loading={busy}>Save draft</Button>
+          <Button onClick={() => save(false)} loading={busy} disabled={issues.length > 0}>
+            {isNew && !savedId ? "Add to bank" : "Save changes"}
           </Button>
         </div>
       </div>
@@ -830,11 +967,11 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   );
 }
 
-function Section({ title, aside, children }: {
-  title: string; aside?: React.ReactNode; children: React.ReactNode;
+function Section({ title, aside, children, id }: {
+  title: string; aside?: React.ReactNode; children: React.ReactNode; id?: string;
 }) {
   return (
-    <section>
+    <section id={id}>
       <div className="mb-3 flex items-center justify-between border-b border-line pb-2">
         <h4 className="text-sm font-semibold text-ink">{title}</h4>
         {aside}
@@ -855,12 +992,13 @@ function Section({ title, aside, children }: {
 function AnswerTester({ form }: { form: any }) {
   const [attempt, setAttempt] = useState("");
 
-  const entries: { value: string; kind: string }[] =
+  const entries: AcceptedAnswer[] =
     (form.accepted_answers ?? []).map((a: any) =>
       typeof a === "string" ? { value: a, kind: "text" } : a);
 
   const normalise = (text: string) => {
-    let out = (text ?? "").trim().replace(/\s+/g, " ");
+    let out = (text ?? "").trim();
+    if (form.collapse_whitespace !== false) out = out.replace(/\s+/g, " ");
     if (form.ignore_trailing_slash && out.length > 1) out = out.replace(/\/+$/, "");
     return form.case_sensitive ? out : out.toLowerCase();
   };
@@ -878,6 +1016,13 @@ function AnswerTester({ form }: { form: any }) {
             matched = i;
           }
         } catch { /* a broken pattern matches nothing, and says so on save */ }
+      } else if (entry.kind === "number") {
+        const got = Number(compared.replace(/,/g, ""));
+        const want = Number(entry.value);
+        if (compared !== "" && !Number.isNaN(got) && !Number.isNaN(want) &&
+            Math.abs(got - want) <= Number((entry as any).tolerance ?? 0)) {
+          matched = i;
+        }
       } else if (compared === normalise(entry.value)) {
         matched = i;
       }

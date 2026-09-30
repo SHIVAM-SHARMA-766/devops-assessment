@@ -300,10 +300,12 @@ def start_attempt(db: Session, exam: Exam, user_id: int, ip: str, ua: str) -> Ex
 
     started = now()
     expires = started + timedelta(minutes=exam.duration_minutes)
-    # The exam window is a hard ceiling: an attempt started ten minutes before
-    # close gets ten minutes, not the full duration.
+    # With restrict_to_window on, the window is a hard ceiling: an attempt
+    # started ten minutes before close gets ten minutes, not the full duration.
+    # With it off, a latecomer still gets the whole duration and the exam ends
+    # when their clock does rather than when the window says.
     window_end = _aware(exam.ends_at)
-    if window_end and window_end < expires:
+    if exam.restrict_to_window and window_end and window_end < expires:
         expires = window_end
 
     attempt = ExamAttempt(

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Authoring: patterns, penalties as a share, and the third multi-select rule."""
+import re
 import sys
 from uuid import uuid4
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
@@ -42,6 +43,57 @@ def main():
         "options": [{"text": "right", "is_correct": True},
                     {"text": "wrong", "is_correct": False}]})
     check("and it follows when the marks change", r.json()["negative_marks"], 2.0)
+
+    section("a code is allocated from the type and the first tag")
+    # Codes are read aloud and typed into search boxes, so they say what the
+    # question is and what it is about. Nobody should have to invent one by hand.
+    made = []
+    for tags, prefix in [(["kubernetes", "linux"], "MCQ-K8S"), (["linux"], "MCQ-LNX"),
+                         (["subnetting"], "MCQ-SUBN"), ([], "MCQ")]:
+        r = a.post("/admin/questions", json={
+            "type": "mcq", "title": f"Autocode {tags or 'no tags'}", "marks": 1,
+            "tags": tags,
+            "options": [{"text": "right", "is_correct": True},
+                        {"text": "wrong", "is_correct": False}]})
+        check(f"{tags or 'no tags'} is accepted without a code", r.status_code, 201)
+        made.append(r.json())
+        check(f"{tags or 'no tags'} becomes {prefix}-####",
+              bool(re.fullmatch(rf"{prefix}-\d{{4}}", made[-1]["code"])), True)
+
+    first, second = made[1], made[0]
+    r = a.post("/admin/questions", json={
+        "type": "mcq", "title": "Second linux question", "marks": 1, "tags": ["linux"],
+        "options": [{"text": "right", "is_correct": True},
+                    {"text": "wrong", "is_correct": False}]})
+    check("the next one in the same subject does not collide",
+          r.json()["code"] != first["code"], True)
+
+    kept = a.put(f"/admin/questions/{first['id']}", json={
+        "code": "", "type": "mcq", "title": "Renamed but not recoded",
+        "marks": 1, "tags": ["linux"],
+        "options": [{"text": "right", "is_correct": True},
+                    {"text": "wrong", "is_correct": False}]})
+    check("editing without a code keeps the one it already had",
+          kept.json()["code"], first["code"])
+
+    typed = a.post("/admin/questions", json={
+        "code": f"MINE-{uuid4().hex[:4]}", "type": "mcq", "title": "Hand written code",
+        "marks": 1, "tags": ["linux"],
+        "options": [{"text": "right", "is_correct": True},
+                    {"text": "wrong", "is_correct": False}]})
+    check("a code someone typed is left alone",
+          typed.json()["code"].startswith("MINE-"), True)
+
+    prefixes = a.get("/admin/questions/code-prefixes").json()
+    check("the editor can read the same tag map the server uses",
+          prefixes["prefixes"]["kubernetes"], "K8S")
+    check("and the same type map", prefixes["types"]["programming"], "PRG")
+
+    other = a.post("/admin/questions", json={
+        "type": "short", "title": "Same subject, other type", "marks": 1, "tags": ["linux"],
+        "accepted_answers": ["ls"]})
+    check("the type leads, so the same subject reads differently",
+          other.json()["code"].startswith("SHT-LNX"), True)
 
     section("short answers can accept a pattern")
     r = a.post("/admin/questions", json={

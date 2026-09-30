@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
-import { Button, Icon, IconButton, useTheme } from "./ui";
+import { Button, Icon, IconButton } from "./ui";
 import { CommandPalette } from "./CommandPalette";
 import { ago, useLiveState } from "../lib/live";
 
@@ -10,6 +10,7 @@ const NAV = [
   { to: "/admin/exams", label: "Exams", icon: "exams" },
   { to: "/admin/questions", label: "Question bank", icon: "bank" },
   { to: "/admin/forms", label: "Forms", icon: "form" },
+  { to: "/admin/settings/mail", label: "Email", icon: "mail" },
   { to: "/admin/audit", label: "Audit log", icon: "audit" },
 ];
 
@@ -48,7 +49,6 @@ export function useCrumb(names: Record<string, string | null | undefined>) {
 export function Layout() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
-  const { dark, toggle } = useTheme();
   const [open, setOpen] = useState(false);
   const [named, setNamed] = useState<Record<string, string>>({});
   const loc = useLocation();
@@ -71,7 +71,6 @@ export function Layout() {
           <div className="mx-auto flex h-14 max-w-5xl items-center gap-4 px-4">
             <Brand />
             <div className="ml-auto flex items-center gap-2">
-              <IconButton icon={dark ? "sun" : "moon"} label="Toggle theme" onClick={toggle} />
               <div className="hidden text-right sm:block">
                 <p className="text-[13px] font-medium leading-tight text-ink">{user?.full_name}</p>
                 <p className="text-xs text-ink-muted">Candidate</p>
@@ -166,11 +165,10 @@ export function Layout() {
                 Search
                 <span className="kbd ml-2">&#8984;K</span>
               </button>
-              <IconButton icon={dark ? "sun" : "moon"} label="Toggle theme" onClick={toggle} />
             </div>
           </header>
 
-          <main className="mx-auto max-w-[1440px] px-4 py-6 lg:px-8"><Outlet /></main>
+          <main className="mx-auto max-w-[1440px] px-4 py-6 lg:px-8 2xl:max-w-[1800px]"><Outlet /></main>
         </div>
       </div>
     </CrumbCtx.Provider>
@@ -192,6 +190,7 @@ interface Crumb { label: string; to: string }
 const LABELS: Record<string, string> = {
   admin: "Admin", exams: "Exams", questions: "Question bank",
   audit: "Audit log", attempts: "Submission", monitor: "Monitor", forms: "Forms",
+  settings: "Settings", mail: "Email",
   candidates: "Candidates", new: "New",
   results: "Results", review: "Review queue",
 };
