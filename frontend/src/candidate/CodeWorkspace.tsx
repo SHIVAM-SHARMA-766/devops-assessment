@@ -35,11 +35,13 @@ interface TestResult {
  * scroll between the two.
  */
 export function CodeWorkspace({
-  attemptId, questionId, title, body, hint, marks,
+  attemptId, questionId, title, body, snippet, hint, marks,
   languages, answer, onChange, sampleTests, hiddenCount, header,
+  inputFormat, outputFormat, constraints,
 }: {
   attemptId: number; questionId: number; title: string; body: string;
-  hint?: boolean; marks: number;
+  snippet?: string | null; hint?: boolean; marks: number;
+  inputFormat?: string | null; outputFormat?: string | null; constraints?: string | null;
   languages: LanguageOption[];
   answer: Record<string, any>;
   onChange: (payload: Record<string, any>) => void;
@@ -142,6 +144,33 @@ export function CodeWorkspace({
             is judged on what it prints, not on how it is written.
           </p>
           <Markdown source={body} className="mt-3" />
+
+          {snippet?.trim() && (
+            <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
+                            leading-relaxed text-slate-100"><code>{snippet}</code></pre>
+          )}
+
+          {/* The parts of the statement that say what to read and what to print.
+              Kept out of the task text so they are always in the same place. */}
+          {(inputFormat?.trim() || outputFormat?.trim()) && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {inputFormat?.trim() && (
+                <div className="rounded-lg border border-line bg-raised p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Input</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-ink">{inputFormat}</p>
+                </div>
+              )}
+              {outputFormat?.trim() && (
+                <div className="rounded-lg border border-line bg-raised p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Output</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-ink">{outputFormat}</p>
+                </div>
+              )}
+            </div>
+          )}
+          {constraints?.trim() && (
+            <p className="mt-2 text-xs text-ink-muted">{constraints}</p>
+          )}
 
           {hint && (
             <div className="mt-4">

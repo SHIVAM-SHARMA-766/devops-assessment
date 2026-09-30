@@ -5,6 +5,7 @@ a flag that a real shell never sees."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 
@@ -17,6 +18,15 @@ RESIZE = "1"
 OUTPUT = b"0"
 
 
+# websockets 14 renamed extra_headers to additional_headers, and Ubuntu 24.04
+# still ships the older one. The legacy client forwards unknown keywords all the
+# way down to the event loop, so this has to be decided before connecting rather
+# than caught afterwards.
+HEADER_KW = ("additional_headers"
+             if "additional_headers" in inspect.signature(websockets.connect).parameters
+             else "extra_headers")
+
+
 async def _session(session_id: int, cookie: str, commands: list[str],
                    marker: str | None, timeout: float) -> str:
     """Send commands and read until the marker appears, or until timeout.
@@ -27,8 +37,8 @@ async def _session(session_id: int, cookie: str, commands: list[str],
     """
     url = f"{WS_BASE}/{session_id}"
     async with websockets.connect(
-        url, subprotocols=["tty"], additional_headers={"Cookie": f"assessment_session={cookie}"},
-        open_timeout=20, max_size=None,
+        url, subprotocols=["tty"], open_timeout=20, max_size=None,
+        **{HEADER_KW: {"Cookie": f"assessment_session={cookie}"}},
     ) as ws:
         await ws.send(json.dumps({"AuthToken": ""}))
         await ws.send(RESIZE + json.dumps({"columns": 200, "rows": 50}))

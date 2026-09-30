@@ -1,16 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { Badge, Button, Icon, Loading, Modal, Spinner } from "../components/ui";
 import { useToast } from "../lib/toast";
-import { LabTerminal } from "./Terminal";
-import { CodeWorkspace } from "./CodeWorkspace";
+// The editor and the terminal are the two heavy libraries in the whole app —
+// CodeMirror and xterm — and most of a paper is multiple choice. Loading them
+// only when a candidate reaches a coding or lab question keeps the first screen
+// small, which is what a hall full of phones on the same wifi actually feels.
+const LabTerminal = lazy(() => import("./Terminal").then((m) => ({ default: m.LabTerminal })));
+const CodeWorkspace = lazy(() => import("./CodeWorkspace").then((m) => ({ default: m.CodeWorkspace })));
+
+/** Shown while one of those chunks arrives. */
+function ChunkLoading({ what }: { what: string }) {
+  return (
+    <div className="grid min-h-[220px] place-items-center rounded-xl border border-line bg-surface">
+      <p className="text-sm text-ink-muted">Loading the {what}…</p>
+    </div>
+  );
+}
 import { Lockout } from "./Lockout";
 import { Markdown } from "../components/Markdown";
 
 interface Question {
   position: number; state: string; question_id: number; type: string;
   tags?: string[]; difficulty: string; title: string; body_md: string;
+  snippet?: string | null; max_answer_length?: number | null;
   marks: number; negative_marks: number; section: string | null;
   answer: Record<string, any>;
   has_hint?: boolean;
@@ -20,6 +34,9 @@ interface Question {
   languages?: { key: string; label: string; starter: string }[];
   sample_tests?: { name: string; stdin: string; expected_stdout: string }[];
   hidden_test_count?: number;
+  input_format?: string | null;
+  output_format?: string | null;
+  constraints?: string | null;
 }
 
 interface AttemptPayload {
@@ -68,6 +85,17 @@ function timeLeft(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+/**
+ * How long a blur is given to turn back into nothing.
+ *
+ * Long enough to cover a developer-tools panel opening and being closed again,
+ * or an OS notification stealing focus; short enough that genuinely leaving the
+ * window is still recorded close to when it happened.
+ */
+const BLUR_GRACE_MS = 2500;
+// How long after a blocked shortcut a blur is still blamed on the browser.
+const PANEL_BLUR_MS = 1500;
+
 function stamp(d = new Date()): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
@@ -95,6 +123,22 @@ export function ExamRunner() {
   const [warning, setWarning] = useState<string | null>(null);
   const warned = useRef<Set<number>>(new Set());
   const lastEvent = useRef<{ type: string; at: number }>({ type: "", at: 0 });
+  const blurTimer = useRef<number>();
+  // When a browser panel was asked for. A blur that lands right after it is
+  // that panel taking focus, not the candidate leaving the exam.
+  const panelAt = useRef(0);
+  const noticeTimer = useRef<number>();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [devtools, setDevtools] = useState(false);
+  // Whether full screen is missing right now, as opposed to whether an event
+  // said it was lost. See the effect below for why the difference matters.
+  const [windowed, setWindowed] = useState(false);
+  // Starts false on purpose: a page that loads outside full screen has not
+  // *left* anything, so nobody is charged a violation for a browser that
+  // refused the request or for a reload that dropped it. The first check sets
+  // this true once full screen is actually observed, and only a transition
+  // away from that counts.
+  const wasFullscreen = useRef(false);
 
   const answers = useRef<Record<number, any>>({});
   const saveTimer = useRef<Record<number, number>>({});
@@ -163,6 +207,14 @@ export function ExamRunner() {
   const violations = data?.attempt.violation_count ?? 0;
   const flagged = data?.attempt.flagged ?? false;
 
+  /** Record something worth seeing that is not a violation.
+   *
+   * Separate from report() on purpose: no lockout, and outside the de-duplication
+   * window, so a blocked keystroke never swallows the real event behind it. */
+  const note = useCallback((type: string) => {
+    api.post(`/candidate/attempts/${id}/events`, { type, payload: {} }).catch(() => {});
+  }, [id]);
+
   const report = useCallback(async (type: string, message: string) => {
     // One alt-tab fires visibilitychange AND blur, milliseconds apart. Without
     // this guard a single switch away is counted twice and flags an honest
@@ -190,30 +242,182 @@ export function ExamRunner() {
     if (!data || data.attempt.status !== "in_progress") return;
 
     const onVisibility = () => {
-      if (document.hidden) report("TAB_SWITCH", "You switched to another tab or application.");
-    };
-    const onBlur = () => report("WINDOW_BLUR", "The exam window lost focus.");
-    const onFullscreen = () => {
-      if (!document.fullscreenElement && data.exam.require_fullscreen) {
-        report("FULLSCREEN_EXIT", "You left full screen.");
+      // The tab really went away: another tab, another desktop, minimised.
+      if (document.hidden) {
+        window.clearTimeout(blurTimer.current);
+        report("TAB_SWITCH", "You switched to another tab or application.");
       }
     };
+
+    /**
+     * Losing focus is not the same as leaving.
+     *
+     * Opening developer tools, an OS notification, a password manager and a
+     * printer dialog all blur the window while the exam is still on screen and
+     * the candidate is still sitting in front of it. Counting that as a
+     * violation flagged honest people for pressing Ctrl+Shift+C.
+     *
+     * So a blur is held, not counted. If focus comes back before the grace
+     * period is up and the page never actually hid, nothing happened. If it
+     * does not, they left, and it counts from the moment they went.
+     */
+    const onBlur = () => {
+      if (document.hidden) return;                 // visibilitychange owns this
+      const at = Date.now();
+      window.clearTimeout(blurTimer.current);
+      blurTimer.current = window.setTimeout(() => {
+        if (document.hasFocus() || document.hidden) return;
+        // A panel the browser opened over the exam — devtools, print, save.
+        // Recorded as its own event, so the admin still sees it, but it does
+        // not count: it is a keystroke, not someone walking away. Leaving for
+        // real still shows up, because hiding the page fires visibilitychange.
+        if (at - panelAt.current < PANEL_BLUR_MS) return;
+        report("WINDOW_BLUR", "The exam window lost focus.");
+      }, BLUR_GRACE_MS);
+    };
+    const onFocus = () => window.clearTimeout(blurTimer.current);
+
+    const onFullscreen = () => {
+      window.clearTimeout(blurTimer.current);
+      checkFullscreen();
+    };
+
+    /**
+     * No shortcuts during the exam.
+     *
+     * Every Ctrl / Cmd / Alt combination and every function key is swallowed,
+     * not just the ones that open developer tools: the rule a candidate can
+     * follow is "shortcuts are off", not a list they have to memorise.
+     *
+     * The one exception is editing inside an answer field. A candidate writing
+     * code still needs select-all, copy, cut, paste, undo and redo, and taking
+     * those away breaks answering rather than cheating — what they paste is
+     * already a separate question from what they can press.
+     */
+    const EDIT_KEYS = ["a", "c", "v", "x", "z", "y"];
+    const onKey = (e: KeyboardEvent) => {
+      // Not every keydown targets an element — one dispatched at the window
+      // does not — so nothing here may assume the DOM methods exist.
+      const el = e.target as HTMLElement | null;
+      const editing = !!el && typeof el.closest === "function" &&
+                      (/^(INPUT|TEXTAREA)$/.test(el.tagName || "") ||
+                       el.isContentEditable || !!el.closest(".cm-editor"));
+      const combo = e.ctrlKey || e.metaKey || e.altKey;
+      const fkey = /^F\d{1,2}$/.test(e.key);
+      if (!combo && !fkey) return;
+      if (editing && combo && !e.altKey && !e.shiftKey &&
+          EDIT_KEYS.includes(e.key.toLowerCase())) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      panelAt.current = Date.now();
+      // Not in VIOLATION_EVENTS on the server: recorded, never counted. The
+      // keystroke did nothing, so there is nothing to punish.
+      note("SHORTCUT_BLOCKED");
+      setNotice("Keyboard shortcuts are switched off during the exam.");
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = window.setTimeout(() => setNotice(null), 3000);
+    };
+
+    /** The context menu carries its own way into the page source. */
+    const onContext = (e: MouseEvent) => {
+      e.preventDefault();
+      setNotice("Right click is switched off during the exam.");
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = window.setTimeout(() => setNotice(null), 3000);
+    };
+
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("fullscreenchange", onFullscreen);
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("contextmenu", onContext);
     return () => {
+      window.clearTimeout(blurTimer.current);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("fullscreenchange", onFullscreen);
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("contextmenu", onContext);
     };
-  }, [report, data?.attempt.status, data?.exam.require_fullscreen]);
+  }, [report, note, data?.attempt.status, data?.exam.require_fullscreen]);
+
+  /**
+   * Full screen is a state to be in, not an event to have missed.
+   *
+   * It used to be checked only when `fullscreenchange` fired. A request that the
+   * browser refused, or one dropped during the navigation from the instructions
+   * page to here, produced no event at all — so the candidate sat the whole
+   * paper in a window with nothing said. Firefox does exactly that. Now the
+   * state is read every second: leaving is still counted once, on the
+   * transition, but *being* outside full screen always covers the paper.
+   */
+  const checkFullscreen = useCallback(() => {
+    if (!data || data.attempt.status !== "in_progress" || !data.exam.require_fullscreen) return;
+    const inside = !!document.fullscreenElement;
+    if (!inside && wasFullscreen.current) {
+      report("FULLSCREEN_EXIT", "You left full screen.");
+    }
+    wasFullscreen.current = inside;
+    setWindowed(!inside);
+  }, [data?.attempt.status, data?.exam.require_fullscreen, report]);
+
+  useEffect(() => {
+    if (!data || data.attempt.status !== "in_progress" || !data.exam.require_fullscreen) return;
+    checkFullscreen();
+    const timer = window.setInterval(checkFullscreen, 1000);
+    return () => window.clearInterval(timer);
+  }, [checkFullscreen, data?.attempt.status, data?.exam.require_fullscreen]);
+
+  /**
+   * Developer tools, actually stopped.
+   *
+   * A page cannot prevent a browser from opening its own tools — the shortcuts
+   * above are swallowed, but a menu item still works. What it can do is refuse
+   * to be useful while they are open, which is what a candidate would open them
+   * for. So the exam is covered until they close again.
+   *
+   * Two signals, because either alone misses a case. Docked tools take space
+   * the page can measure; a separate tools window does not, but it does stop on
+   * a `debugger` statement, and a statement that takes a tenth of a second to
+   * step over was stepped over by somebody.
+   */
+  useEffect(() => {
+    if (!data || data.attempt.status !== "in_progress") return;
+    let told = false;
+    const check = () => {
+      const docked = window.outerWidth - window.innerWidth > 220 ||
+                     window.outerHeight - window.innerHeight > 300;
+      const started = performance.now();
+      // eslint-disable-next-line no-debugger
+      debugger;
+      const paused = performance.now() - started > 120;
+      const open = docked || paused;
+      setDevtools(open);
+      if (open && !told) { told = true; note("DEVTOOLS_OPEN"); }
+      if (!open) told = false;
+    };
+    check();
+    const timer = window.setInterval(check, 1000);
+    return () => window.clearInterval(timer);
+  }, [data?.attempt.status, note]);
 
   const returnToExam = useCallback(async () => {
     setLockout(null);
     if (data?.exam.require_fullscreen && !document.fullscreenElement) {
+      // This runs from a click, which is the one moment a browser will grant
+      // full screen. If it still refuses, say so rather than leaving the
+      // candidate pressing a button that appears to do nothing.
       try { await document.documentElement.requestFullscreen(); }
-      catch { /* the browser may refuse without a fresh gesture; not fatal */ }
+      catch { /* handled below */ }
+      if (!document.fullscreenElement) {
+        setNotice("Your browser would not go full screen. Press F11, or tell the invigilator.");
+      }
     }
+    wasFullscreen.current = !!document.fullscreenElement;
+    setWindowed(!document.fullscreenElement && !!data?.exam.require_fullscreen);
     // Re-entering fullscreen fires fullscreenchange; do not let that re-lock.
     lastEvent.current = { type: "return", at: Date.now() };
   }, [data?.exam.require_fullscreen]);
@@ -356,7 +560,6 @@ export function ExamRunner() {
 
   const coding = current.type === "programming";
   const lab = current.type === "practical";
-  const wide = coding || lab;
   const low = remaining < 600;
 
   const navigator = (
@@ -366,8 +569,25 @@ export function ExamRunner() {
 
   return (
     <div className="flex min-h-screen flex-col bg-app">
-      {lockout && (
-        <Lockout reason={lockout} violations={violations} flagged={flagged}
+      {devtools && (
+        <div className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950 p-6"
+             role="alertdialog" aria-modal="true" aria-label="Developer tools are open">
+          <div className="w-full max-w-md text-center">
+            <h2 className="text-2xl font-semibold text-white">Developer tools are open</h2>
+            <p className="mt-3 text-sm text-slate-400">
+              The exam is hidden until you close them. Nothing has been counted against
+              you — closing the panel brings the paper straight back.
+            </p>
+            <p className="mt-1 text-sm text-slate-400">
+              Your answers are safe, and the clock is still running.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {(lockout || windowed) && (
+        <Lockout reason={lockout ?? "This exam has to be taken in full screen."}
+                 violations={violations} flagged={flagged}
                  warnAt={data.exam.violation_warn_at}
                  autoSubmitAt={data.exam.violation_autosubmit_at}
                  remaining={remaining} onReturn={returnToExam} />
@@ -420,6 +640,14 @@ export function ExamRunner() {
         )}
       </header>
 
+      {notice && (
+        <div role="status"
+             className="flex items-center gap-2 border-b border-line bg-raised px-4 py-2 text-sm text-ink-muted">
+          <Icon name="lock" className="h-4 w-4 shrink-0" />
+          {notice}
+        </div>
+      )}
+
       {warning && (
         <div role="status" aria-live="assertive"
              className="flex items-start gap-3 border-b border-warn/30 bg-warn-soft px-4 py-2.5 text-sm text-warn">
@@ -431,32 +659,41 @@ export function ExamRunner() {
       )}
 
       {/* ------------------------------------------------------------ body -- */}
-      <div className={`mx-auto flex w-full flex-1 gap-5 p-4
-                       ${wide ? "max-w-[1600px]" : "max-w-[1400px]"}`}>
+      <div className="mx-auto flex w-full flex-1 gap-5 px-4 py-4 2xl:px-8">
         <main className="flex min-w-0 flex-1 flex-col">
           {coding ? (
+            <Suspense fallback={<ChunkLoading what="editor" />}>
             <CodeWorkspace
               attemptId={id} questionId={current.question_id}
-              title={current.title} body={current.body_md} hint={current.has_hint}
+              title={current.title} body={current.body_md} snippet={current.snippet}
+              hint={current.has_hint}
               marks={current.marks}
               languages={current.languages ?? []}
               answer={current.answer ?? {}}
               sampleTests={current.sample_tests ?? []}
               hiddenCount={current.hidden_test_count ?? 0}
+              inputFormat={current.input_format} outputFormat={current.output_format}
+              constraints={current.constraints}
               onChange={(payload) => answer(current.question_id, payload)}
               header={<QuestionMeta q={current} onMark={toggleMark} negative={data.exam.negative_marking} />}
             />
+            </Suspense>
           ) : (
-            <div className="card flex flex-col">
+            <div className="card flex flex-1 flex-col">
               <div className="border-b border-line px-6 py-3">
                 <QuestionMeta q={current} onMark={toggleMark} negative={data.exam.negative_marking} />
               </div>
 
-              <div className={`px-6 py-6 ${lab ? "grid gap-6 lg:grid-cols-[minmax(0,380px)_1fr]"
-                                                : "mx-auto w-full max-w-[70ch]"}`}>
+              <div className={`flex-1 px-6 py-6 ${lab ? "grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]"
+                                                       : "mx-auto w-full max-w-[72ch]"}`}>
                 <div className={lab ? "min-w-0" : ""}>
                 <h2 className="text-[21px] font-semibold leading-snug text-ink">{current.title}</h2>
                 {current.body_md && <Markdown source={current.body_md} className="mt-3" />}
+
+                {current.snippet?.trim() && (
+                  <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
+                                  leading-relaxed text-slate-100"><code>{current.snippet}</code></pre>
+                )}
 
                 {current.has_hint && (
                   <div className="mt-4">
@@ -485,6 +722,7 @@ export function ExamRunner() {
                   {current.type === "short" && (
                     <AnswerBox
                       label="Your answer" placeholder="Type your answer"
+                      maxLength={current.max_answer_length ?? undefined}
                       value={current.answer?.text ?? ""}
                       submitted={current.state === "answered" || current.state === "answered_marked"}
                       onChange={(text) => answer(current.question_id, { text })}
@@ -508,7 +746,9 @@ export function ExamRunner() {
                 </div>
                 {lab && (
                   <div className="min-w-0">
-                    <LabTerminal attemptId={id} questionId={current.question_id} />
+                    <Suspense fallback={<ChunkLoading what="terminal" />}>
+                      <LabTerminal attemptId={id} questionId={current.question_id} />
+                    </Suspense>
                   </div>
                 )}
               </div>
@@ -717,9 +957,11 @@ function Navigator({ parts, index, onPick, locked, marked }: {
  * happen and stop worrying about it. Editing after submitting drops back to a
  * draft, so the two states never disagree with what is on screen.
  */
-function AnswerBox({ label, placeholder, value, hint, mono, submitted, onChange, onSubmit }: {
+function AnswerBox({ label, placeholder, value, hint, mono, submitted, maxLength,
+                    onChange, onSubmit }: {
   label: string; placeholder: string; value: string; hint?: string; mono?: boolean;
-  submitted: boolean; onChange: (v: string) => void; onSubmit: () => Promise<void> | void;
+  submitted: boolean; maxLength?: number;
+  onChange: (v: string) => void; onSubmit: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = useState(false);
   const [at, setAt] = useState<string | null>(null);
@@ -743,8 +985,10 @@ function AnswerBox({ label, placeholder, value, hint, mono, submitted, onChange,
     <div>
       <label className="label">{label}</label>
       <div className="flex flex-wrap items-start gap-2">
+        {/* The grader rejects anything past this, so the box does too — an
+            answer silently scored zero for its length is the worst kind. */}
         <input className={`input max-w-xl ${mono ? "font-mono" : ""}`} placeholder={placeholder}
-               value={value} onChange={(e) => change(e.target.value)}
+               maxLength={maxLength} value={value} onChange={(e) => change(e.target.value)}
                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
         <Button onClick={submit} loading={busy} disabled={!value.trim()}>
           {at && dirty ? "Resubmit" : "Submit answer"}
@@ -752,6 +996,11 @@ function AnswerBox({ label, placeholder, value, hint, mono, submitted, onChange,
       </div>
 
       <div className="mt-2 space-y-1">
+        {maxLength && (
+          <p className="text-xs text-ink-faint">
+            {value.length} of {maxLength} characters
+          </p>
+        )}
         {draftAt && (!at || dirty) && (
           <p className="text-xs text-ink-faint">Draft autosaved {draftAt}</p>
         )}
