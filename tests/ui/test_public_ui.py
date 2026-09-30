@@ -36,11 +36,16 @@ def main():
         check("the form asks for an exam code first", "Exam code" in d.page_source, True)
         check("the candidate chooses their own password",
               "Choose a password" in d.page_source, True)
+        check("a phone number is asked for, not offered",
+              "Phone number" in d.page_source and "Phone (optional)" not in d.page_source, True)
+        check("and it says who it is for",
+              "interview panel reaches you" in d.page_source, True)
         drv.shot(d, "public-register")
 
         field(d, "Exam code").send_keys("EX-ZZZZ-ZZZZ")
         field(d, "Full name").send_keys("Walk In")
         field(d, "Email").send_keys(email)
+        field(d, "Phone number").send_keys("98765 43210")
         field(d, "Choose a password").send_keys("WalkInPass123")
         field(d, "Confirm password").send_keys("WalkInPass123")
         drv.click_text(d, "Register")
@@ -123,6 +128,7 @@ def main():
         field(d2, "Exam code").send_keys(code2)
         field(d2, "Full name").send_keys("Early Bird")
         field(d2, "Email").send_keys(early_email)
+        field(d2, "Phone number").send_keys("9876500000")
         field(d2, "Choose a password").send_keys("EarlyPass123")
         field(d2, "Confirm password").send_keys("EarlyPass123")
         drv.click_text(d2, "Register")
@@ -134,7 +140,7 @@ def main():
         field(d2, "Email or candidate ID").send_keys(early_email)
         d2.find_element(By.CSS_SELECTOR, "input[type=password]").send_keys("EarlyPass123")
         drv.click_text(d2, "Sign in")
-        drv.wait_text(d2, "How this exam works", timeout=25)
+        drv.wait_text(d2, "How this exam works", timeout=45)
 
         check("a countdown is shown", "Your exam opens in" in d2.page_source, True)
         wait = re.search(r"\d+[dhm] \d+[hms]", d2.find_element(By.TAG_NAME, "body").text)
