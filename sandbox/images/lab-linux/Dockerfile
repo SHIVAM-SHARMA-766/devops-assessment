@@ -8,6 +8,7 @@ ARG TARGETARCH=amd64
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash ca-certificates coreutils curl file findutils gawk grep \
         iproute2 less nano procps sed util-linux vim-tiny python3 \
+        openssh-client openssh-server \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
@@ -22,9 +23,13 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/ttyd; \
     /usr/local/bin/ttyd --version
 
+# `ops` is baked in because /etc is read-only at runtime: a question that wants
+# a second account to log into cannot create one from its setup script. Its home
+# lives on the tmpfs the setup script writes, so -M rather than -m.
 RUN groupadd -f ops \
     && useradd -m -s /bin/bash -G ops candidate \
-    && passwd -l root
+    && useradd -M -g ops -d /srv/ops-home -s /bin/bash ops \
+    && passwd -l root && passwd -l ops
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY setup.sh /opt/lab/setup.sh

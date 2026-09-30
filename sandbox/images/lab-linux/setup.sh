@@ -29,4 +29,9 @@ That same file holds your flag, on the APP_TOKEN line.
 Find it and paste the flag into the answer box. It looks like FLAG{...}
 
 Your flag is unique to you. Useful: grep, find, man.
+
+Searching from / is fine, but skip the kernel's own directories or you will be
+waiting a long time:
+
+    grep -rl --exclude-dir=proc --exclude-dir=sys production-secret / 2>/dev/null
 TASK
