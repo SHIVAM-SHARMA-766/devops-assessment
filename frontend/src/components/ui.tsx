@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 
 /* ------------------------------------------------------------------ icons -- */
 /** Inline strokes rather than an icon package: a dozen glyphs is not a
@@ -34,6 +34,7 @@ export const ICONS: Record<string, string> = {
   code: "M9 18l-6-6 6-6M15 6l6 6-6 6",
   mail: "M3 6h18v12H3zM3 7l9 6 9-6",
   eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zM12 15a3 3 0 100-6 3 3 0 000 6z",
+  chart: "M3 3v18h18M7 15l3-4 3 3 5-7",
 };
 
 export function Icon({ name, className = "h-[18px] w-[18px]" }: { name: string; className?: string }) {
@@ -47,28 +48,22 @@ export function Icon({ name, className = "h-[18px] w-[18px]" }: { name: string; 
 }
 
 /* ----------------------------------------------------------------- theme -- */
-const ThemeCtx = createContext<{ dark: boolean; toggle: () => void }>({
-  dark: false, toggle: () => {},
-});
-export const useTheme = () => useContext(ThemeCtx);
-
+/**
+ * One theme.
+ *
+ * A dark mode existed and followed the operating system, which meant a
+ * candidate whose laptop was in dark mode sat a different-looking exam from the
+ * person beside them — and every screenshot sent to support showed a different
+ * application. An assessment is read once, in a hall, under someone else's
+ * lighting: one set of colours is the feature.
+ */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem("theme");
-    if (saved) return saved === "dark";
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-  });
-
   useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("theme", dark ? "dark" : "light");
-  }, [dark]);
-
-  return (
-    <ThemeCtx.Provider value={{ dark, toggle: () => setDark((v) => !v) }}>
-      {children}
-    </ThemeCtx.Provider>
-  );
+    document.documentElement.dataset.theme = "light";
+    // Anyone who toggled the old switch still carries dark in their browser.
+    try { localStorage.removeItem("theme"); } catch { /* private mode */ }
+  }, []);
+  return <>{children}</>;
 }
 
 /* ---------------------------------------------------------------- button -- */
@@ -340,15 +335,39 @@ export function ProgressBar({ value, tone = "accent" }: {
   );
 }
 
+/**
+ * A labelled control.
+ *
+ * The label is tied to the input with a generated id rather than sitting next
+ * to it looking like a label. It used to be the latter, which reads correctly
+ * and announces as nothing: a screen reader says "edit text, blank" for a field
+ * whose visible label is a paragraph a few pixels above it. Most fields here
+ * carry a placeholder, which hid the problem everywhere except the two password
+ * boxes, which have none.
+ *
+ * The hint and the error are tied to it too, so the reason a field is refused is
+ * read out with the field instead of being a red line somebody has to find.
+ */
 export function Field({ label, hint, error, children }: {
   label: string; hint?: string; error?: string; children: React.ReactNode;
 }) {
+  const id = React.useId();
+  const described = [hint && `${id}-hint`, error && `${id}-error`]
+    .filter(Boolean).join(" ") || undefined;
+  // One child is the ordinary case: give it the id the label points at. Anything
+  // more complicated is left alone rather than guessed at.
+  const control = React.isValidElement(children) && !(children.props as any).id
+    ? React.cloneElement(children as React.ReactElement<any>, {
+        id, "aria-describedby": described,
+        "aria-invalid": error ? true : undefined,
+      })
+    : children;
   return (
     <div>
-      <label className="label">{label}</label>
-      {children}
-      {error ? <p className="mt-1.5 text-xs text-danger">{error}</p>
-             : hint ? <p className="hint">{hint}</p> : null}
+      <label className="label" htmlFor={id}>{label}</label>
+      {control}
+      {error ? <p id={`${id}-error`} className="mt-1.5 text-xs text-danger">{error}</p>
+             : hint ? <p id={`${id}-hint`} className="hint">{hint}</p> : null}
     </div>
   );
 }

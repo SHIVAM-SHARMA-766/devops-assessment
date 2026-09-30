@@ -13,13 +13,23 @@ BASE = os.environ.get("WEB_BASE", "http://127.0.0.1:3000")
 SHOTS = os.environ.get("SHOT_DIR", "/tmp")
 
 
+# Where Chromium lives differs between this machine and a CI runner, and
+# hardcoding it is the only thing that stops these suites running there.
+CHROME = os.environ.get("CHROME_BINARY", "/usr/bin/chromium")
+CHROMEDRIVER = os.environ.get("CHROMEDRIVER", "/usr/bin/chromedriver")
+
+
 def browser(width=1440, height=950):
     opts = Options()
-    opts.binary_location = "/usr/bin/chromium"
+    if os.path.exists(CHROME):
+        opts.binary_location = CHROME
     for flag in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
                  f"--window-size={width},{height}"]:
         opts.add_argument(flag)
-    return webdriver.Chrome(options=opts, service=Service("/usr/bin/chromedriver"))
+    # Selenium finds a driver itself when the path is not there, which is what
+    # happens on a runner that ships its own.
+    service = Service(CHROMEDRIVER) if os.path.exists(CHROMEDRIVER) else Service()
+    return webdriver.Chrome(options=opts, service=service)
 
 
 def wait(d, selector, timeout=25):

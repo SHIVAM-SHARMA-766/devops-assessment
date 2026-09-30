@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
-import { Button, Field, IconButton, useTheme } from "../components/ui";
+import { Button, Field, IconButton } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { useAuth } from "./AuthContext";
 import { FormFields, type FormFieldDef } from "../components/FormFields";
@@ -10,7 +10,6 @@ import { FormFields, type FormFieldDef } from "../components/FormFields";
 function Shell({ title, subtitle, children, footer }: {
   title: string; subtitle: string; children: React.ReactNode; footer: React.ReactNode;
 }) {
-  const { dark, toggle } = useTheme();
   return (
     <div className="flex min-h-screen bg-app">
       <div className="hidden w-1/2 flex-col justify-between bg-gradient-to-br from-indigo-700 via-indigo-600 to-indigo-800 p-12 text-white lg:flex">
@@ -39,17 +38,16 @@ function Shell({ title, subtitle, children, footer }: {
         <p className="text-xs text-indigo-200">Internal use only.</p>
       </div>
 
-      <div className="relative flex w-full items-center justify-center p-6 lg:w-1/2">
-        <div className="absolute right-5 top-5">
-          <IconButton icon={dark ? "sun" : "moon"} label="Toggle theme" onClick={toggle} />
-        </div>
+      {/* A landmark, so a screen reader can jump straight to the form instead of
+          walking the marketing panel beside it every time. */}
+      <main className="relative flex w-full items-center justify-center p-6 lg:w-1/2">
         <div className="w-full max-w-[25rem]">
           <h2 className="text-2xl font-semibold">{title}</h2>
           <p className="mt-1 text-sm text-ink-muted">{subtitle}</p>
           <div className="mt-8 space-y-4">{children}</div>
           <div className="mt-6 text-center text-sm text-ink-muted">{footer}</div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
@@ -163,6 +161,12 @@ export function RegisterPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // The same rule the server applies, said here so a candidate is not made to
+    // wait for a round trip to be told their number is missing a digit.
+    const digits = form.phone.replace(/\D/g, "");
+    if (digits.length < 8 || digits.length > 15) {
+      setError("Enter a phone number we can reach you on"); return;
+    }
     if (form.password.length < 8) { setError("Choose a password of at least 8 characters"); return; }
     if (form.password !== form.confirm) { setError("The two passwords do not match"); return; }
     setBusy(true); setError("");
@@ -171,7 +175,7 @@ export function RegisterPage() {
       setDone(await api.post<any>("/public/register", {
         full_name: form.full_name.trim(),
         email: form.email.trim(),
-        phone: form.phone.trim() || null,
+        phone: form.phone.trim(),
         exam_code: form.exam_code.trim(),
         password: form.password,
         form_values: answers,
@@ -203,9 +207,12 @@ export function RegisterPage() {
                  onChange={(e) => setForm({ ...form, email: e.target.value })}
                  placeholder="you@example.com" />
         </Field>
-        <Field label="Phone (optional)">
-          <input className="input" value={form.phone}
-                 onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+        <Field label="Phone number"
+               hint="How the interview panel reaches you. Spaces, dashes and +91 are all fine.">
+          <input className="input" type="tel" inputMode="tel" required
+                 autoComplete="tel" value={form.phone}
+                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                 placeholder="98765 43210" />
         </Field>
 
         {extra && extra.fields.length > 0 && (
