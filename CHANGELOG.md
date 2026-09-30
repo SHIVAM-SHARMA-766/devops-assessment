@@ -1,0 +1,296 @@
+# Changelog
+
+What has been built, in the order it was built, and why. Entries are grouped by
+what they change rather than by commit, because the reason for a change is
+usually more useful than the diff.
+
+For how the system fits together read [ARCHITECTURE.md](ARCHITECTURE.md); to run
+it read [SETUP.md](SETUP.md).
+
+---
+
+## Where this stands
+
+**Working and used in anger.** The platform has run a real hiring drive: a
+question bank across eight DevOps modules, a 90-minute paper drawn per candidate
+from blueprint rows, isolated Linux labs, four programming runtimes, live
+invigilation, review, and exports. Nothing about that is a demonstration.
+
+**Currently local.** It ran on an AWS EC2 instance (`m7i-flex.xlarge`, ap-south-1)
+for the drive; that instance is stopped and the project now runs on one machine
+through `docker compose`, on port 3000. Everything in this document applies to
+either.
+
+**Verified by a thousand-odd checks** across twenty-seven suites that run against a live
+stack — no mocks, real containers, real browsers. `bash tests/run_all.sh` runs
+all of them and refuses to run at all if candidates are registered on a live exam
+on that host.
+
+**Known gaps**, in the order they are worth closing:
+
+| | Why it matters |
+| --- | --- |
+| No HTTPS in the compose file | Cookies are `Secure` only if something else terminates TLS. Fine behind a proxy, wrong on its own. Deferred until this goes back on a VM. |
+| No React error boundary | A render error is a blank white page, and mid-exam that is indistinguishable from the exam being over. |
+| No automated backup | `pg_dump` is documented and manual. One command, nobody's job. Deferred until this goes back on a VM. |
+| No load test | 200 candidates is a claim from arithmetic, not from a measurement. Deferred until this goes back on a VM. |
+| Bulk import, a practice paper, question versioning | Deliberately not built. Each was considered and declined. |
+
+---
+
+## The platform
+
+### Exams, questions and papers
+
+- **Five question types**: multiple choice, multiple select, short answer,
+  practical (a Linux lab) and programming. Each is scored by its own rules —
+  set comparison for multiple select, normalised or pattern or numeric-with-
+  tolerance comparison for short answers, a per-candidate flag for a lab, test
+  cases for code.
+- **A question does not name a language.** Test cases are stdin and expected
+  stdout, so a programming question can be answered in Python, JavaScript, Java
+  or Bash and the same cases judge all of them. An author can narrow the list,
+  and is told that it narrows who can answer.
+- **The paper is described by rows, not by a per-type count.** "Six basic Linux
+  questions, four medium Docker" draws a different set for each candidate from
+  the same bank, with freshness rules so a retaker does not see the same paper.
+- **Tags rather than a fixed module list.** Any enumeration an admin picks on day
+  one is outgrown; a question is usually about more than one thing. Question
+  codes are generated from the type and the first tag — `MCQ-LNX-0007`.
+- **Drafts.** Half a question can be saved and come back to. Drafts never appear
+  in a paper.
+- **A programming question proves itself.** It carries a reference solution, and
+  one click runs it against its own tests — which catches a wrong expected
+  output, a limit too tight for the language, or a test with no input, before a
+  candidate meets it as an unexplained zero.
+
+### Sitting the exam
+
+- **The clock belongs to the server.** `expires_at` is written once when the
+  attempt starts; the browser's timer is decoration and is corrected every
+  twenty seconds.
+- **Registration happens before there is a login**: name, email, phone, exam code
+  and a password the candidate chooses. A wrong code, a closed exam and an
+  unpublished one all return the same answer, so the form is not an oracle for
+  which codes exist.
+- **Passwords belong to a registration, not an account.** Two exams means two
+  passwords, so registering for a second can never reset the first.
+- **Leaving the exam blanks it.** Switching tab, losing focus or leaving full
+  screen covers the paper and is recorded; the violation policy decides what
+  happens next. Shortcuts and the context menu are blocked, and full screen is
+  checked as a state rather than trusted from an event.
+- **Candidates are never shown a score.** Submitting produces a receipt.
+
+### Running a drive
+
+- **Live monitoring** of who has started, where they are and what has been
+  recorded against them.
+- **Rescue.** An invigilator can give a candidate more time on a running attempt,
+  or reopen one that expired or was closed by the violation policy — with the
+  violation count cleared, the answers kept, and the reason in the audit log.
+- **Review is scoped to free text** and groups identical answers into one
+  decision. Overrides are append-only: the automatic score is never overwritten.
+- **Exports** count who did not sit it. The candidates CSV starts from everyone
+  registered, so a no-show is a row saying `Not attempted` with the score blank
+  rather than zero.
+
+---
+
+## Isolation and safety
+
+Every candidate container is treated as hostile: non-root, all capabilities
+dropped, `no-new-privileges`, read-only root filesystem with small tmpfs mounts,
+memory, CPU and PID limits, and an `internal` Docker network with no route off
+the host. Terminals are proxied over an authenticated WebSocket; no lab publishes
+a host port. Candidate code never runs on the application server — the API has no
+Docker socket, only the worker does.
+
+Practical answers are **per-candidate flags**, derived by HMAC from the attempt,
+so one candidate's answer is worth nothing to another.
+
+`scripts/lockdown_network.sh` writes the firewall rules for the sandbox bridge.
+It asserts `br_netfilter` is loaded and persists it, because without it the
+DOCKER-USER rules are silently ignored and the isolation is theatre.
+
+---
+
+## What changed most recently
+
+### One serializer for what a candidate sees
+
+The admin console used to draw its own preview from the authoring form, so there
+were two answers to "what does the candidate get" and nothing keeping them
+honest. Three fields had been authored, shown in the preview and never sent —
+most expensively a code snippet, which made "what does this print?" unanswerable
+for everyone who got that question.
+
+They are one function now (`services/candidate_view.py`). The preview posts the
+same body the Save button posts, the server runs the candidate's own serializer
+over it, and the console renders what comes back. The browser normalises the form
+into a request body in one shared place as well, because "the form" and "what is
+saved" were a second pair of things that could disagree. `test_preview` authors a
+question of every type, serves them to a real candidate and asserts the two are
+the same object.
+
+### Email, set up by an administrator rather than an engineer
+
+Nothing about mail is in the environment or the image. Pick a provider — Gmail,
+Microsoft 365, Zoho, Resend, Brevo, SendGrid, Mailgun, Amazon SES or your own
+server — and the host, port and encryption are filled in, with the two or three
+steps that provider needs and a link to where its password is made. The password
+is encrypted at rest and never sent back to the browser, a test send proves it
+works before an exam depends on it, and every message is logged as sent, failed
+or skipped with the reason.
+
+These are presets rather than "Sign in with Google" because OAuth would need
+every installation to register its own client and keep a client secret, which
+cannot be in a public repository.
+
+### Rate limits per account, not per address
+
+An exam hall of two hundred candidates is one public address. A limit counting
+that address cannot tell a room from an attacker, and would lock out the room
+mid-exam. Ten failed logins on one email in a minute is the limit that matters,
+and it stays on; the per-IP limits ship blank and can be switched on by anyone
+exposing this to the open internet.
+
+### A submission is built once, not once per test case
+
+Grading started a container per test case, so Java ran `javac` again on every
+one — about four seconds a case, none of it the candidate's code. It builds once
+and runs every case in the same container now: five Java cases went from 11.7
+seconds to 3.6 on the development machine.
+
+The cases sharing a container had to be thought about: `/code` is made read-only
+once the build is done, each case gets an empty working directory of its own, the
+inputs are unset from the environment before any candidate code runs, `timeout`
+signals the whole process group, and each case's result is tagged with a value
+the submission cannot guess so nothing it prints can be mistaken for the harness
+talking.
+
+### The schema is migrated, not patched
+
+The schema used to be a list of `ALTER TABLE ... IF NOT EXISTS` replayed on every
+boot, which said in its own comment that it was a stopgap. It could add a column
+and nothing else.
+
+Alembic owns it now. A database from before migrations is brought level by that
+old list once, stamped at the baseline, and is an ordinary migrated database from
+then on. Comparing the models with the deployed database for the first time found
+three things nobody had seen:
+
+- `exam_questions.row_id` had no foreign key, so deleting a blueprint row left
+  exam questions pointing at nothing;
+- `exams.form_id` likewise, so deleting a registration form left exams referring
+  to one that was gone;
+- the gin index on `questions.tags` existed only where the old list had run, so a
+  fresh installation filtered the bank by reading every question in it.
+
+`0002_reconcile` fixes all three and converges the two shapes the same column had
+ended up with on different installations. `/health` reports the revision the
+database is on, and `test_migrations` holds the models and the migrations to each
+other — the failure it catches is a model changed and the migration forgotten,
+which works on the machine where the table was created and nowhere else.
+
+### Copying an exam, and finding the broken questions
+
+Running the same assessment for the next batch was twenty minutes of clicking
+and one forgotten toggle away from a paper that was not the one that had been
+agreed. `Duplicate` on the exams list copies the settings, sections, blueprint
+and shortlist into a new draft with its own code and nobody in it. It is safe to
+press on a live exam.
+
+And the second thing you want the second time round: which questions were
+actually broken. The performance page ranks every question by how many got it
+right and by whether the candidates who did well on the paper did better on it —
+the number that separates hard from broken, because on a broken question
+everybody guesses and the strong and weak groups look the same. It refuses to
+judge below eight answers, and refuses to report a separation where everybody
+scored the same.
+
+### An id on every request, and JSON logs
+
+"What happened to this candidate at 10:42" used to mean reading uvicorn's access
+log, which says a path and a status and nothing about who, and correlating it by
+hand with the worker's log, which says a job id and nothing about which request
+created it.
+
+Every request now gets an id that travels with it, goes into every line it
+produces, and comes back as `X-Request-ID`. The signed-in user is on the line
+too, and the worker tags its own lines with the job. Output is one JSON object
+per line on stdout.
+
+### Security headers that are actually sent
+
+Adding a Content-Security-Policy found that the page had been served with **no
+security headers at all** — not the CSP, not `nosniff`, not the frame refusal.
+nginx's `add_header` in a `location` replaces everything inherited from the
+server block rather than adding to it, and the page's location set
+`Cache-Control`. They live in an include file now that every location pulls in,
+and a test asserts the page carries them.
+
+### Every suite runs on every push
+
+A GitHub Actions workflow brings the whole stack up — Postgres, Valkey, the
+sandbox images, the firewall rules — and runs all twenty-seven suites, browser
+ones included. Screenshots and stack logs are kept when it fails. They were run
+by hand until now, which works exactly as long as somebody remembers.
+
+### The same commit produces the same bundle
+
+The frontend image built with `npm install` and no lockfile, so a transitive
+dependency publishing a new version changed what an exam was served from and
+nobody would have known which build a given drive actually ran. The lockfile is
+in the repository now and the image builds with `npm ci`. The backend was already
+pinned.
+
+### Labels a screen reader can hear
+
+Every field's label sat next to the input rather than being tied to it: correct
+to read, silent to announce. A placeholder hid it on most fields and there was
+nothing at all on the two password boxes, which is the worst place for it — a
+candidate registering for an exam, on a phone, with no way to ask anybody.
+
+`Field` now generates an id, points the label at it, and ties the hint and the
+error to it as well, so the reason a field was refused is read out with the field
+instead of being a red line somebody has to go and find. The public pages gained
+a `main` landmark at the same time.
+
+A browser suite covers this class of thing now: completing a form from the
+keyboard, where focus lands and whether it is visible, what a screen reader would
+be told, the layout at phone and tablet widths, whether an error says anything in
+words, and whether the console stays quiet.
+
+### Fixes that came out of running a real exam
+
+- **Snippets never reached candidates.** Compensated through the audited review
+  path: full marks for that question to everyone who attempted it, right or
+  wrong, since it was unanswerable as served. Nothing was overwritten — the
+  original score is on the review row with the reason.
+- **Full screen was checked on an event, not as a state**, so a browser that
+  quietly left it was never noticed. It is polled now, and a browser that refuses
+  full screen is covered rather than punished.
+- **The blueprint table's Tags column collapsed to nothing** at some widths.
+- **The SSH lab never said which host to connect to.**
+- **The frontend was loading ten times more than it needed to**, which showed up
+  as the environment page being slow.
+- **Dark theme removed.** One theme, because two were two things to get right and
+  an exam is not the place to discover the second one is wrong.
+
+---
+
+## Testing
+
+Everything is checked against a running stack. There are no mocks: the database
+is Postgres, the sandboxes are Docker containers, and the browser suites drive
+real Chromium through Selenium.
+
+| Kind | What it covers |
+| --- | --- |
+| API suites | authoring, scheduling, attempts, grading, review, exports, registration, forms, rate limits, mail, migrations, and what the candidate is served |
+| Sandbox suites | isolation, per-candidate flags, the terminal proxy, network lockdown, and every language runtime |
+| Browser suites (Selenium) | the whole exam in a real browser, the admin console, public registration, the lockout overlay, and — separately — keyboard access, screen-reader labelling, phone and tablet layout, and console errors |
+
+The suites create and delete their own data by id watermark, and refuse to run at
+all if a live exam has candidates registered on that host, because a registration
+made while they ran would be deleted with them.

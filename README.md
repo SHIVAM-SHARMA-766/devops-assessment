@@ -28,7 +28,7 @@ rules, and Start appears, or a countdown if the exam has not opened yet.
 |---|---|
 | MCQ | One correct option |
 | MSQ | Set comparison, all-or-nothing or partial credit |
-| Short answer | Normalised comparison against accepted answers |
+| Short answer | Normalised comparison against accepted answers: plain text, a regex pattern, or a number within a tolerance |
 | Practical | A per-candidate flag planted in an isolated Linux container |
 | — | Question text is Markdown: headings, fenced code, lists, bold, inline code. Each question carries tags, a level (basic, medium, advanced) and an optional hint. |
 | Programming | The **candidate** picks Python, JavaScript, Java or Bash; the same test cases judge all of them |
@@ -59,7 +59,13 @@ fullscreen covers the whole screen with a lockout carrying a single button back.
 The paper is not readable behind it, and the clock keeps running underneath — it
 is a deterrent, not a pause. One alt-tab fires two browser events milliseconds
 apart, so they are de-duplicated; counting both would flag an honest candidate at
-half the configured threshold.
+half the configured threshold. Losing focus is held for 2.5 seconds first, and the
+shortcuts that open a browser panel — F12, Ctrl+Shift+I/J/C, Ctrl+U/P/S — are
+swallowed with a quiet note, along with every other Ctrl / Cmd / Alt combination
+and the right-click menu — only editing keys inside an answer box still work.
+Opening the console is not walking away, so it is not counted; instead the exam
+is covered for as long as developer tools are open, which is what they would be
+opened for.
 
 **Theory and practical never interleave.** The paper is always ordered theory
 first, then practical, whatever order the questions were added in and however
@@ -100,8 +106,22 @@ pass, and any answer can still be overridden on request.
 
 **Questions are built type-first.** The builder asks what kind of question this
 is, then shows only the fields that type needs, with defaults already set, a live
-preview of the rendered markdown, and a list of what is still missing before it
-can be saved.
+preview of the question as the candidate will meet it, and a checklist down the
+side saying which sections are finished and what each unfinished one still needs.
+
+**A question can be saved before it is finished.** Save draft keeps whatever has
+been written; drafts are visible in the bank and excluded from every exam picker,
+and adding one to an exam is refused by name. Add to bank is the deliberate step,
+and it is blocked until the checklist is clear.
+
+**A programming question proves itself.** It carries a reference solution, and one
+button runs it against every test — hidden ones included — reporting per test what
+was expected and what the solution actually printed. That is the cheapest way to
+catch a wrong expected output or a limit too tight for the language, instead of
+finding out through a candidate's unexplained zero. Time and memory limits, a
+per-language time multiplier, and how output is compared — trailing whitespace
+ignored, exact, token by token, numeric within 1e-6, or a custom Python checker —
+are all the author's to set.
 
 **Candidates are never shown a score.** Submitting produces a receipt — what was
 answered, how long it took, what happens next — and an optional feedback form.
@@ -143,33 +163,124 @@ the session is for, and it is carried in the token.
 the API until the candidate has acknowledged the instructions, so the checkbox
 means something even if someone drives the API directly.
 
+**Exports count who did not sit it.** The candidates CSV starts from everyone
+registered, not from everyone who attempted, so a no-show is a row saying
+`Not attempted` with the score left blank rather than zero — "answered
+everything wrong" and "never turned up" are different facts about a person. The
+registration form's answers become columns beside the result, so a roll number
+sorts next to a score.
+
+**The suites refuse to run where real candidates are.** They create and then
+delete data by id watermark, which would take a registration made while they ran
+with it. Anyone registered on a live exam stops them dead.
+
+**An invigilator can give someone their exam back.** More time on an attempt
+that is running, or reopening one that expired or was closed by the violation
+policy — with the violation count cleared so it does not close again on the next
+blur, the answers already given kept, and both the reason and the act recorded on
+the attempt's timeline and in the audit log.
+
+**Connecting email is picking a provider.** Gmail, Microsoft 365, Zoho, Resend,
+Brevo, SendGrid, Mailgun, Amazon SES or your own server: choose one on the Email
+page and the host, port and encryption are filled in, with the two or three
+steps to get a password and a link to the page that makes one. Nothing about
+mail is in the environment or in the image, so a fork of this repository is set
+up by whoever runs it, in about a minute, without a deploy. The password is
+encrypted at rest and never sent back to the browser, a test send proves it
+works before an exam depends on it, registrations are emailed in the background
+so a slow mail server delays nobody, and every message is logged as sent, failed
+or skipped with the reason.
+
+**The author's preview is the candidate's payload — the same code, not the same
+intention.** The question builder does not draw its own picture of the question;
+it posts the body Save would post and renders what the server returns from the
+candidate's own serializer. Three fields had previously been authored, shown in
+the preview and never sent, most expensively a code snippet, which made "what
+does this print?" unanswerable for everyone who got it. A preview written twice
+is a promise nobody is keeping, so there is one of it.
+
+**A field's label is tied to the field.** It used to sit next to it looking like
+a label, which reads correctly and announces as nothing — a screen reader says
+"edit text, blank" for a field whose visible label is a paragraph a few pixels
+above it. Most fields carry a placeholder, which hid it everywhere except the two
+password boxes. The browser suite checks this now, along with keyboard order,
+focus visibility, phone layout and console errors.
+
+**Copying an exam copies the paper, not the sitting.** The settings, sections,
+blueprint and shortlist come across; the candidates, attempts, results and
+registration code do not, and the copy is a draft with registration closed. The
+window is not inherited either — a copy carrying last month's dates would be a
+paper that closed before anyone opened it.
+
+**A question everybody gets wrong is usually a broken question.** The
+performance page says how many got each question right and whether the
+candidates who did well on the paper did better on it than the ones who did
+badly. Below eight answers it reports the numbers and says they are not enough
+to judge; where everybody scored the same it says there is nothing to compare
+rather than showing a number that looks like a measurement.
+
+**Every request has an id, and the log lines are JSON.** The id travels with the
+request, goes into every line it produces — including the worker's — and comes
+back as `X-Request-ID`, so an error somebody reports can be searched for instead
+of described. The signed-in candidate is on the line too.
+
+**A submission is built once, not once per test case.** Grading ran a container
+per test, so Java paid for `javac` again on every one — four seconds a case, none
+of it the candidate's code. It builds once and runs every case in the same
+container now: five Java cases went from 11.7 seconds to 3.6. The cases are kept
+apart inside it — read-only build, a fresh working directory each time, and a
+runaway killed with its whole process group.
+
+**The schema is migrated, not patched.** Alembic runs at startup under an
+advisory lock. A database that predates migrations is brought level and stamped
+rather than rebuilt, `/health` says which revision it is on, and a test holds the
+models and the migrations to each other — the failure it catches is a model
+changed and the migration forgotten, which works on the machine where the table
+was created and nowhere else.
+
+**Rate limits are per account, not per address.** A hall of two hundred
+candidates is one public address; counting requests against it locks out the
+room rather than an attacker. Ten failed logins on one email in a minute is the
+limit that matters, and it stays on. The per-IP limits ship blank and can be
+switched on by anyone exposing this to the open internet.
+
 **Overrides are append-only.** Changing a score writes a new review row holding
 the previous score, the new score, the reviewer and the reason. The automatic
 score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-496 checks across seventeen suites, run against the live stack:
+999 checks across twenty-seven suites, run against the live stack:
 
 | Suite | Checks | Covers |
 |---|---|---|
-| `test_auth_rbac` | 19 | registration, login, RBAC, CSRF, privilege escalation, session revocation |
-| `test_exam_flow` | 65 | authoring validation, scheduling, attempts, navigation states, autosave, evaluation, withheld results, feedback |
+| `test_auth_rbac` | 40 | registration, login, RBAC, CSRF, privilege escalation, session revocation |
+| `test_exam_flow` | 78 | authoring validation, scheduling, attempts, everything the author sets reaching the candidate and nothing secret with it, navigation states, autosave, evaluation, withheld results, feedback |
+| `test_authoring` | 35 | answer patterns, penalties as a share, strict partial credit, codes allocated from the type and the first tag |
+| `test_authoring_settings` | 40 | numbers with a tolerance, spacing that matters, drafts kept off papers, programming limits, comparison modes and marking |
+| `test_blueprint` | 32 | rows, auto-fill, freshness, and the paper they produce |
 | `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
 | `test_languages` | 28 | all four runtimes run, grade and stay contained |
-| `test_language_choice` | 18 | one question answered in any language, and the restriction enforced server-side |
+| `test_language_choice` | 25 | one question answered in any language, the whole statement reaching the candidate, and the restriction enforced server-side |
 | `test_review_queue` | 25 | only free-text answers queue; bulk decisions and audit |
-| `test_practical` | 22 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
-| `test_admin_ops` | 45 | monitoring, review, manual override, audit trail, results, export |
+| `test_practical` | 24 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
+| `test_admin_ops` | 76 | monitoring, review, manual override, audit trail, results, and a candidates CSV that counts who did not sit it |
+| `test_forms` | 46 | registration forms, hostile uploads, the documents an interviewer reads, the spreadsheet export |
+| `test_exam_reuse` | 36 | copying an exam without copying the sitting, and the numbers that say a question is broken |
+| `test_migrations` | 17 | the schema is migrated, an old database is caught up rather than clobbered, and the models and migrations agree |
+| `test_grading_batch` | 15 | one build per submission, cases kept apart inside the shared container, a hang that costs only its own time |
+| `test_preview` | 29 | the author's preview and the candidate's payload are one thing: every type authored, served and compared |
+| `test_mail` | 46 | mail settings an admin owns, a password that never comes back, a failed send recorded, and a registration email that really arrives |
 | `test_registration` | 25 | codes, opening registration, the admin overview, hints |
 | `test_pooling` | 29 | drawing a random subset per candidate, and refusing to promise more than the exam holds |
 | `test_records` | 28 | question levels, deleting an exam or one candidate's record, and what that destroys |
-| `test_public_flow` | 41 | code-driven registration, issued credentials, acknowledgement, countdown |
-| `test_timer` | 10 | clock authority, window capping, auto-expiry |
-| `tests/ui/test_ui` | 40 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 27 | the guided question builder and the review queue |
+| `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
+| `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
+| `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
+| `tests/ui/test_admin_ui` | 102 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
-| `tests/ui/test_lockout` | 19 | the lockout overlay, de-duplication, flagging |
+| `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
+| `tests/ui/test_ux` | 21 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |
 
 ```bash
 ./tests/run_all.sh                    # everything, including the browser suites
@@ -200,6 +311,24 @@ question is not reachable behind the overlay, not merely that an overlay exists.
 
 Valkey rather than Redis on purpose: Redis 7.4+ ships under RSALv2/SSPLv1,
 neither of which is OSI-approved.
+
+## Scripts
+
+Everything here is idempotent enough to re-run, and none of it is needed to use
+the application — they exist so a bank, an exam or a record can be built the
+same way twice.
+
+| Script | What it does |
+|---|---|
+| `seed_syllabus.py` | 72 theory questions across eight modules: Linux, networking, Git, scripting, CI/CD, Docker, cloud, security |
+| `seed_hands_on.py` | Three programming questions, two Linux labs and the fresher registration form. `--verify` runs each reference solution against its own tests; `--update` edits what is already there instead of adding it again |
+| `seed_fresher_exam.py` | A 90-minute paper built from rows, so every candidate draws a different set. `--publish` makes it live with registration still closed |
+| `export_answer_key.py` | The whole bank as one Markdown answer key — correct options, accepted answers, hidden tests, reference solutions. Write it outside the repository |
+| `compensate_snippet_questions.py` | Awards full marks for questions whose snippet failed to reach candidates, to everyone who attempted them, through the audited review path. Reports only until `--apply` |
+| `seed_basic_exam.py` | A smaller 60-minute paper with a fixed question list, for trying the flow end to end |
+| `seed_demo.py` | A demonstration exam with candidates and attempts already in it |
+| `lockdown_network.sh` | The sandbox bridge's firewall rules. Run once per host, before any candidate connects |
+| `reset_data.sh` | Back to a clean slate. Refuses without `--yes` |
 
 ## Documents
 

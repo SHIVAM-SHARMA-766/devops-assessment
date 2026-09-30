@@ -114,6 +114,112 @@ It prints the exam code. Candidates register with it at `/register`.
 
 Open <http://localhost:3000>.
 
+## 5a. Seed a real bank
+
+`seed_basic_exam.py` is a demonstration. For an actual drive:
+
+```bash
+python3 scripts/seed_syllabus.py          # 72 theory questions, eight modules
+python3 scripts/seed_hands_on.py --verify # 3 programming, 2 labs, the fresher form
+python3 scripts/seed_fresher_exam.py --publish
+```
+
+The third prints the exam code. It goes live with **registration closed**, so
+nobody can enrol until you open it from the admin console or with
+`POST /admin/exams/{id}/registration?open=true`.
+
+Keep the answer key out of the repository:
+
+```bash
+python3 scripts/export_answer_key.py --out ~/answer-key.md
+```
+
+## 5b. Point it at your mail server (optional)
+
+Email is configured in the application, not in `.env`, so nothing here needs a
+rebuild and nothing about your mailbox is in the repository. Sign in as the admin
+and open **Email** in the sidebar (`/admin/settings/mail`):
+
+1. **Pick your provider** — Gmail, Microsoft 365, Zoho, Resend, Brevo, SendGrid,
+   Mailgun, Amazon SES, or *Other SMTP server* for your own. The address, port
+   and encryption are filled in for you, and the page lists the two or three
+   steps that provider needs with a link to where its password is made.
+2. **Paste the password.** For Gmail and Microsoft 365 this is an **app
+   password**, created after two-step verification is on — the account password
+   will not work. For SendGrid and Resend it is an API key, and the username is
+   filled in for you. It is encrypted before it is stored and is never sent back
+   to the browser.
+3. **Set the from address** to one the provider is allowed to send as. With
+   Gmail or Microsoft that is the mailbox you signed in with; there is a *Use
+   login* button next to the field.
+4. Set **Link to put in emails** to the address candidates will actually use
+   (`https://exam.company.com`). Left blank, the address the request arrived on
+   is used, which is wrong behind a proxy.
+5. Tick **Send email from this installation** at the top, then **Save and send a
+   test** — it goes to your own address. Saving proves nothing; a host that
+   resolves is not a mailbox that accepts.
+
+Two things that catch people out: a new Microsoft 365 tenant has SMTP AUTH
+disabled, which an administrator has to turn on for the mailbox, and a new Amazon
+SES account is in a sandbox that can only send to addresses you have verified.
+
+Registered candidates then get their candidate id, exam code, time and link by
+email. Everything sent is listed under *What has been sent* with its result, so
+"did they get it?" has an answer on exam morning. Leave email switched off and
+registration still works — each message is recorded as `skipped`, and the
+registration page shows the candidate their credentials on screen either way.
+
+## 5c. Changing the schema later
+
+The database is migrated by Alembic, and the application does it itself at
+startup — there is no separate step in a deploy, and several API workers
+starting at once is safe.
+
+Starting the stack against a database from before migrations existed is also
+safe: it is brought level and stamped, not rebuilt, and nothing in it is
+destroyed. Check afterwards with:
+
+```bash
+curl -s localhost:${API_PORT:-8001}/api/v1/health
+# {"status":"ok","schema":"0002_reconcile"}
+```
+
+To change a model, write the revision that goes with it:
+
+```bash
+docker compose exec api alembic revision --autogenerate -m "what changed"
+docker compose cp api:/srv/migrations/versions/<file>.py \
+    backend/migrations/versions/<file>.py     # keep it in the repository
+docker compose exec api alembic check         # nothing left undeclared
+```
+
+Read what autogenerate produced before keeping it. It is good at added columns
+and tables and blind to intent: a renamed column looks like one dropped and
+another added, which is data loss rather than a rename.
+
+`alembic check` is also what `tests/test_migrations.py` runs, so a model changed
+without a migration fails the suite rather than the next deployment.
+
+## 5d. Reading the logs
+
+Every log line is JSON on stdout, and every request has an id that comes back to
+the browser as `X-Request-ID`.
+
+```bash
+# Everything one request did, API and worker alike
+docker compose logs --no-log-prefix | grep '"request_id": "7e3d4c45667c41c8"'
+
+# Everything one candidate did
+docker compose logs --no-log-prefix api | grep '"actor": "CAND-C529BD'
+
+# The slowest requests of the run
+docker compose logs --no-log-prefix api \
+  | jq -c 'select(.duration_ms > 1000) | {ts, path, duration_ms, actor}'
+```
+
+When somebody reports an error, ask for the request id: the browser's network
+tab has it on the failed response, and it is the whole search.
+
 ## 6. Run the tests
 
 ```bash
@@ -128,6 +234,17 @@ before they reached anyone.
 The runner cleans up after itself: it notes the highest id before starting and
 removes anything above it at the end, so a test run leaves the database as it
 found it. `KEEP_TEST_DATA=1` keeps the fixtures when you want to look at them.
+
+**Never on the machine running a real exam.** Deleting by id watermark would take
+a candidate who registered while the suites ran with it, so they refuse to start
+when anyone is registered on a live exam:
+
+```
+REFUSING TO RUN: 34 candidate(s) are registered on a live exam on this host.
+```
+
+`ALLOW_ON_LIVE=1` overrides that, and should only ever be typed against a
+database you are willing to lose.
 
 ## 7. Running a real exam
 
@@ -249,17 +366,34 @@ candidates, so this is the way back to a clean slate before a real exam.
 
 ### Sizing
 
-Each lab container is capped at 256 MB and 0.5 CPU, each code run the same and
-only for a few seconds. For 200 candidates sitting practical questions at once,
-plan against the caps (200 × 256 MB ≈ 51 GB) rather than measured idle use, and
-measure on your own hardware before committing:
+Measured, on a four-core machine, rather than guessed:
+
+| | |
+|---|---|
+| The stack idle | ~170 MB (api 102, worker 22, db 31, cache 3, web 13) |
+| A lab container, candidate working in it | **~7 MB** — the 256 MB cap is a ceiling, not a reservation |
+| A lab from "start" to a usable shell | ~0.4 s, and they start one after another |
+| Grading one submission, three tests | Python 1.3 s · JavaScript 1.3 s · Bash 0.9 s · **Java 11.9 s** |
+| Read requests | ~180/s · autosave writes ~100/s |
+
+So 200 candidates sitting practical questions need about **2.5 GB**, not the 51 GB
+the caps suggest: 170 MB for the stack, 200 × 7 MB of labs, and one transient
+runner. Plan against the caps only if you expect people to try to fill them — a
+candidate cannot exceed theirs, since tmpfs writes are charged to the same
+cgroup and a container that reaches its limit is killed inside its own sandbox
+without touching the host.
+
+Java is the one number that hurts: it recompiles per test case, so a hidden test
+set of five costs about twenty seconds per submission. Two hundred Java
+submissions arriving at the deadline is roughly half an hour of grading on one
+worker, three minutes if they are all Python. Run more `worker` replicas if that
+matters — they coordinate through the job queue and need no other change.
+
+Measure it on your own hardware before committing:
 
 ```bash
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | head
 ```
-
-Run more `worker` replicas if code runs start queueing; they coordinate through
-the job queue and need no other changes.
 
 ## Troubleshooting
 

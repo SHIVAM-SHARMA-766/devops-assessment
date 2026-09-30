@@ -79,11 +79,16 @@ Merging hidden-test outcomes into it would leak them.
 `expires_at` is written once, server-side, when the attempt starts:
 
 ```
-expires_at = min(started_at + duration, exam.ends_at)
+expires_at = started_at + duration
+if exam.restrict_to_window: expires_at = min(expires_at, exam.ends_at)
 ```
 
-The `min` matters: an attempt begun ten minutes before the window closes gets ten
-minutes, not the full duration.
+`restrict_to_window` decides what a latecomer gets. On, which is the default, the
+closing time is a hard ceiling: an attempt begun ten minutes before the window
+closes gets ten minutes. Off, everyone gets the full duration even if that runs
+past the closing time — fairer to whoever arrives late, at the cost of not knowing
+when the last paper lands. It is set per exam in the wizard's basics, and the
+field is locked once the exam is live.
 
 Every write checks it. The browser ticks a local counter for smoothness and
 re-reads `/candidate/attempts/{id}/time` every fifteen seconds; the local clock
@@ -96,12 +101,29 @@ seconds, so an abandoned browser still produces a graded result.
 |---|---|
 | MCQ | selected option is the correct one |
 | MSQ | set equality, or `max(0, hits − misses) / |correct|` for partial credit |
-| Short | whitespace collapsed, case folded unless the question says otherwise |
+| Short | text, pattern or number; whitespace and case folded unless the question says otherwise |
 | Practical | constant-time compare against the recomputed per-candidate flag |
-| Programming | weighted fraction of passing test cases |
+| Programming | weighted fraction of passing test cases, or all-or-nothing |
 
 Everything runs server-side against data the candidate never receives: correct
 option ids, accepted answers, the flag, hidden test cases.
+
+A short answer is matched in one of three ways, per accepted answer. Text is
+compared after normalising, a pattern must `fullmatch` the whole answer, and a
+number is compared as a number within the author's tolerance — so 6, 6.0 and
+0,006 are one answer, and 12.9 is right when the author allowed ±0.5. What
+normalising does is also the author's: case and a trailing slash have been
+optional for a while, and now so is collapsing whitespace, because on a question
+about a config line's exact spacing the spacing is the answer.
+
+Programming output is compared the way the question needs: trailing whitespace
+ignored (the default), byte-exact, token by token, numerically within 1e-6, or by
+an author-written Python checker that receives the input, expected and actual
+paths and exits 0 for correct. The checker runs in the same locked-down sandbox
+as candidate code — an admin-authored script is not more trusted, it is only
+written earlier. Each language can carry a time multiplier, so the same problem
+stays solvable in Java without making the Python limit generous enough to pass a
+bad algorithm.
 
 Programming is the exception to synchronous grading. On submit the attempt is
 closed immediately and a grading job is queued per code answer; the worker runs
@@ -109,56 +131,6 @@ every test case, writes the outcome onto the answer, re-scores it and recomputes
 the attempt total. The candidate's result page polls `grading_pending`. Making
 someone wait for a dozen containers before their exam registers as submitted
 would be worse than a progress indicator.
-
-## 5. Isolation
-
-Candidates get a shell and an arbitrary-code runner. Every container is treated
-as hostile.
-
-| Control | Applied to |
-|---|---|
-| unprivileged uid, root locked | both |
-| `--cap-drop ALL` | code runner |
-| `--cap-drop ALL` + CHOWN/FOWNER/FSETID/SETUID/SETGID | lab, root only during flag planting |
-| `no-new-privileges` | both |
-| read-only rootfs, small tmpfs for writable paths | both |
-| memory, CPU and PID limits | both |
-| `network_disabled` | code runner |
-| internal network + firewall | lab |
-| hard timeout, then SIGKILL | code runner |
-
-The lab's build script is `0700 root` — it describes exactly where the flag is
-planted, and a candidate who can read it has been handed the answer. That was
-found by a test grepping for the target string and hitting the setup script first.
-
-**Network.** Docker's `internal: true` stops sandboxes leaving the host but not
-reaching each other or the API, which shares the bridge. `lockdown_network.sh`
-adds `DOCKER-USER` rules so the API's fixed address may initiate, replies flow
-back, and everything else from the bridge is dropped.
-
-**Terminals.** A lab publishes no host port. The only route in is
-`/api/v1/terminal/{session_id}`, which verifies the session belongs to the
-requester's attempt and that the attempt is still running before proxying to
-ttyd. Both checks have tests that assert an anonymous and a wrong-candidate
-connection are refused.
-
-## 6. Security
-
-Argon2 password hashing. Sessions are JWTs in an httpOnly cookie, with a
-double-submit CSRF token in a readable one; a cookie alone can never perform a
-write. Logout adds the token's session id to a Valkey denylist, because deleting
-a cookie does not invalidate a token that was copied.
-
-Authorization is a dependency on the route, not a frontend guard. The UI hides
-what a role cannot use as a convenience; every admin test asserts a candidate
-gets 403 from the API directly.
-
-Rate limits are per account for login — brute force targets an account — with a
-deliberately loose per-IP cap, because two hundred candidates in one room share a
-NAT address and locking that out mid-exam would be an outage of our own making.
-
-Audit entries are written for logins, failed logins, question and exam changes,
-candidate management, submissions and every score override.
 
 ## 4a. Language runtimes
 
@@ -186,14 +158,40 @@ Drafts are held per language in the answer payload, so switching languages does
 not discard work. `code` mirrors the active draft, which is what grading reads.
 
 Memory is per language because the numbers genuinely differ — a JVM will not
-start in the 256 MB that is ample for a Python script. Compiled languages also
-get an `extra_seconds` allowance added to the question's time limit, so a
-candidate is not charged for `javac` starting up.
+start in the 256 MB that is ample for a Python script.
 
 Java compiles inside the sandbox, which is why its image carries a JDK and why
 `/code` is a writable tmpfs: `javac` writes class files beside the source. The
 rest of the filesystem stays read-only, the container still has no network, and
 the containment suite runs a socket-opening probe in every runtime, not just one.
+
+**A submission is built once, not once per test case.** Grading used to start a
+container per case, which meant Java ran `javac` again on every one: about four
+seconds a case, none of it the candidate's code, and half an hour across a drive
+of two hundred. `sandbox.run_batch` now builds once and runs every case in the
+same container — five Java cases went from 11.7s to 3.6s on the development
+machine. Nothing about the isolation changes: it is the same hardened,
+networkless, capability-less container, and the code inside it belongs to one
+candidate either way.
+
+What did have to be thought about is the cases sharing a container:
+
+* `/code` is made read-only once the build is done, so one case cannot rewrite
+  the source or the class files the next one runs;
+* each case gets an empty working directory of its own, removed afterwards;
+* the inputs arrive as environment variables which are copied into shell
+  variables and unset before any candidate code runs, so they are not in the
+  environment of the process being graded;
+* `timeout` signals the whole process group, so nothing outlives the case that
+  started it — which is why the two Alpine images now carry GNU coreutils;
+* the harness tags each case's result with a value the candidate cannot guess
+  and base64s the payload, so nothing a submission prints can be mistaken for
+  the harness talking, and an `exact` comparison still turns on the exact bytes.
+
+The time limit follows from that split: building gets its own allowance
+(`compile_seconds`), and a case gets the question's limit plus `startup_seconds`
+for the runtime to come up. A Java case is no longer given twenty seconds it does
+not need in order to cover a `javac` that has already run.
 
 ## 4b. What gets queued for review
 
@@ -210,6 +208,72 @@ answers to the same question in one pass is both faster and more consistent than
 re-deciding the same wording twenty times. `bulk-review` applies one decision to
 a selection and writes a separate `ManualReview` row per answer, so the audit
 trail stays per answer even when the decision was made once.
+
+## 4c. Checking a question before anyone sits it
+
+A programming question carries a reference solution, and `POST
+/admin/questions/{id}/verify` queues it as an ordinary execution job — kind
+`VERIFY`, no attempt attached — that runs it against every test, hidden ones
+included, and returns each test's result with the expected and actual output.
+
+This is the cheapest way to catch the three mistakes that otherwise surface as a
+candidate's unexplained zero: an expected output that is wrong, a limit too tight
+for the language the question will be answered in, and a test with no input. The
+author sees hidden tests in full here, which is the one place that happens — they
+wrote them.
+
+A question can also be saved as a draft. Drafts are excluded from every picker:
+`blueprint.matches` skips them, and adding one to an exam is refused by name. It
+is the difference between "not finished" and "on someone's paper tomorrow".
+
+## 4d. What the candidate is served
+
+`services/candidate_view.question_payload` decides what a question looks like
+from the other side, and it is the narrowest part of the whole application: a
+field that is authored and stored is still invisible to the candidate unless it
+is named here.
+
+That has been got wrong three times. The programming statement's input and output
+formats were authored and never sent, so candidates inferred the format from the
+samples. The code snippet — the config file or command output a question is
+*about* — was never sent, so "what does this print?" arrived with nothing to
+read. A short answer's maximum length was enforced by the grader and never
+mentioned, so a correct answer past the limit scored zero in silence.
+
+Two rules come out of that:
+
+* everything the author sets that the candidate needs is in the payload —
+  body, snippet, marks, negative marks, tags, level, the statement's parts, the
+  answer length limit, the languages with their starters, the sample tests;
+* everything that decides the mark stays on the server — correct option ids,
+  accepted answers, hidden tests, the explanation, and the hint text, which is
+  fetched only when asked for and recorded when it is.
+
+`test_exam_flow` asserts both directions on one question that sets every
+candidate-visible field, because the cheapest place to catch the fourth instance
+of this is a test rather than a candidate.
+
+There is a deeper reason all three happened, and it is fixed rather than tested
+around. The admin console drew its own preview from the authoring form, so there
+were two answers to "what does the candidate see" and nothing keeping them
+honest: the preview showed the snippet, the exam did not send it, and the author
+had no way to tell. They are now one function. `POST /admin/questions/preview`
+builds an unsaved `Question` from the same body the Save button posts, runs this
+serializer over it and returns the result, and the console renders what comes
+back; `GET /admin/questions/{id}/candidate-view` does the same for a question
+already in the bank. The browser normalises the form into a request body in one
+shared place too (`admin/questionBody.ts`), because "the form" and "what is
+saved" were a second pair of things that could disagree.
+
+So a field missing from the payload is now missing from the preview, in front of
+the author, while they are writing the question. `test_preview` holds the two to
+each other directly: it authors a question of every type, serves them to a real
+candidate, and asserts the console's view and the attempt's payload are the same
+object apart from where the question sits in that candidate's paper.
+
+The preview response keeps the answer key in a separate `author` block — correct
+option ids, accepted answers, hidden tests — so that what is the candidate's and
+what is not stays visible at a glance and cannot be merged by accident.
 
 ## 5. Question pools
 
@@ -258,6 +322,75 @@ The candidate's only channel back is a rating and comment on the attempt, shown
 to whoever reviews the submission. It exists because a candidate who sees no
 score has no other way to tell you a question was broken.
 
+## 5d. Rescuing a candidate
+
+An exam is run by a person in a room, and rooms have laptops that die, wifi that
+drops and browsers that will not go full screen. For a long time the only admin
+actions on an attempt were reading it, overriding a score and exporting it — so
+an invigilator could watch somebody lose their paper and do nothing.
+
+Two overrides fix that, both audited and both written onto the attempt's own
+event timeline, where whoever reads it afterwards sees them beside whatever went
+wrong:
+
+* `POST /admin/attempts/{id}/extend?minutes=N` adds time to an attempt that is
+  still running. Added to what is left, not instead of it, because that is what
+  somebody standing over a candidate's shoulder means by "five more minutes".
+* `POST /admin/attempts/{id}/reinstate?minutes=N` reopens one that closed —
+  expired, submitted by mistake, or terminated by a violation policy that turned
+  out to be wrong — and gives it a fresh clock.
+
+Reinstating **clears the violation count**. Without that, an attempt closed by
+reaching the auto-submit threshold is already at the threshold, so the
+candidate's first blur would close it again before they had answered anything,
+and reinstating would be theatre. `flagged` is deliberately left alone: it is a
+note to whoever reviews the paper, not a punishment being served. Scores are not
+cleared either — they are recomputed on the next submit, and if the candidate
+submits nothing new, what they had stands.
+
+## 5c. Exports
+
+Three of them, for three different questions.
+
+`results.csv` answers "who sat this, and how did they do". It starts from
+**registered candidates**, not from attempts, so the people who never turned up
+are rows too — `Not attempted`, with the score columns left *blank* rather than
+zero, because a zero says "answered everything wrong" and that is a different
+fact about a person. `In progress` is treated the same way: the score is not
+final, so it is not printed. The registration form's questions become columns,
+taken from the form's own definition rather than from what any candidate
+answered, so the header does not change shape between exports.
+
+`export.xlsx` is the same record as a workbook, with a sheet per thing you would
+sort by. `export` (JSON) is the whole thing — every answer, every override with
+its reason, every integrity event — because deleting an exam is permanent and
+there has to be something to take away first.
+
+## 6. Security
+
+Argon2 password hashing. Sessions are JWTs in an httpOnly cookie, with a
+double-submit CSRF token in a readable one; a cookie alone can never perform a
+write. Logout adds the token's session id to a Valkey denylist, because deleting
+a cookie does not invalidate a token that was copied.
+
+Authorization is a dependency on the route, not a frontend guard. The UI hides
+what a role cannot use as a convenience; every admin test asserts a candidate
+gets 403 from the API directly.
+
+Rate limits are **per account, not per address**. Brute force targets an account,
+so ten failed logins on one email in a minute is where the limit belongs. The
+per-IP limits ship switched off (`RATE_LIMIT_LOGIN_IP` and
+`RATE_LIMIT_REGISTER_IP` blank): two hundred candidates in one hall share a NAT
+address, and a limit counting that address cannot tell a room from an attacker —
+it would lock out the room, mid-exam, as an outage of our own making. They are
+settings rather than deleted code: an installation exposed to the open internet
+can set them, and a blank, `0`, `off` or `none` spec means no limit at all.
+Code execution stays limited per candidate, which is the resource that actually
+needs protecting.
+
+Audit entries are written for logins, failed logins, question and exam changes,
+candidate management, submissions and every score override.
+
 ## 6a. Registration and first sign-in
 
 Registration is unauthenticated by design: a candidate should not need an account
@@ -301,7 +434,7 @@ clock. The page ticks locally for smoothness and re-reads every twenty seconds,
 the same pattern as the exam timer and for the same reason: the client's clock is
 not evidence.
 
-## 6c. Registration
+## 6c. Registration codes
 
 An exam carries `registration_open` and an optional `registration_code`. Opening
 it is refused when the exam has no questions, because a candidate would enrol
@@ -312,9 +445,16 @@ the ones the candidate already joined, and reports whether a code is needed —
 never the code itself. Enrolment compares the code in constant time, is rate
 limited per candidate, and records both successes and rejections in the audit log.
 
+A phone number is required, because an email address bounces silently and a
+number is how a panel reaches a fresher on interview day. It is accepted in
+whatever shape people type — `+91 98765 43210`, `098765-43210`, `9876543210` —
+and stored as one: separators dropped, the country prefix kept when it was given.
+Anything that is not 8 to 15 digits is refused on the server as well as in the
+form.
+
 Closing registration stops new enrolments but never removes existing ones.
 
-## 6b. Tags rather than modules
+## 6d. Tags rather than modules
 
 Questions carry free-form tags. A fixed module list is a guess about a taxonomy
 made before the bank exists, and it is always wrong by the second exam; it also
@@ -325,11 +465,23 @@ every tag with a count so the editor can suggest what already exists. That
 suggestion is the part that matters: without it, free-form tagging produces
 near-duplicates that never match each other in a filter.
 
+The type and the first tag name the question. A blank code on save becomes
+`MCQ-LNX-0004`, `PRG-DSA-0012`, `SHT-NET-0003` — the type from
+`core/codes.py:TYPE_PREFIXES`, the subject from `TAG_PREFIXES`, falling back to
+the tag's own first four letters so a new subject needs no code change, and the
+number from the highest code already using that pair. Type leads because that is
+how the bank is read: an admin looking for another multiple choice question scans
+a column of MCQ codes. The maps are served at `/admin/questions/code-prefixes`
+rather than copied into the frontend, because two copies drift on the first tag
+anyone adds. A typed code always wins, and a blank code on an *edit* keeps the
+code the question already had: a rename must not change something already written
+on a shortlist.
+
 The candidate result breakdown groups by question type rather than by tag,
 because a question carries several tags and a tag breakdown would count the same
 marks more than once — the parts would not sum to the whole.
 
-## 6c. Question content
+## 6e. Question content
 
 Question bodies are Markdown, rendered by a small purpose-written renderer
 (`components/Markdown.tsx`) that escapes all input first and then supports only
@@ -345,7 +497,123 @@ Hints are held back from the paper payload and fetched only when asked for, so
 they are not sitting in the page source from the moment the exam loads. Each
 request writes a `HINT_VIEWED` event against the attempt.
 
-## 7. Anti-cheat, honestly
+## 6f. Email, configured by an admin
+
+There is no SMTP host in the environment and no provider baked in. The server,
+port, encryption, credentials and addresses are a single row in `mail_settings`
+that an administrator edits at **Settings → Email**, because the people running a
+hiring drive change providers, rotate an app password and move from a test
+mailbox to the company's own — none of which should need a deploy or somebody
+with shell access to the box.
+
+**Providers are presets, not typing.** `services/mail_providers.py` holds Gmail,
+Microsoft 365, Zoho, Resend, Brevo, SendGrid, Mailgun, Amazon SES and a plain
+custom server, each with its host, port, encryption, what its username actually
+is and the two or three steps to get a password. Picking one is the whole setup;
+the server applies the preset on save, so a browser cannot end up on Gmail's
+address with SSL on port 587 — which fails as a twenty-second timeout with
+nothing in it to read. Only the providers whose address genuinely varies — SES by
+region, Zoho by data centre, your own server — take a host from the form at all,
+and SendGrid's username is filled in as the literal word `apikey`, which is the
+commonest reason a correct API key is rejected.
+
+These are presets rather than "Sign in with Google" on purpose. OAuth would need
+every installation to register its own client, get it verified for a restricted
+scope and keep a client secret — impossible to ship in a public repository, since
+the secret cannot be in it, and a week of paperwork before anyone sends one
+email. An app password is one page, is what every provider here documents for
+SMTP, and works the same for a self-hoster with their own server.
+
+A stored password belongs to the provider it was made for, so changing provider
+without giving a new one clears it rather than carrying a Gmail app password to
+Amazon SES, where it would fail as an authentication error nobody can explain.
+That rule lives on the server; the browser sends what the admin asked for and
+nothing more.
+
+- **The password is encrypted at rest** with Fernet, keyed from `SECRET_KEY`, and
+  is never returned by the API. `GET /admin/settings/mail` reports `password_set`
+  and nothing more; saving with the field blank keeps the stored one, and
+  removing it is a separate, deliberate flag. A key change makes the stored
+  password unreadable rather than wrong — it is logged and treated as unset.
+- **Sending never blocks a candidate.** The registration email goes out in a
+  FastAPI background task after the response, on its own session. A mail server
+  that is down or slow delays nobody's registration.
+- **Every attempt is recorded**, sent, failed or skipped, in `email_log` with the
+  reason. "Did the candidate get their exam code?" is asked on the morning of an
+  exam and deserves an answer that is not a guess. With email switched off,
+  messages are logged as `skipped` rather than silently dropped.
+- **The link in the email comes from a setting**, not from the request's host
+  header, which is wrong behind a proxy and forgeable in principle.
+- **Nothing is sent until it is proven.** Saving tests nothing; `POST
+  /admin/settings/mail/test` sends a real message and records the outcome, so an
+  admin sees a failure on a quiet Tuesday rather than on exam morning.
+- The email carries the candidate id, exam code, time, duration and link — never
+  the password, which the candidate chose and which nobody can recover.
+
+## 7. Isolation
+
+Candidates get a shell and an arbitrary-code runner. Every container is treated
+as hostile.
+
+| Control | Applied to |
+|---|---|
+| unprivileged uid, root locked | both |
+| `--cap-drop ALL` | code runner |
+| `--cap-drop ALL` + CHOWN/FOWNER/FSETID/SETUID/SETGID | lab, root only during flag planting |
+| `no-new-privileges` | both |
+| read-only rootfs, small tmpfs for writable paths | both |
+| memory, CPU and PID limits | both |
+| `network_disabled` | code runner |
+| internal network + firewall | lab |
+| hard timeout, then SIGKILL | code runner |
+
+The lab's build script is `0700 root` — it describes exactly where the flag is
+planted, and a candidate who can read it has been handed the answer. That was
+found by a test grepping for the target string and hitting the setup script first.
+
+**Network.** Docker's `internal: true` stops sandboxes leaving the host but not
+reaching each other or the API, which shares the bridge. `lockdown_network.sh`
+adds `DOCKER-USER` rules so the API's fixed address may initiate, replies flow
+back, and everything else from the bridge is dropped.
+
+**Terminals.** A lab publishes no host port. The only route in is
+`/api/v1/terminal/{session_id}`, which verifies the session belongs to the
+requester's attempt and that the attempt is still running before proxying to
+ttyd. Both checks have tests that assert an anonymous and a wrong-candidate
+connection are refused.
+
+## 7a. What a lab is made of
+
+A practical question points at a `QuestionEnvironment`: an image, its limits, and
+a **setup script**. The script is the question — it plants the task and the flag —
+and it lives in the database rather than in the image, so writing a new lab does
+not mean building and shipping a new image.
+
+It reaches the container as base64 in `LAB_SETUP_B64`, because the root
+filesystem is read-only and a bind mount would resolve on the worker's host
+rather than inside the sandbox. The entrypoint writes it to `/run`, runs it as
+root, deletes it, and unsets both it and `EXAM_FLAG` before dropping to the
+candidate's shell: the script contains the answer, so the candidate must never be
+able to read it back.
+
+Two constraints shape every setup script, and both are easy to trip over:
+
+* **Root is not omnipotent here.** The container drops all capabilities except
+  the few the entrypoint needs, and `CAP_DAC_OVERRIDE` is not among them — so
+  root can only write where the permissions already allow. Create everything
+  while root still owns it, set the modes, and hand ownership over last. The
+  candidate's home is a tmpfs owned by them, so anything that belongs there is
+  written with `runuser -u candidate`.
+* **`/etc` is read-only.** A script cannot create a user. The `ops` account the
+  SSH lab logs into is baked into the image for that reason; only its home,
+  which lives on a tmpfs, is built at setup time.
+
+The SSH lab also runs `sshd` as `ops` rather than as root, on port 2222. A root
+`sshd` performs a privilege-separation `chroot`, which needs `CAP_SYS_CHROOT`;
+the container does not have it, and a user-mode `sshd` skips privsep entirely
+while still accepting logins for the user running it.
+
+## 8. Anti-cheat, honestly
 
 Fullscreen exits, tab switches and focus loss are recorded, counted, and drive a
 configurable warn / flag / auto-submit policy.
@@ -361,19 +629,268 @@ are de-duplicated inside an 800ms window, short enough that two genuine
 departures a second apart still count separately. Without it, a three-strike
 policy would flag an honest candidate on their second slip.
 
+Keyboard shortcuts are off. Every Ctrl / Cmd / Alt combination and every function
+key is swallowed in the capture phase, and so is the context menu. The exception
+is editing inside an answer field, where select-all, copy, cut, paste, undo and
+redo still work: taking those away breaks answering rather than cheating, and
+what a candidate pastes is a different question from what they can press.
+
+Losing focus is not the same as leaving. Devtools, a print dialog, a password
+manager and an OS notification all blur the window while the exam is still on
+screen, and counting that flagged people for pressing Ctrl+Shift+C. So a blur is
+held for 2.5 seconds and only reported if focus has not come back and the page
+never hid. A blur within 1.5 seconds of a blocked shortcut is recorded as
+`SHORTCUT_BLOCKED`, which the invigilator sees but which does not count towards
+the policy. Genuinely leaving still counts: hiding the page fires
+`visibilitychange`, which no grace period touches.
+
+Full screen is a state to be in, not an event to have missed. It used to be
+checked only when `fullscreenchange` fired, so a request the browser refused —
+or one dropped during the navigation from the instructions page into the exam,
+which is what Firefox does — produced no event, and the candidate read the whole
+paper in a window with nothing said. The state is now read every second: leaving
+counts once, on the transition, but *being* outside full screen always covers the
+paper. A page that loads outside it has not left anything, so nobody is charged a
+violation for a browser that would not cooperate; they are simply shown a curtain
+and a button that asks again from a real click, which is the one moment a browser
+grants it.
+
+A page cannot stop a browser opening its own developer tools — a menu item works
+whatever the page does about the shortcut. What it can do is refuse to be useful
+while they are open, which is what they would be opened for, so the exam is
+covered by a full-screen curtain until they close. Two signals find them: docked
+tools take space the page can measure (`outerWidth − innerWidth > 220`, or 300
+vertically), and a separate tools window does not, but it does stop on a
+`debugger` statement — a statement that takes more than 120ms to step over was
+stepped over by somebody. It is checked once a second, recorded as
+`DEVTOOLS_OPEN`, and not counted as a violation: the exam is already blocked, and
+punishing a keystroke on top of that is what the grace period above exists to
+avoid.
+
 A browser cannot prevent alt-tab, a second device or a person in the room. These
 are signals for whoever reviews the results, not a security boundary, and the
 admin UI presents them that way. The controls that actually resist cheating are
 elsewhere: per-candidate flags make practical answers unshareable, options and
 question order differ per candidate, and hidden test cases are never revealed.
 
-## 8. What is not built
+## 9. Running it
+
+### The worker's three loops
+
+The worker runs three things at once, and they are separate for reasons that only
+appear under load:
+
+* the **default lane** drains execution jobs — running and grading code;
+* the **sandbox lane** starts lab containers. One queue meant a terminal could
+  sit on "connecting" behind somebody's Java compile;
+* the **sweeper** expires overdue attempts and reaps finished sandboxes, every
+  ten seconds.
+
+The sweep used to run between jobs on the main loop, which is fine until the
+queue is busy — and the queue is busiest at the moment an exam ends and two
+hundred people submit at once, which is also the moment attempts run out of time.
+Nothing is *lost* when a sweep is late, because an attempt past its time is
+closed by the API on the candidate's next request; what is lost is punctuality,
+and an invigilator's screen showing people as still sitting an exam that ended.
+
+### Concurrency on one candidate's row
+
+Autosave is not one request at a time: a debounce can fire while the candidate is
+clicking Next, and a slow save overlaps the one behind it. Creating the answer
+row with a select followed by an insert meant both requests found nothing, both
+inserted, and the second lost the unique constraint — a 500 on a save the
+candidate had been told had happened. The row is claimed with
+`INSERT … ON CONFLICT DO NOTHING` and then updated, so whichever request wins,
+the last write is the answer.
+
+### What the browser downloads
+
+The bundle is split so that a paper of multiple-choice questions does not pay for
+the two heavy libraries: CodeMirror arrives with the first coding question, xterm
+with the first lab. nginx compresses, and the content-hashed assets are cached
+for a year while `index.html` never is. Together that took the first load from
+1.27 MB uncompressed to about 125 KB — which is the difference between a hall of
+candidates opening the exam and a hall of candidates reloading it.
+
+### One theme
+
+There is no dark mode. It followed the operating system, which meant two people
+sitting side by side saw different-looking papers and every screenshot sent to
+support showed a different application. An assessment is read once, in a hall,
+under someone else's lighting.
+
+### What a person can actually use
+
+The browser suites drive real Chromium through Selenium — real clicks, real
+layout, real screenshots. Three of them check that features work; `tests/ui/
+test_ux.py` checks the things that decide whether anybody can use them, because
+those fail silently and the other suites would never notice.
+
+It covers completing a form from the keyboard alone, where focus lands and
+whether it is visible when it gets there, what a screen reader would be told
+about each field, the layout at phone and tablet widths with no horizontal
+scroll and no text under 12px, whether an error says something in words rather
+than a status code and leaves what was typed in place to be fixed, and whether
+the console stays quiet while moving around.
+
+It matters more here than in most applications. A candidate sitting an exam
+cannot open a second tab to look something up, cannot ask the invigilator to read
+the screen for them, and cannot come back tomorrow. Whatever the page does badly,
+it does to somebody once, under time pressure.
+
+The first thing it found was a labelling bug across the whole application: the
+label sat next to its input rather than being tied to it, which reads correctly
+and announces as nothing. Placeholders hid it everywhere except the two password
+boxes on the registration form. `Field` generates an id now and ties the label,
+the hint and the error to the control.
+
+A note on writing these: scoping every check to `main` made the public pages pass
+by finding nothing at all, because they had no such landmark. A check that can
+pass vacuously is worse than no check, so each one is written to fail when its
+subject is missing.
+
+### The test suites and real data
+
+The suites create exams, questions and candidates, and delete everything above an
+id watermark afterwards. That is safe for rows that existed before a suite
+started and lethal for a real candidate who registers while one is running.
+
+So `run_all.sh`, `runner.run` and the sweep all ask the database first and refuse
+to run when any candidate is registered on a **live** exam. `ALLOW_ON_LIVE=1`
+overrides it, which is a sentence someone has to type deliberately.
+
+### Firewalling the sandbox bridge
+
+`scripts/lockdown_network.sh` puts three rules in `DOCKER-USER`: the API may open
+connections to a sandbox, replies flow back, and a sandbox may open nothing at
+all. Those rules only bite if bridged packets reach iptables, which needs
+`br_netfilter` loaded with `bridge-nf-call-iptables=1` — without it, two
+containers on the same bridge talk at layer 2 and the rules are applied, printed,
+and silently useless. A lab could then reach the API. Development machines
+usually have the module loaded already by something else, which is exactly why
+the script asserts it, persists it, and exits non-zero if it cannot.
+
+### The schema
+
+Alembic, run by the application at startup under an advisory lock, because
+several uvicorn workers start at once and would otherwise race.
+
+It used to be a list of `ALTER TABLE ... IF NOT EXISTS` replayed on every boot,
+which said in its own comment that it was a stopgap. The list could add a column
+and nothing else: no renames, no type changes, no backfills, no way back, and no
+record of what any given database had had done to it. Three things followed from
+that, and all three were real on the deployed database rather than theoretical:
+
+* `exam_questions.row_id` was added as a bare integer, so deleting a blueprint
+  row left exam questions pointing at nothing — the model has always declared
+  the foreign key with `ON DELETE CASCADE`;
+* `exams.form_id` the same, so deleting a registration form left exams referring
+  to one that was gone;
+* the gin index on `questions.tags` existed only where the list had run, so a
+  new installation filtered the bank by reading every question in it.
+
+None of those were visible until the models and the database were finally
+compared. `versions/0002_reconcile` fixes them and converges the two shapes the
+same column had ended up with on different installations.
+
+Three states are handled at startup (`app/migrate.py`):
+
+| The database | What happens |
+| --- | --- |
+| Empty | `upgrade head` builds it from the migrations alone |
+| Already migrated | `upgrade head` applies what is new, otherwise nothing |
+| Older than migrations | the old patch list runs once to bring it level, it is stamped at the baseline, then upgraded |
+
+The patch list is kept for that third case alone and nothing is added to it —
+new schema work is a revision. `/health` reports the revision the database is on,
+so "did the deploy actually migrate?" is answered without reading logs on the
+box, and `test_migrations` holds the models and the migrations to each other:
+the failure it exists to catch is a model changed and the migration forgotten,
+which works on the machine where the table was first created and nowhere else.
+
+### Finding out what happened
+
+Every request gets an id. It travels with the request through a context
+variable, goes into every log line the request produces, and comes back as
+`X-Request-ID` — so an error somebody reports can be quoted into a search
+instead of described. An id supplied by a proxy is kept, filtered to a safe
+alphabet first, because it ends up in log lines and an unchecked header is a way
+to write newlines into them.
+
+The signed-in user travels with it too, set where the session is resolved, so a
+line says `CAND-C529BD#412` rather than only a path. The worker tags its own
+lines with the job, which is how "what happened to this candidate at 10:42"
+stops being a reconstruction across two logs.
+
+Output is one JSON object per line on stdout, which is what a container log is
+for: worse to read by eye than a sentence, far better to search, and ready for
+anything that collects logs without a parser written for this application.
+uvicorn's own access log is turned off rather than reformatted, because the
+middleware emits a richer line for the same request and two lines per request is
+how a log stops being read.
+
+### Headers the browser enforces
+
+A Content-Security-Policy on the page, and a much stricter one on the API — a
+JSON response should never be loading anything, so it says `default-src 'none'`.
+
+Writing it found that the page had been served with **no security headers at
+all**. nginx's `add_header` in a `location` replaces every `add_header`
+inherited from the server block rather than adding to it; the page's location
+set `Cache-Control`, and silently lost the lot. They live in an include file now
+that every location pulls in, which is the only arrangement that cannot quietly
+stop applying, and `test_auth_rbac` asserts the page carries them.
+
+Two allowances in the policy are real. `'unsafe-inline'` for styles is there
+because React writes a style attribute for every measured width — a progress
+bar, a split pane, a zoom level; it does not permit inline scripts, which is the
+part that matters. Google Fonts is an external origin: text renders in a system
+font until it arrives, so an exam hall with no route to it degrades rather than
+breaks.
+
+### Copying an exam
+
+`POST /admin/exams/{id}/duplicate` copies the paper and refuses to copy the
+sitting. The settings, sections, blueprint rows and shortlist come across, with
+the copies of the rows and sections pointing at each other rather than at the
+original's. The candidates, attempts, results and registration code do not, the
+window is not inherited — a copy carrying last month's dates would be a paper
+that closed before anyone opened it — and the copy is a draft with registration
+closed, because a copy that arrived live with a code people already had would be
+worse than no copy.
+
+`PAPER_SETTINGS` lists what comes across rather than copying the row wholesale,
+so a field added later is a deliberate decision about which side of that line it
+falls on.
+
+### Which questions are broken
+
+A question everybody gets wrong is usually a broken question rather than a hard
+one — a wrong expected answer, a second option that is also correct, an
+ambiguity nobody saw until two hundred people read it at once. Nobody finds out
+unless something says so, and the person who pays is the candidate who lost the
+mark.
+
+`GET /admin/analytics/questions` answers it with two numbers. How many got it
+right, which is suspicious but not proof because some questions are meant to be
+hard. And whether the candidates who did well on the paper did better on this
+question than the ones who did badly — a crude point-biserial: rank by total
+score, take the top and bottom third, compare success rates. Crude is the point;
+it has to be explainable to whoever is about to delete a question on the
+strength of it.
+
+Two things it refuses to say. Below eight answers it reports the numbers and
+says they are not enough to judge. And when everybody scored the same overall
+there is no strong and weak, only an alphabetical accident, so the separation is
+reported as absent rather than as a measurement — as it is for a question almost
+everyone gets right, which cannot separate anybody from anybody and is not at
+fault for that.
+
+## 10. What is not built
 
 - WebSocket live monitoring — five-second polling is enough for an invigilator and
   has fewer ways to fail mid-exam
-- Alembic migrations — the schema is created from the models at startup under an
-  advisory lock. This is the first thing to add before a second deployment.
-- Languages beyond Python and Bash — the runtime table in `worker.py` takes one
-  entry per language
+- Languages beyond the four — the runtime table in `core/languages.py` takes one
+  entry per language, plus a Dockerfile
 - gVisor or Firecracker — the container controls above are the current boundary;
   a stronger runtime is a drop-in change in `sandbox.py` if the threat model grows
