@@ -8,10 +8,22 @@ fail=0
 # marking each one, note the highest id that exists now and delete anything
 # above it afterwards — precise, and it cannot touch data that was already here.
 psql() { docker compose exec -T db psql -U assessment -d assessment -tAc "$1"; }
+# Never on a machine where real candidates are registered for a live exam: the
+# cleanup below deletes by id, and a registration made while the suites run
+# would go with it.
+LIVE=$(psql "SELECT count(*) FROM exam_candidates ec JOIN exams e ON e.id = ec.exam_id
+             WHERE e.status = 'LIVE'")
+if [ "${LIVE:-0}" != "0" ] && [ "${ALLOW_ON_LIVE:-0}" != "1" ]; then
+    echo "REFUSING TO RUN: $LIVE candidate(s) are registered on a live exam on this host."
+    echo "Run the suites elsewhere, or set ALLOW_ON_LIVE=1 if this database is disposable."
+    exit 1
+fi
+
 BEFORE_EXAM=$(psql "SELECT COALESCE(MAX(id),0) FROM exams")
 BEFORE_QUESTION=$(psql "SELECT COALESCE(MAX(id),0) FROM questions")
 BEFORE_USER=$(psql "SELECT COALESCE(MAX(id),0) FROM users")
 BEFORE_ENV=$(psql "SELECT COALESCE(MAX(id),0) FROM question_environments")
+BEFORE_MAIL=$(psql "SELECT COALESCE(MAX(id),0) FROM email_log")
 
 cleanup() {
     if [ "${KEEP_TEST_DATA:-0}" = "1" ]; then
@@ -30,6 +42,7 @@ DELETE FROM exams WHERE id > ${BEFORE_EXAM};
 DELETE FROM questions WHERE id > ${BEFORE_QUESTION};
 DELETE FROM question_environments WHERE id > ${BEFORE_ENV};
 DELETE FROM users WHERE id > ${BEFORE_USER} AND role <> 'ADMIN';
+DELETE FROM email_log WHERE id > ${BEFORE_MAIL};
 DELETE FROM audit_logs WHERE id > 0 AND actor_id IS NULL;
 COMMIT;
 SQL
@@ -48,6 +61,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
     python3 tests/ui/test_public_ui.py || fail=1
     python3 tests/ui/test_admin_ui.py || fail=1
     python3 tests/ui/test_lockout.py || fail=1
+    python3 tests/ui/test_ux.py || fail=1
 fi
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL SUITES PASS"; else echo "SOME SUITES FAILED"; fi

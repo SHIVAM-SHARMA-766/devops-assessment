@@ -1,0 +1,116 @@
+name: Tests
+
+# Every suite, on every push and every pull request.
+#
+# They were run by hand until now, which works exactly as long as somebody
+# remembers. There are no mocks anywhere in this project — the database is
+# Postgres, the sandboxes are Docker containers and the browser suites drive
+# real Chromium — so CI has to bring the whole thing up rather than import the
+# application and call functions. That is slower and it is the point: what is
+# checked here is what is deployed.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# A second push while the first is still running should cancel it. Nobody reads
+# the result of a run against a commit that has been superseded.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write the environment
+        # Generated per run rather than stored: none of these are secrets that
+        # outlive the job, and a committed key is a key.
+        run: |
+          cat > .env <<EOF
+          POSTGRES_DB=assessment
+          POSTGRES_USER=assessment
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          SECRET_KEY=$(openssl rand -hex 32)
+          FLAG_SECRET=$(openssl rand -hex 32)
+          ADMIN_EMAIL=admin@example.com
+          ADMIN_PASSWORD=AdminPass12345
+          COOKIE_SECURE=false
+          CORS_ORIGINS=http://localhost:3000
+          SANDBOX_NETWORK=assessment_sandbox
+          SANDBOX_SUBNET=172.31.0.0/16
+          API_PORT=8001
+          API_SANDBOX_IP=172.31.255.10
+          WEB_PORT=3000
+          EOF
+
+      - name: Build the sandbox images
+        # The worker refuses to start a lab whose image is missing, and the
+        # language suites need one runtime each.
+        run: |
+          docker build -t assessment/runner-python:1 sandbox/images/runner-python/
+          docker build -t assessment/runner-bash:1   sandbox/images/runner-bash/
+          docker build -t assessment/runner-node:1   sandbox/images/runner-node/
+          docker build -t assessment/runner-java:1   sandbox/images/runner-java/
+          docker build -t assessment/lab-linux:1     sandbox/images/lab-linux/
+
+      - name: Start the stack
+        run: docker compose up -d --build
+
+      - name: Lock down the sandbox bridge
+        # Without this the containment checks pass for the wrong reason: the
+        # rules are what stop a lab reaching the API, and br_netfilter is what
+        # stops the rules being silently ignored.
+        # The script elevates itself where it needs to; running the whole
+        # thing under sudo would drop the network name it reads from the
+        # environment.
+        run: bash scripts/lockdown_network.sh
+
+      - name: Wait for the API
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS localhost:8001/api/v1/health | grep -q '"status":"ok"'; then
+              curl -s localhost:8001/api/v1/health; echo; exit 0
+            fi
+            sleep 3
+          done
+          echo "The API never became healthy."
+          docker compose logs --tail=80
+          exit 1
+
+      - name: Install the test dependencies
+        run: pip install --quiet httpx selenium
+
+      - name: Run every suite
+        env:
+          # The runner ships Chrome for Testing and its driver on PATH; the
+          # default paths are this project's development machine.
+          CHROME_BINARY: /usr/bin/google-chrome
+          CHROMEDRIVER: /usr/bin/chromedriver
+          SHOT_DIR: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$SHOT_DIR"
+          bash tests/run_all.sh
+
+      - name: What the browser saw when it failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Logs from the stack
+        if: failure()
+        run: docker compose logs --tail=300
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
