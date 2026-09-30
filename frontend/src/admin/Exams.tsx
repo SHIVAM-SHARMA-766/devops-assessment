@@ -26,8 +26,23 @@ function toIso(local: string) {
 export function ExamList() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [error, setError] = useState("");
+  const [copying, setCopying] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
   const nav = useNavigate();
+  const toast = useToast();
+
+  // Running the same assessment for the next batch. The copy is a draft with
+  // its own code and nobody in it, so this is safe to press on a live exam.
+  const duplicate = async (exam: any) => {
+    setCopying(exam.id);
+    try {
+      const copy = await api.post<any>(`/admin/exams/${exam.id}/duplicate`);
+      toast.success(`Copied as "${copy.title}" — a draft, with registration closed`);
+      nav(`/admin/exams/${copy.id}`);
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally { setCopying(null); }
+  };
 
   const load = () => api.get<any[]>("/admin/exams").then(setRows).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
@@ -101,6 +116,14 @@ export function ExamList() {
                   <Button variant="ghost" size="sm"
                           onClick={(ev) => { ev.stopPropagation(); nav(`/admin/exams/${e.id}/results`); }}>
                     Results
+                  </Button>
+                  {/* Running the same assessment for the next batch. The copy
+                      is a draft with its own code and nobody in it, so this is
+                      safe to press on a live exam. */}
+                  <Button variant="ghost" size="sm" loading={copying === e.id}
+                          title="Copy the paper into a new draft exam"
+                          onClick={(ev) => { ev.stopPropagation(); duplicate(e); }}>
+                    Duplicate
                   </Button>
                 </td>
               </Row>

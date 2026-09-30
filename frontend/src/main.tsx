@@ -11,10 +11,12 @@ import { ToastProvider } from "./lib/toast";
 import { LiveProvider } from "./lib/live";
 
 import { AdminDashboard, AuditLog, Results } from "./admin/Results";
+import { MailSettings } from "./admin/MailSettings";
 import { ExamBuilder, ExamList } from "./admin/Exams";
 import { ExamWizard } from "./admin/ExamWizard";
 import { Monitor } from "./admin/Monitor";
 import { QuestionBank } from "./admin/QuestionBank";
+import { QuestionAnalytics } from "./admin/QuestionAnalytics";
 import { QuestionPage } from "./admin/QuestionPage";
 import { FormBuilder, FormList } from "./admin/Forms";
 import { CandidateDetail } from "./admin/CandidateDetail";
@@ -76,9 +78,12 @@ function App() {
         <Route path="/admin/forms/new" element={<Guard role="admin"><FormBuilder /></Guard>} />
         <Route path="/admin/forms/:formId" element={<Guard role="admin"><FormBuilder /></Guard>} />
         <Route path="/admin/questions" element={<Guard role="admin"><QuestionBank /></Guard>} />
+        <Route path="/admin/questions/analytics"
+               element={<Guard role="admin"><QuestionAnalytics /></Guard>} />
         <Route path="/admin/questions/new" element={<Guard role="admin"><QuestionPage /></Guard>} />
         <Route path="/admin/questions/:questionId"
                element={<Guard role="admin"><QuestionPage /></Guard>} />
+        <Route path="/admin/settings/mail" element={<Guard role="admin"><MailSettings /></Guard>} />
         <Route path="/admin/audit" element={<Guard role="admin"><AuditLog /></Guard>} />
       </Route>
 

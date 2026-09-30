@@ -55,6 +55,71 @@ def main():
         check("the signed-in admin is shown", "Administrator" in d.page_source, True)
         drv.shot(d, "admin-dashboard")
 
+        section("the exam's basics say what a latecomer gets")
+        d.get(d.current_url.split("/admin")[0] + "/admin/exams/new")
+        drv.wait_text(d, "Exam title", timeout=20)
+        box = next(e for e in d.find_elements(By.CSS_SELECTOR, "main input[type=checkbox]")
+                   if "window" in e.find_element(By.XPATH, "./..").text.lower())
+        check("attempts are kept inside the window by default", box.is_selected(), True)
+        check("and it says what that means for someone starting late",
+              "gets 30 minutes" in d.page_source, True)
+        d.execute_script("arguments[0].click()", box)
+        time.sleep(0.4)
+        check("turning it off promises the full duration instead",
+              "even if that runs past the closing time" in d.page_source, True)
+        check("with the trade-off spelled out",
+              "after the exam was meant to be over" in d.page_source, True)
+        drv.shot(d, "admin-exam-window")
+
+        section("the blueprint table survives the picker taking width")
+        # The nine-column table shares the page with a 380px panel. When the two
+        # were allowed to fight over one column the tags cell was squeezed to
+        # zero and every word wrapped onto its own line, which is what this
+        # measures rather than describes.
+        layout_exam = fx.make_exam(a, [], title=fx.unique("Layout check"))
+        a.put(f"/admin/exams/{layout_exam}/rows", json={"rows": [
+            {"tags": ["linux"], "type": "mcq", "level": "basic",
+             "pick_count": 2, "serve_count": 1, "marks": 1}]})
+        d.get(f"{drv.BASE}/admin/exams/{layout_exam}/setup")
+        drv.wait_text(d, "Basics", timeout=20)
+        drv.click_text(d, "Questions")
+        time.sleep(1.5)
+        widths = d.execute_script("""
+            const t = document.querySelector('main table');
+            if (!t) return null;
+            const th = [...t.querySelectorAll('thead th')];
+            const w = {};
+            th.forEach(h => w[h.textContent.trim().split(' ')[0].toLowerCase()] =
+                            Math.round(h.getBoundingClientRect().width));
+            return w;
+        """)
+        check("the tags column has room to be read", (widths or {}).get("tags", 0) > 140, True)
+        row = d.find_elements(By.CSS_SELECTOR, "main tbody tr")[0]
+        d.execute_script("arguments[0].click()", row)
+        time.sleep(1.5)
+        check("the picker opens", "Pick questions for this row" in d.page_source, True)
+        after = d.execute_script("""
+            const t = document.querySelector('main table');
+            const th = [...t.querySelectorAll('thead th')];
+            const w = {};
+            th.forEach(h => w[h.textContent.trim().split(' ')[0].toLowerCase()] =
+                            Math.round(h.getBoundingClientRect().width));
+            const cells = [...t.querySelectorAll('tbody tr:first-child td')]
+                .map(c => Math.round(c.getBoundingClientRect().width));
+            const panel = [...document.querySelectorAll('aside')].pop().getBoundingClientRect();
+            const r = t.getBoundingClientRect();
+            // A real overlap is in both directions; side by side or stacked is fine.
+            const overlap = r.right > panel.left && r.left < panel.right &&
+                            r.bottom > panel.top && r.top < panel.bottom;
+            return {w, cells, overlap};
+        """)
+        check("and the tags column keeps its width", after["w"].get("tags", 0) > 140, True)
+        # The remove column's header is sr-only, so the cells are measured
+        # rather than the headings, and the last one is allowed to be narrow.
+        check("every column is still visible", min(after["cells"][:-1]) > 30, True)
+        check("the panel does not sit on top of the table", after["overlap"], False)
+        drv.shot(d, "admin-exam-rows")
+
         section("question bank")
         d.get(f"{drv.BASE}/admin/questions")
         drv.wait_text(d, "Question bank")
@@ -62,6 +127,21 @@ def main():
         check("the bank summarises each type",
               all(t in d.page_source for t in
                   ["Multiple choice", "Short answer", "Practical lab", "Programming"]), True)
+
+        section("the left rail is for tags and nothing else")
+        # Type, level and usage are one-of choices, which belong in the toolbar.
+        # The rail is the long list, and a column of four single-choice blocks
+        # pushed the tags out of sight.
+        rail = d.find_element(By.CSS_SELECTOR, "main aside").text
+        check("tags are the rail", "tags" in rail.lower(), True)
+        check("type is not in the rail", "Multiple choice" in rail, False)
+        check("level is not in the rail", "Advanced" in rail, False)
+        check("usage is not in the rail", "Never used" in rail, False)
+        check("but they are still filterable from the toolbar",
+              all(t in d.page_source for t in ("Any type", "Any level", "Any usage")), True)
+        check("the rail explains how several tags combine",
+              "must have all of them" in rail, True)
+        drv.shot(d, "admin-bank-rail")
 
         section("guided question creation")
         drv.click_text(d, "New question")
@@ -86,11 +166,31 @@ def main():
         check("the bank is organised by tags, not a fixed module list",
               "Tags" in d.page_source and "Module" not in d.page_source, True)
 
+        code_box = d.find_elements(By.CSS_SELECTOR, "main input.input")[0]
+        check("a code is offered rather than demanded",
+              code_box.get_attribute("placeholder").startswith("MCQ-"), True)
+        check("and the author is told where it comes from",
+              "Assigned on save, from the type and the first tag" in d.page_source, True)
+
+        section("the checklist says what is still missing")
+        check("it lists the sections of this question",
+              all(t in d.page_source for t in ("Basics", "Question", "Options", "Scoring")), True)
+        check("and what basics still need",
+              "Title and at least one tag" in d.page_source, True)
+        check("saving to the bank is blocked until they are done",
+              page_button(d, "Add to bank").get_attribute("disabled") is not None, True)
+        check("a draft can still be saved", page_button(d, "Save draft").is_enabled(), True)
+
         code = fx.unique("ui-mcq")
-        inputs = d.find_elements(By.CSS_SELECTOR, "main input.input")
-        inputs[0].send_keys(code)                       # question code
-        d.find_elements(By.CSS_SELECTOR, "main input.input")[1].send_keys(
-            "Which command lists files?")               # title
+        code_box.send_keys(code)
+        # The tag input is not a .input box, so it is found by its own markup.
+        tag_box = d.find_element(By.CSS_SELECTOR, "main input[placeholder*='chmod']")
+        tag_box.send_keys("linux")
+        tag_box.send_keys(u"\ue007")                    # Enter commits the tag
+        time.sleep(0.3)
+        title_box = next(e for e in d.find_elements(By.CSS_SELECTOR, "main input.input")
+                         if e.get_attribute("placeholder") == "Current working directory")
+        title_box.send_keys("Which command lists files?")
         d.find_element(By.CSS_SELECTOR, "main textarea").send_keys(
             "Name the command that **lists** files in the current directory.")
 
@@ -104,11 +204,21 @@ def main():
         time.sleep(0.8)
         check("the author sees the question as the candidate will",
               "As the candidate sees it" in d.page_source, True)
-        check("the preview shows the options they just typed",
-              "pwd" in d.find_element(By.XPATH, "//main//aside").text, True)
+        preview = lambda: d.find_element(By.XPATH, "(//main//aside)[last()]").text
+        check("the preview shows the options they just typed", "pwd" in preview(), True)
+        # It is the server's answer, not a second drawing of the form. The two
+        # used to disagree, and a question went out missing the code it asked
+        # about.
+        check("and it says so", "What the server sends to a candidate" in d.page_source, True)
+        snippet_box = next(e for e in d.find_elements(By.CSS_SELECTOR, "main textarea")
+                           if "config file" in (e.get_attribute("placeholder") or ""))
+        snippet_box.send_keys("total 4\ndrwxr-xr-x 2 root root")
+        time.sleep(1.4)
+        check("a snippet the author types is in what the candidate will be sent",
+              "drwxr-xr-x" in preview(), True)
         drv.shot(d, "admin-question-editor")
 
-        page_button(d, "Create question").click()
+        page_button(d, "Add to bank").click()
         # Wait for the question itself, not for "a table exists": the editor
         # now has a scoring table of its own, so a row count is satisfied
         # before the navigation has even happened.
@@ -116,6 +226,9 @@ def main():
         check("the question is created", code in d.page_source, True)
 
         section("validation guides rather than fails")
+        # The code appears in the toast before the bank has finished rendering,
+        # so waiting for the heading is what says the page is ready to click.
+        drv.wait_text(d, "Question bank", timeout=25)
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
         page_button(d, "Short answer").click()
@@ -123,7 +236,7 @@ def main():
         check("it lists what is still missing",
               "Before you can save" in d.page_source, True)
         check("saving is blocked until it is valid",
-              page_button(d, "Create question").get_attribute("disabled") is not None, True)
+              page_button(d, "Add to bank").get_attribute("disabled") is not None, True)
         check("the author decides what an unmatched answer means",
               "Send to human review" in d.page_source and "Mark wrong" in d.page_source, True)
         check("an answer can be a pattern rather than a fixed string",
@@ -137,29 +250,41 @@ def main():
         drv.click_text(d, "New question")
         drv.wait_text(d, "What kind of question?", timeout=15)
         page_button(d, "Programming").click()
-        drv.wait_text(d, "Code and tests", timeout=15)
+        drv.wait_text(d, "Problem statement", timeout=15)
 
         body = d.find_element(By.TAG_NAME, "main").text
+        check("the statement is written in the parts a candidate reads",
+              all(t in body for t in ("Task", "Input format", "Output format", "Constraints")), True)
         for expected in ("Python", "JavaScript", "Java", "Bash"):
             check(f"{expected} can be allowed", expected in body, True)
         check("every language is on by default",
               "Every language, including any added" in body, True)
         check("the author is told why that is the default",
               "same question works in any of them" in body, True)
-        check("visible and hidden tests are prepared",
-              "Visible to candidate" in d.page_source, True)
+        check("a slower runtime can be given more time",
+              "multiplier" in body.lower() and "base time limit" in body.lower(), True)
+        check("and there is a memory limit to set", "Memory limit" in body, True)
+        check("how output is compared is the author's choice",
+              all(t in body for t in ("Exact match", "Token by token",
+                                      "Numbers within 1e-6", "Custom checker script")), True)
+        check("tests are sample or hidden, with weights",
+              all(t in body.lower() for t in ("sample", "hidden", "weight")), True)
+        check("and the reference solution is run against them",
+              "Run against all tests" in body, True)
+        check("which cannot be run before the question is saved",
+              "Save the question first" in body, True)
 
-        # Turning one off warns that it narrows who can answer.
-        # The allowed-language buttons carry a tick when on; the plain "Bash"
-        # further down is the starter-code tab, which is a different control.
-        bash = d.find_element(By.XPATH, "//main//button[contains(., '✓ Bash')]")
-        d.execute_script("arguments[0].scrollIntoView({block:'center'})", bash)
+        section("a language turned off narrows who can answer")
+        rows = d.find_elements(By.XPATH, "//main//td//label[contains(., 'Bash')]//input")
+        check("every language starts ticked", rows[0].is_selected(), True)
+        d.execute_script("arguments[0].scrollIntoView({block:'center'})", rows[0])
         time.sleep(0.2)
-        bash.click()
+        d.execute_script("arguments[0].click()", rows[0])
         time.sleep(0.5)
         check("removing a language warns about who is excluded",
               "cannot answer this question" in
               d.find_element(By.TAG_NAME, "main").text, True)
+
         drv.shot(d, "admin-question-programming")
         page_button(d, "Cancel").click()
         drv.wait_text(d, "Question bank", timeout=20)
@@ -167,6 +292,12 @@ def main():
         section("review queue is scoped to free text")
         d.get(f"{drv.BASE}/admin/exams/{exam_id}/review")
         drv.wait_text(d, "Review queue", timeout=20)
+        # The heading renders before the queue it describes, so wait for the
+        # answer itself: under load the rows arrive a moment later.
+        try:
+            drv.wait_text(d, "git chekout -b", timeout=20)
+        except Exception:
+            pass
         check("the queue holds the short answer", "git chekout -b" in d.page_source, True)
         check("it shows the accepted answers", "git switch -c" in d.page_source, True)
         check("the wrong multiple choice is not queued",
@@ -203,7 +334,151 @@ def main():
         check("answers still all listed", "All answers" in d.page_source, True)
         check("the override is recorded", "Spelling slip" in d.page_source, True)
         drv.shot(d, "admin-attempt-review")
+        section("the invigilator can rescue someone from the monitor")
+        # The form is inline rather than a dialog: an invigilator is standing
+        # next to a candidate whose clock is running, not reading a modal.
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}/monitor")
+        drv.wait_text(d, "Submitted", timeout=20)
+        time.sleep(1)
+        labels = {b.text for b in d.find_elements(By.XPATH, "//main//button") if b.text}
+        check("a closed attempt offers a way back in", "Let back in" in labels, True)
+        back = next(b for b in d.find_elements(By.XPATH, "//main//button")
+                    if b.text == "Let back in")
+        d.execute_script("arguments[0].click()", back)
+        time.sleep(0.8)
+        body = d.find_element(By.TAG_NAME, "main").text
+        check("the form opens in the page, not over it",
+              len(d.find_elements(By.CSS_SELECTOR, "[role=dialog],[role=alertdialog]")), 0)
+        check("it says what reinstating does",
+              "violation count is cleared" in body and "Answers already given are kept" in body, True)
+        check("it asks for a reason", "kept in the audit log" in body, True)
+        check("and it can be dismissed", "Cancel" in body, True)
+
+        section("the candidates CSV can be downloaded from the results page")
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}/results")
+        drv.wait_text(d, "Passing score", timeout=20)
+        button = next(b for b in d.find_elements(By.XPATH, "//main//button")
+                      if "Candidates CSV" in b.text)
+        check("the button is there", button.is_displayed(), True)
+        # It used to be disabled whenever nobody had a result, which is exactly
+        # when a list of who has not sat the exam is worth having.
+        check("and is not disabled by an empty result list",
+              button.get_attribute("disabled"), None)
+        check("it says what the file holds",
+              "Not attempted" in (button.get_attribute("title") or ""), True)
+
+        section("running the same assessment again")
+        d.get(f"{drv.BASE}/admin/exams")
+        drv.wait_rows(d, 1, timeout=25)
+        before = len(d.find_elements(By.CSS_SELECTOR, "tbody tr"))
+        row = next(r for r in d.find_elements(By.CSS_SELECTOR, "tbody tr")
+                   if "Duplicate" in r.text)
+        button = next(b for b in row.find_elements(By.TAG_NAME, "button")
+                      if b.text.strip() == "Duplicate")
+        check("a copy can be made from the list", button.is_displayed(), True)
+        check("and it says what it will do",
+              "draft" in (button.get_attribute("title") or "").lower(), True)
+        button.click()
+        drv.wait_text(d, "(copy)", timeout=25)
+        check("it opens the copy, not the original", "(copy)" in d.page_source, True)
+        body = d.find_element(By.TAG_NAME, "main").text
+        check("which is a draft", "draft" in body.lower(), True)
+
+        d.get(f"{drv.BASE}/admin/exams")
+        drv.wait_rows(d, before + 1, timeout=25)
+        codes = [r.text for r in d.find_elements(By.CSS_SELECTOR, "tbody tr")]
+        check("the original is still there too", len(codes), before + 1)
+
+        section("which questions are worth reading again")
+        d.get(f"{drv.BASE}/admin/questions")
+        drv.wait_text(d, "Question bank", timeout=25)
+        check("the bank offers the numbers", "Performance" in d.page_source, True)
+        page_button(d, "Performance").click()
+        drv.wait_text(d, "Question performance", timeout=25)
+        body = d.find_element(By.TAG_NAME, "main").text
+        check("it opens on its own page",
+              "/admin/questions/analytics" in d.current_url, True)
+        check("it says what the numbers mean rather than only showing them",
+              "read again" in body.lower(), True)
+        check("an exam can be picked out of the whole bank",
+              bool(d.find_elements(By.CSS_SELECTOR, "main select")), True)
+
+        section("connecting a mail server is a choice, not a form")
+        SECRET = "app-password-nobody-should-see"
+        field = lambda label: d.find_element(
+            By.XPATH, f"//label[normalize-space()='{label}']/following-sibling::*[1]"
+            f"/descendant-or-self::input[1]")
+        d.get(f"{drv.BASE}/admin/settings/mail")
+        drv.wait_text(d, "Send a test", timeout=20)
+        body = d.find_element(By.TAG_NAME, "main").text
+        check("it starts disconnected", "Not connected" in body, True)
+        check("the providers people actually use are offered",
+              all(name in body for name in ("Gmail", "Microsoft 365", "Amazon SES",
+                                            "Other SMTP server")), True)
+        check("and it is plain nothing goes out until it is on",
+              "Nothing is sent until it is switched on" in body, True)
+
+        next(b for b in d.find_elements(By.XPATH, "//main//button")
+             if b.text.startswith("Gmail")).click()
+        time.sleep(0.4)
+        body = d.find_element(By.TAG_NAME, "main").text
+        # The whole point of a preset: nobody types a hostname or picks a port.
+        check("picking Gmail fills in the server", "smtp.gmail.com" in body, True)
+        check("and the port and encryption",
+              "port 587" in body and "STARTTLS" in body, True)
+        check("it says an app password is what Google wants",
+              "App password" in body, True)
+        check("with a link to where one is made",
+              any("app password" in (a.get_attribute("href") or "").lower() or
+                  "apppasswords" in (a.get_attribute("href") or "")
+                  for a in d.find_elements(By.CSS_SELECTOR, "main a")), True)
+
+        field("Gmail address").send_keys("exams@example.com")
+        field("App password").send_keys(SECRET)
+        field("From address").send_keys("exams@example.com")
+        d.execute_script("window.scrollTo(0, 0)")      # the switch is at the top
+        time.sleep(0.3)
+        d.find_element(By.XPATH, "//label[contains(., 'Send email from this installation')]"
+                                 "//input[@type='checkbox']").click()
+        # The page is longer than a screen, so the one that has to work is the
+        # button that follows the form down, not the one in the header.
+        saves = [b for b in d.find_elements(By.XPATH, "//main//button")
+                 if b.text.strip() == "Save"]
+        check("Save stays reachable at the bottom of a long page", len(saves) >= 2, True)
+        saves[-1].click()
+        drv.wait_text(d, "Connected", timeout=20)
+        drv.shot(d, "admin-mail-settings")
+
+        # The password goes in once and never comes back out.
+        d.get(f"{drv.BASE}/admin/settings/mail")
+        drv.wait_text(d, "Send a test", timeout=20)
+        body = d.find_element(By.TAG_NAME, "main").text
+        check("the choice is remembered", "smtp.gmail.com" in body, True)
+        check("the saved password is nowhere in the page", SECRET in d.page_source, False)
+        check("its field comes back empty", field("App password").get_attribute("value"), "")
+        check("with the form saying so", "Leave blank to keep it" in body, True)
+        check("and an explicit way to remove it", "Remove the saved password" in body, True)
+
+        # A password belongs to the provider it was made for.
+        next(b for b in d.find_elements(By.XPATH, "//main//button")
+             if b.text.startswith("Amazon SES")).click()
+        time.sleep(0.4)
+        body = d.find_element(By.TAG_NAME, "main").text
+        check("moving to another provider says the old password goes with it",
+              "belonged to Gmail" in body, True)
+        check("and the server address becomes editable, because SES is per region",
+              field("Server address").get_attribute("value").startswith("email-smtp."), True)
+
     finally:
+        # Leave email off: nobody using this install afterwards should find a
+        # half-configured server pointed at example.com.
+        try:
+            a.put("/admin/settings/mail", json={
+                "enabled": False, "provider": "custom", "host": "", "port": 587,
+                "security": "starttls", "username": "", "from_email": "",
+                "from_name": "", "reply_to": "", "site_url": "", "clear_password": True})
+        except Exception:
+            pass
         d.quit()
     a.close()
     cand.close()

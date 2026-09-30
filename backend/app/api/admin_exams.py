@@ -22,6 +22,7 @@ from app.models import (
     ExamAttempt,
     ExamCandidate,
     ExamQuestion,
+    ExamRow,
     ExamSection,
     ExamStatus,
     Question,
@@ -83,6 +84,97 @@ def create_exam(
                  entity_id=exam.id, payload={"title": exam.title}, ip=client_ip(request))
     db.commit()
     return exam
+
+
+# Everything about an exam that describes the paper, as opposed to the sitting
+# of it. Listed rather than copied wholesale so that a field added later is a
+# deliberate decision about which side of that line it falls on.
+PAPER_SETTINGS = (
+    "description", "duration_minutes", "max_attempts", "passing_percent",
+    "shuffle_questions", "shuffle_options", "allow_navigation",
+    "show_results_to_candidate", "reveal_correct_answers", "pool_counts",
+    "restrict_to_window", "freshness_exams", "skip_retaker_seen",
+    "negative_marking", "form_id",
+)
+
+
+@router.post("/exams/{exam_id}/duplicate", response_model=ExamOut,
+             status_code=status.HTTP_201_CREATED)
+def duplicate_exam(
+    exam_id: int, request: Request,
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """Copy the paper, not the sitting of it.
+
+    Running the same assessment for the next batch means the same blueprint,
+    the same shortlist, the same settings — and emphatically not the same
+    candidates, attempts, results or registration code. Rebuilding it by hand
+    is twenty minutes of clicking and one forgotten toggle away from a paper
+    that is not the one that was agreed.
+
+    The copy is a draft with registration closed, because a copy that arrived
+    live with a code people could already use would be worse than no copy.
+    """
+    source = db.get(Exam, exam_id)
+    if source is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+
+    copy = Exam(
+        title=f"{source.title} (copy)"[:255],
+        created_by_id=admin.id,
+        status=ExamStatus.DRAFT,
+        # Deliberately not carried over: the window belongs to a sitting, and a
+        # copy that inherited last month's dates would be a paper that closed
+        # before anyone opened it.
+        starts_at=None, ends_at=None,
+        registration_open=False,
+        registration_code=unique_exam_code(db),
+        **{field: getattr(source, field) for field in PAPER_SETTINGS},
+    )
+    db.add(copy)
+    db.flush()
+
+    # Sections and rows first: the question links point at both, and the copies
+    # have to point at the copies rather than the originals.
+    sections = {}
+    for original in db.scalars(select(ExamSection).where(ExamSection.exam_id == exam_id)
+                               .order_by(ExamSection.position)).all():
+        made = ExamSection(exam_id=copy.id, name=original.name,
+                           description=original.description, position=original.position)
+        db.add(made)
+        db.flush()
+        sections[original.id] = made.id
+
+    rows = {}
+    for original in db.scalars(select(ExamRow).where(ExamRow.exam_id == exam_id)
+                               .order_by(ExamRow.position)).all():
+        made = ExamRow(exam_id=copy.id, tags=list(original.tags or []),
+                       question_type=original.question_type, difficulty=original.difficulty,
+                       pick_count=original.pick_count, serve_count=original.serve_count,
+                       marks=original.marks, position=original.position)
+        db.add(made)
+        db.flush()
+        rows[original.id] = made.id
+
+    questions = db.scalars(select(ExamQuestion).where(ExamQuestion.exam_id == exam_id)
+                           .order_by(ExamQuestion.position)).all()
+    for link in questions:
+        db.add(ExamQuestion(
+            exam_id=copy.id, question_id=link.question_id, position=link.position,
+            marks_override=link.marks_override,
+            section_id=sections.get(link.section_id),
+            row_id=rows.get(link.row_id),
+        ))
+
+    db.commit()
+    db.refresh(copy)
+    audit.record(db, actor_id=admin.id, action="exam.duplicate", entity="exam",
+                 entity_id=copy.id,
+                 payload={"from": exam_id, "title": copy.title,
+                          "questions": len(questions), "rows": len(rows)},
+                 ip=client_ip(request))
+    db.commit()
+    return copy
 
 
 @router.get("/exams/{exam_id}", response_model=ExamOut)
@@ -449,8 +541,14 @@ def add_exam_question(
     exam_id: int, body: ExamQuestionIn, db: Session = Depends(get_db), _: User = Depends(require_admin)
 ):
     _get_exam(db, exam_id)
-    if not db.get(Question, body.question_id):
+    question = db.get(Question, body.question_id)
+    if not question:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    # A draft is unfinished by the author's own account. Refusing it here is the
+    # difference between "not ready" and "on someone's paper tomorrow".
+    if question.is_draft:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"'{question.code}' is still a draft")
     if db.scalar(
         select(ExamQuestion).where(
             ExamQuestion.exam_id == exam_id, ExamQuestion.question_id == body.question_id
