@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, time
+import csv, io, sys, time
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from client import Api, admin
 from runner import check, section, run
@@ -102,8 +102,86 @@ def main():
     check("CSV export works", csv_resp.status_code, 200)
     check("CSV is served as a download",
           "attachment" in csv_resp.headers.get("content-disposition", ""), True)
-    check("CSV has a header row", "candidate,email,status" in csv_resp.text, True)
+    check("CSV has a header row",
+          csv_resp.text.splitlines()[0].startswith("candidate_id,name,email,phone"), True)
     check("CSV contains the candidate", e1 in csv_resp.text, True)
+
+    section("the CSV counts who did not sit it")
+    # Someone registered who never started is the row a hiring team most wants,
+    # and the export used to leave them out entirely because it listed attempts.
+    ghost, ghost_uid, ghost_email = fx.make_candidate(a, exam_id)
+    ghost.close()
+    rows = list(csv.DictReader(io.StringIO(
+        a.get(f"/admin/exams/{exam_id}/results.csv").text)))
+    absent = next((r for r in rows if r["email"] == ghost_email), None)
+    check("a registered candidate who never started is still a row", bool(absent), True)
+    check("and is named as not attempted", absent["status"], "Not attempted")
+    check("with no score rather than a zero", absent["score"], "")
+    check("and no pass or fail", absent["result"], "")
+
+    sat = next(r for r in rows if r["email"] == e1)
+    check("someone who sat it keeps their score", float(sat["score"]) > 0, True)
+    check("and is marked submitted", sat["status"], "Submitted")
+    check("with a pass or a fail", sat["result"] in ("Pass", "Fail"), True)
+
+    section("an invigilator can give someone their exam back")
+    # Laptops die, wifi drops, and a violation policy sometimes closes an
+    # attempt it should not have. Until these existed the only admin actions on
+    # an attempt were reading it, overriding a score and exporting it.
+    rescue_exam = fx.make_exam(a, [ids["mcq"], ids["short"]], duration_minutes=30,
+                               violation_flag_at=2, violation_autosubmit_at=2)
+    rc, ruid, _ = fx.make_candidate(a, rescue_exam)
+    fx.publish(a, rescue_exam)
+    ratt = fx.start(rc, rescue_exam)
+
+    had = rc.get(f"/candidate/attempts/{ratt}/time").json()["remaining_seconds"]
+    r = a.post(f"/admin/attempts/{ratt}/extend",
+               params={"minutes": 15, "reason": "laptop restarted"})
+    check("extending an attempt works", r.status_code, 200)
+    now_left = rc.get(f"/candidate/attempts/{ratt}/time").json()["remaining_seconds"]
+    check("the time is added to what was left", 870 <= now_left - had <= 900, True)
+    check("reinstating a live attempt is refused",
+          a.post(f"/admin/attempts/{ratt}/reinstate", params={"minutes": 10}).status_code, 409)
+
+    # Answer something, then get terminated by the policy.
+    rc.put(f"/candidate/attempts/{ratt}/answers/{ids['mcq']}",
+           json={"payload": {"option_id": ids["mcq_options"]["pwd"]}})
+    for _ in range(2):
+        rc.post(f"/candidate/attempts/{ratt}/events", json={"type": "TAB_SWITCH", "payload": {}})
+        time.sleep(1.0)
+    closed = a.get(f"/admin/attempts/{ratt}").json()["attempt"]
+    check("the policy closed the attempt", closed["status"], "terminated")
+    scored = closed["final_score"]
+    check("and the candidate cannot carry on",
+          rc.put(f"/candidate/attempts/{ratt}/answers/{ids['short']}",
+                 json={"payload": {"text": "git push"}}).status_code, 409)
+
+    r = a.post(f"/admin/attempts/{ratt}/reinstate",
+               params={"minutes": 20, "reason": "wifi dropped, not their doing"})
+    check("reinstating works", r.status_code, 200)
+    check("it says what it reopened", r.json()["was"], "terminated")
+    check("the candidate can answer again",
+          rc.put(f"/candidate/attempts/{ratt}/answers/{ids['short']}",
+                 json={"payload": {"text": "git push"}}).status_code, 200)
+
+    back = a.get(f"/admin/attempts/{ratt}").json()
+    check("their violation count is cleared", back["attempt"]["violation_count"], 0)
+    check("the flag stays, as a note for whoever reviews it", back["attempt"]["flagged"], True)
+    check("and the work they had done is still there", back["attempt"]["final_score"] >= scored, True)
+
+    # Without clearing the count, the next violation would close it instantly.
+    rc.post(f"/candidate/attempts/{ratt}/events", json={"type": "TAB_SWITCH", "payload": {}})
+    check("one more violation does not close it again at once",
+          a.get(f"/admin/attempts/{ratt}").json()["attempt"]["status"], "in_progress")
+
+    kinds = [e["type"] for e in a.get(f"/admin/attempts/{ratt}").json()["events"]]
+    check("the extension is on the attempt's timeline", "TIME_EXTENDED" in kinds, True)
+    check("so is the reinstatement", "REINSTATED" in kinds, True)
+    actions = {x["action"] for x in a.get("/admin/audit").json()}
+    check("both are audited", {"attempt.extend", "attempt.reinstate"} <= actions, True)
+    check("a candidate cannot do it to themselves",
+          rc.post(f"/admin/attempts/{ratt}/extend", params={"minutes": 10}).status_code, 403)
+    rc.close()
 
     section("audit log")
     log = a.get("/admin/audit").json()

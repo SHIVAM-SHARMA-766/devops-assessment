@@ -35,7 +35,8 @@ export function Results() {
 
   const EXPORTS = {
     xlsx: [`/admin/exams/${examId}/export.xlsx`, `${slug}.xlsx`, "Spreadsheet exported"],
-    csv: [`/admin/exams/${examId}/results.csv`, `${slug}-results.csv`, "Results exported"],
+    csv: [`/admin/exams/${examId}/results.csv`, `${slug}-candidates.csv`,
+          "Candidates exported"],
     full: [`/admin/exams/${examId}/export`, `${slug}-full-export.json`, "Full record exported"],
   } as const;
 
@@ -62,8 +63,13 @@ export function Results() {
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>
             Review queue
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => download("csv")}
-                  disabled={!rows.length}>CSV</Button>
+          {/* Never disabled on "no results": the candidates who did not sit the
+              exam are exactly what this file is for, and they have no results
+              by definition. */}
+          <Button variant="secondary" size="sm" icon="download" onClick={() => download("csv")}
+                  title="Every registered candidate, with their result or 'Not attempted'">
+            Candidates CSV
+          </Button>
           <Button variant="secondary" size="sm" onClick={() => download("full")}>JSON</Button>
           <Button icon="download" onClick={() => download("xlsx")}>Export spreadsheet</Button>
         </>} />

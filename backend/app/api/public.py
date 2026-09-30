@@ -8,9 +8,11 @@ them reveal anything about an exam the caller could not already name.
 
 from __future__ import annotations
 
+import logging
 import secrets
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form, HTTPException,
+                     Request, UploadFile, status)
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -19,12 +21,15 @@ from app.api.deps import client_ip
 from app.config import settings
 from app.core import audit, rate_limit
 from app.core.security import hash_password
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import (Exam, ExamCandidate, ExamStatus, FieldType, FormSubmission,
                         RegistrationForm, Role, UploadedFile, User)
 from app.schemas import PublicRegisterIn
+from app.services import mailer
 from app.core.codes import normalise_code, unique_candidate_id
 from app.services import uploads
+
+log = logging.getLogger("public")
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -194,8 +199,40 @@ async def upload(
             "content_type": record.content_type, "size_bytes": record.size_bytes}
 
 
+def _email_registration(user_id: int, exam_id: int, base_url: str) -> None:
+    """Send the candidate what they need to sign in, if email is set up.
+
+    Runs after the response, on its own session, and swallows everything:
+    registration has already happened, and a mail server having a bad morning
+    is not the candidate's problem. What went wrong is in the email log.
+    """
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        exam = db.get(Exam, exam_id)
+        if not (user and exam):
+            return
+        config = mailer.load(db)
+        site = (config.site_url if config and config.site_url else base_url)
+        mailer.send(
+            db, user.email,
+            f"You are registered for {exam.title}",
+            mailer.registration_body(
+                name=user.full_name, candidate_id=user.candidate_id or "",
+                exam_title=exam.title, exam_code=exam.registration_code or "",
+                url=site,
+                starts_at=exam.starts_at.strftime("%d %B %Y, %H:%M UTC") if exam.starts_at else None,
+                duration_minutes=exam.duration_minutes),
+            kind="registration", exam_id=exam.id)
+    except Exception:                               # noqa: BLE001
+        log.exception("could not send the registration email")
+    finally:
+        db.close()
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(body: PublicRegisterIn, request: Request, db: Session = Depends(get_db)):
+def register(body: PublicRegisterIn, request: Request, background: BackgroundTasks,
+             db: Session = Depends(get_db)):
     ip = client_ip(request)
     if not rate_limit.hit(f"public-register:{ip}", settings.rate_limit_register_ip):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
@@ -265,6 +302,10 @@ def register(body: PublicRegisterIn, request: Request, db: Session = Depends(get
     audit.record(db, actor_id=user.id, action="public.register", entity="exam",
                  entity_id=exam.id, payload={"candidate_id": candidate_id}, ip=ip)
     db.commit()
+
+    # After the commit and in the background: a candidate is registered whether
+    # or not a mail server answers, and they should not wait for one either.
+    background.add_task(_email_registration, user.id, exam.id, str(request.base_url).rstrip("/"))
 
     return {
         "registered": True,

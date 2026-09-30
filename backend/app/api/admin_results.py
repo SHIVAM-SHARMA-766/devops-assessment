@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -29,6 +30,7 @@ from app.models import (
     ManualReview,
     Question,
     QuestionState,
+    RegistrationForm,
     QuestionType,
     UploadedFile,
     User,
@@ -46,6 +48,15 @@ router = APIRouter(prefix="/admin", tags=["admin:results"])
 # click through everything, which is how the one answer that mattered gets
 # missed. Any answer can still be overridden on request — it just is not queued.
 REVIEWABLE_TYPES = {QuestionType.SHORT}
+
+
+def _shown(value: str, kind: str, tolerance: float) -> str:
+    """How an accepted answer reads to a reviewer."""
+    if kind == "regex":
+        return f"/{value}/"
+    if kind == "number":
+        return f"{value} ±{tolerance:g}" if tolerance else value
+    return value
 
 
 def _needs_review(answer: CandidateAnswer) -> bool:
@@ -166,10 +177,11 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
             return " | ".join(o.text for o in question.options if o.is_correct)
         if question.type is QuestionType.SHORT:
             # Either a bare string or {"value", "kind"}; a pattern is shown
-            # as a pattern so a reviewer knows why an odd answer matched.
+            # as a pattern, and a number with the slack it allows, so a reviewer
+            # knows why an odd answer matched.
             return " | ".join(
-                v if k == "text" else f"/{v}/"
-                for v, k in evaluation.accepted_entries(question))
+                _shown(v, k, tol)
+                for v, k, tol in evaluation.accepted_entries(question))
         if question.type is QuestionType.PRACTICAL:
             return derive_flag(attempt_id, question.id) if question.per_candidate_flag \
                 else (question.static_answer or "")
@@ -239,6 +251,105 @@ def attempt_detail(attempt_id: int, db: Session = Depends(get_db), _: User = Dep
             ).all()
         ],
     }
+
+
+# --------------------------------------------------------- rescuing people --
+#
+# An exam is run by a person in a room, and rooms have laptops that die, wifi
+# that drops and browsers that refuse full screen. Until these existed the
+# invigilator could watch a candidate lose their attempt and do nothing about
+# it: the only admin actions on an attempt were reading it, overriding a score
+# and exporting it. Both of these are deliberate, audited overrides — they are
+# recorded on the attempt's own event list, where a reviewer reading the
+# timeline afterwards will see them beside whatever went wrong.
+
+
+@router.post("/attempts/{attempt_id}/extend")
+def extend_attempt(
+    attempt_id: int, request: Request, minutes: int = Query(ge=1, le=240),
+    reason: str = Query(default="", max_length=300),
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """Give a candidate more time, on an attempt that is still running.
+
+    The minutes are added to what is left rather than replacing it, so five
+    minutes means five more than they had — which is what somebody standing
+    over a candidate's shoulder means when they say it.
+    """
+    attempt = db.get(ExamAttempt, attempt_id)
+    if not attempt:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attempt not found")
+    if attempt.status is not AttemptStatus.IN_PROGRESS:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "That attempt is already closed. Reinstate it instead, which can "
+            "give it time as it reopens.")
+
+    before = attempt.expires_at
+    attempt.expires_at = svc._aware(attempt.expires_at) + timedelta(minutes=minutes)
+    db.add(ExamEvent(attempt_id=attempt.id, type="TIME_EXTENDED",
+                     payload={"minutes": minutes, "by": admin.email, "reason": reason}))
+    audit.record(db, actor_id=admin.id, action="attempt.extend", entity="attempt",
+                 entity_id=attempt.id,
+                 payload={"minutes": minutes, "from": str(before),
+                          "to": str(attempt.expires_at), "reason": reason},
+                 ip=client_ip(request))
+    db.commit()
+    db.refresh(attempt)
+    return {"attempt_id": attempt.id, "status": attempt.status.value,
+            "expires_at": attempt.expires_at,
+            "remaining_seconds": svc.remaining_seconds(attempt),
+            "added_minutes": minutes}
+
+
+@router.post("/attempts/{attempt_id}/reinstate")
+def reinstate_attempt(
+    attempt_id: int, request: Request, minutes: int = Query(ge=1, le=240),
+    reason: str = Query(default="", max_length=300),
+    db: Session = Depends(get_db), admin: User = Depends(require_admin),
+):
+    """Reopen a closed attempt and put the candidate back in it.
+
+    For the laptop that died, the browser that would not go full screen, and
+    the attempt terminated by a violation policy that turned out to be wrong.
+
+    The violation count is reset as it reopens. Without that, an attempt closed
+    by reaching the auto-submit threshold is already at the threshold, so the
+    candidate's first blur would close it again before they had answered
+    anything — reinstating would be theatre. `flagged` is left alone: it is a
+    note to whoever reviews the paper, not a punishment being served.
+
+    Scores are not cleared. They are recomputed when the attempt is submitted
+    again, and if the candidate submits nothing new, what they had stands.
+    """
+    attempt = db.get(ExamAttempt, attempt_id)
+    if not attempt:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attempt not found")
+    if attempt.status is AttemptStatus.IN_PROGRESS:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "That attempt is still running. Extend it instead.")
+
+    was = attempt.status.value
+    violations = attempt.violation_count
+    attempt.status = AttemptStatus.IN_PROGRESS
+    attempt.submitted_at = None
+    attempt.expires_at = svc.now() + timedelta(minutes=minutes)
+    attempt.violation_count = 0
+
+    db.add(ExamEvent(attempt_id=attempt.id, type="REINSTATED",
+                     payload={"was": was, "minutes": minutes, "by": admin.email,
+                              "violations_cleared": violations, "reason": reason}))
+    audit.record(db, actor_id=admin.id, action="attempt.reinstate", entity="attempt",
+                 entity_id=attempt.id,
+                 payload={"was": was, "minutes": minutes,
+                          "violations_cleared": violations, "reason": reason},
+                 ip=client_ip(request))
+    db.commit()
+    db.refresh(attempt)
+    return {"attempt_id": attempt.id, "status": attempt.status.value,
+            "was": was, "expires_at": attempt.expires_at,
+            "remaining_seconds": svc.remaining_seconds(attempt),
+            "violations_cleared": violations}
 
 
 @router.post("/answers/{answer_id}/review")
@@ -314,8 +425,8 @@ def review_queue(exam_id: int, db: Session = Depends(get_db), _: User = Depends(
             "title": answer.question.title,
             "tags": answer.question.tags,
             "max_score": answer.max_score,
-            "accepted": [v if k == "text" else f"/{v}/"
-                         for v, k in evaluation.accepted_entries(answer.question)],
+            "accepted": [_shown(v, k, tol) for v, k, tol
+                         in evaluation.accepted_entries(answer.question)],
             "answers": [],
         })
         bucket["answers"].append({
@@ -581,27 +692,145 @@ def export_workbook(exam_id: int, request: Request, db: Session = Depends(get_db
     )
 
 
+# What a candidate's row says happened to them. The attempt's own status is
+# used where there is one; the interesting case is where there is not.
+ATTEMPT_LABEL = {
+    AttemptStatus.IN_PROGRESS: "In progress",
+    AttemptStatus.SUBMITTED: "Submitted",
+    AttemptStatus.EXPIRED: "Expired — time ran out",
+    AttemptStatus.TERMINATED: "Terminated by the invigilator",
+}
+NOT_ATTEMPTED = "Not attempted"
+
+
 @router.get("/exams/{exam_id}/results.csv")
-def export_results(exam_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
-    payload = results(exam_id, None, None, None, db, admin)
+def export_results(exam_id: int, request: Request, db: Session = Depends(get_db),
+                   admin: User = Depends(require_admin)):
+    """Every registered candidate as a row, whether or not they sat the exam.
+
+    The old version listed attempts, which quietly dropped the people who never
+    turned up — exactly the rows a hiring team needs, because "did not attempt"
+    is a result. Someone who did not sit it has no score rather than a zero:
+    a zero reads as "answered everything wrong", and the two are not the same
+    thing to whoever reads this afterwards.
+
+    The registration form's answers become columns, so a roll number and a
+    phone number sort beside the score instead of living in another file.
+    """
+    exam = db.get(Exam, exam_id)
+    if not exam:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+
+    links = db.scalars(
+        select(ExamCandidate).where(ExamCandidate.exam_id == exam_id)
+        .options(selectinload(ExamCandidate.user))
+    ).all()
+
+    # The latest attempt per candidate: a retake is what the result is.
+    attempts: dict[int, ExamAttempt] = {}
+    for attempt in db.scalars(
+        select(ExamAttempt).where(ExamAttempt.exam_id == exam_id)
+        .order_by(ExamAttempt.id.desc())
+    ).all():
+        attempts.setdefault(attempt.user_id, attempt)
+
+    answered = dict(db.execute(
+        select(AttemptQuestion.attempt_id, func.count(AttemptQuestion.id))
+        .where(AttemptQuestion.state.in_([QuestionState.ANSWERED,
+                                          QuestionState.ANSWERED_MARKED]))
+        .group_by(AttemptQuestion.attempt_id)
+    ).all())
+    served = dict(db.execute(
+        select(AttemptQuestion.attempt_id, func.count(AttemptQuestion.id))
+        .group_by(AttemptQuestion.attempt_id)
+    ).all())
+    pending_review = {
+        aid for (aid,) in db.execute(
+            select(CandidateAnswer.attempt_id).join(ManualReview).distinct()).all()
+    }
+
+    submissions = {
+        s.user_id: s for s in db.scalars(
+            select(FormSubmission).where(FormSubmission.exam_id == exam_id)).all()
+    }
+    documents = {
+        f.id: f for f in db.scalars(
+            select(UploadedFile).where(UploadedFile.exam_id == exam_id)).all()
+    }
+
+    # Form columns come from the form itself, not from what people happened to
+    # answer, so the header is the same for every export of this exam.
+    form_fields: list[dict] = []
+    if exam.form_id:
+        form = db.get(RegistrationForm, exam.form_id)
+        if form:
+            form_fields = [{"key": f.key, "label": f.label, "type": f.type.value}
+                           for f in form.fields]
+
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow([
-        "candidate", "email", "status", "score", "auto_score", "max_score",
-        "percentage", "passed", "flagged", "violations", "time_taken_minutes",
-        "manually_reviewed", "submitted_at",
-    ])
-    for row in payload["results"]:
-        writer.writerow([
-            row["candidate"], row["email"], row["status"], row["score"], row["auto_score"],
-            row["max_score"], row["percentage"], row["passed"], row["flagged"],
-            row["violations"], row["time_taken_minutes"], row["manually_reviewed"],
-            row["submitted_at"],
-        ])
+    writer.writerow(
+        ["candidate_id", "name", "email", "phone", "registered_at", "acknowledged"]
+        + [f["label"] for f in form_fields]
+        + ["status", "started_at", "submitted_at", "time_taken_minutes",
+           "score", "max_score", "percentage", "result",
+           "answered", "questions_served", "flagged", "violations", "awaiting_review"]
+    )
+
+    for link in sorted(links, key=lambda l: l.user.full_name.lower()):
+        user = link.user
+        attempt = attempts.get(user.id)
+        submission = submissions.get(user.id)
+
+        answers = []
+        for field in form_fields:
+            value = (submission.values or {}).get(field["key"]) if submission else None
+            record = documents.get(value) if field["type"] == "file" else None
+            answers.append(record.filename if record
+                           else "Yes" if value is True
+                           else "No" if value is False
+                           else "" if value is None else str(value))
+
+        if attempt is None:
+            # No score, not a zero. Blank is the honest cell here.
+            writer.writerow(
+                [user.candidate_id, user.full_name, user.email, user.phone or "",
+                 link.created_at, "Yes" if link.acknowledged_at else "No"]
+                + answers
+                + [NOT_ATTEMPTED, "", "", "", "", "", "", "", "", "", "", "", ""]
+            )
+            continue
+
+        done = attempt.status is not AttemptStatus.IN_PROGRESS
+        writer.writerow(
+            [user.candidate_id, user.full_name, user.email, user.phone or "",
+             link.created_at, "Yes" if link.acknowledged_at else "No"]
+            + answers
+            + [
+                ATTEMPT_LABEL.get(attempt.status, attempt.status.value),
+                attempt.started_at, attempt.submitted_at or "",
+                round((attempt.submitted_at - attempt.started_at).total_seconds() / 60, 1)
+                if attempt.submitted_at else "",
+                attempt.final_score if done else "",
+                attempt.max_score if done else "",
+                round(attempt.percentage, 1) if done else "",
+                ("Pass" if attempt.passed else "Fail") if done else "",
+                answered.get(attempt.id, 0), served.get(attempt.id, 0),
+                "Yes" if attempt.flagged else "No",
+                attempt.violation_count,
+                "Yes" if attempt.id in pending_review else "No",
+            ]
+        )
+
+    audit.record(db, actor_id=admin.id, action="exam.export.csv", entity="exam",
+                 entity_id=exam.id, payload={"candidates": len(links)},
+                 ip=client_ip(request))
+    db.commit()
+
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="exam-{exam_id}-results.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="exam-{exam_id}-candidates.csv"'},
     )
 
 

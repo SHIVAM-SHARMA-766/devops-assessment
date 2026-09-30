@@ -5,6 +5,7 @@ import { useLive } from "../lib/live";
 import { clock } from "../lib/format";
 import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, ErrorState, Icon, Loading, ProgressBar, Table } from "../components/ui";
+import { useToast } from "../lib/toast";
 
 const STATUS: Record<string, { tone: any; label: string }> = {
   not_started: { tone: "slate", label: "Not started" },
@@ -26,6 +27,9 @@ export function Monitor() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const [wall, setWall] = useState(false);
+  // Which attempt, if any, the invigilator is rescuing right now.
+  const [rescue, setRescue] = useState<
+    { id: number; kind: "extend" | "reinstate"; name: string } | null>(null);
   const nav = useNavigate();
 
   const load = async () => {
@@ -204,17 +208,104 @@ export function Monitor() {
                   </td>
                   <td className="td text-right">
                     {c.attempt_id && (
-                      <Button variant="ghost" size="sm" onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>
-                        View
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        {c.status === "in_progress" ? (
+                          <Button variant="ghost" size="sm"
+                                  onClick={() => setRescue(rescue?.id === c.attempt_id
+                                    ? null : { id: c.attempt_id, kind: "extend", name: c.name })}>
+                            Give time
+                          </Button>
+                        ) : (
+                          <Button variant="ghost" size="sm"
+                                  onClick={() => setRescue(rescue?.id === c.attempt_id
+                                    ? null : { id: c.attempt_id, kind: "reinstate", name: c.name })}>
+                            Let back in
+                          </Button>
+                        )}
+                        <Button variant="ghost" size="sm"
+                                onClick={() => nav(`/admin/attempts/${c.attempt_id}`)}>
+                          View
+                        </Button>
+                      </div>
                     )}
                   </td>
                 </tr>
               );
             })}
           </Table>
+          {/* Inline, under the table, rather than a dialog: an invigilator is
+              standing next to a candidate, and a modal that steals the page is
+              one more thing to dismiss while somebody's clock runs. */}
+          {rescue && <Rescue rescue={rescue} onDone={() => { setRescue(null); load(); }}
+                             onCancel={() => setRescue(null)} />}
         </Card>
       </div>
+    </div>
+  );
+}
+
+
+/**
+ * Giving a candidate their exam back.
+ *
+ * Two actions, one form: more minutes on an attempt still running, or reopening
+ * one that closed. The reason is optional but asked for every time, because the
+ * person reading the audit log in a month will not remember the room.
+ */
+function Rescue({ rescue, onDone, onCancel }: {
+  rescue: { id: number; kind: "extend" | "reinstate"; name: string };
+  onDone: () => void; onCancel: () => void;
+}) {
+  const [minutes, setMinutes] = useState(15);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const toast = useToast();
+
+  const extending = rescue.kind === "extend";
+  const apply = async () => {
+    setBusy(true); setError("");
+    try {
+      const params = new URLSearchParams({ minutes: String(minutes), reason });
+      await api.post(`/admin/attempts/${rescue.id}/${rescue.kind}?${params}`);
+      toast.success(extending
+        ? `${rescue.name} has ${minutes} more minutes`
+        : `${rescue.name} is back in, with ${minutes} minutes`);
+      onDone();
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="border-t border-line bg-raised px-5 py-4">
+      <p className="text-sm font-medium text-ink">
+        {extending ? `Give ${rescue.name} more time` : `Let ${rescue.name} back into the exam`}
+      </p>
+      <p className="mt-0.5 text-xs text-ink-muted">
+        {extending
+          ? "Added to what is left, not instead of it."
+          : "Reopens the attempt with a fresh clock. Their violation count is cleared, "
+            + "so the policy does not close it again immediately. Answers already given are kept."}
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="block text-xs text-ink-muted">
+          <span className="block">Minutes</span>
+          <input className="input mt-1 w-24 text-center tabular-nums" type="number"
+                 min={1} max={240} value={minutes}
+                 onChange={(e) => setMinutes(Number(e.target.value))} />
+        </label>
+        <label className="block min-w-[240px] flex-1 text-xs text-ink-muted">
+          <span className="block">Reason <span className="text-ink-faint">— kept in the audit log</span></span>
+          <input className="input mt-1" value={reason} placeholder="laptop restarted"
+                 onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <Button onClick={apply} loading={busy} disabled={minutes < 1}>
+          {extending ? `Add ${minutes} min` : `Reinstate with ${minutes} min`}
+        </Button>
+        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+      </div>
+      {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
     </div>
   );
 }

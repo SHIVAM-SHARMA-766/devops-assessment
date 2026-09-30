@@ -55,6 +55,33 @@ def snapshot() -> dict[str, int] | None:
     return marks
 
 
+def live_candidates() -> int:
+    """Candidates registered on an exam that is live right now.
+
+    The sweep deletes by id watermark, which is safe for rows that existed
+    before a suite started and lethal for a real candidate who registers while
+    one is running. Nothing here should ever run on a machine where that is
+    possible, so the suites ask first.
+    """
+    value = _sql("SELECT count(*) FROM exam_candidates ec "
+                 "JOIN exams e ON e.id = ec.exam_id WHERE e.status = 'LIVE'")
+    return int(value) if value.isdigit() else 0
+
+
+def refuse_if_live() -> None:
+    """Stop, loudly, rather than risk deleting somebody's registration."""
+    import os
+    if os.environ.get("ALLOW_ON_LIVE") == "1":
+        return
+    count = live_candidates()
+    if count:
+        raise SystemExit(
+            f"\n  REFUSING TO RUN: {count} candidate(s) are registered on a live exam here.\n"
+            "  The suites create and then delete data by id, and anyone who registers\n"
+            "  while they run would be deleted with it. Run them somewhere else, or\n"
+            "  set ALLOW_ON_LIVE=1 if you are certain this database is disposable.\n")
+
+
 def sweep(before: dict[str, int] | None) -> None:
     """Delete everything created since the snapshot."""
     if not before:

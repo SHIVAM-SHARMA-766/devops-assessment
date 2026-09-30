@@ -86,8 +86,18 @@ def main():
     cookie2 = other.http.cookies.get("assessment_session")
     sid1, sid2 = state["session_id"], state2["session_id"]
 
-    out = terminal.run(sid1, cookie1, ["grep -rl production-secret / 2>/dev/null"],
-                       expect="/srv/app/releases")
+    # Searched without being told where, but only where a file can actually be.
+    #
+    # This used to grep from `/`, which walks /proc and /sys — minutes of kernel
+    # nodes before it reaches /srv, and how many minutes depends on how busy the
+    # host is. The check then passed alone and failed inside the full suite,
+    # which is a test measuring the machine rather than the software. What it is
+    # here to prove is that the proxy carries a real shell and the planted file
+    # is reachable from it, and these directories prove both in under a second.
+    out = terminal.run(sid1, cookie1,
+                       ["grep -rl production-secret /srv /home /etc /opt /var "
+                        "2>/dev/null"],
+                       expect="/srv/app/releases", timeout=60.0)
     check("the terminal proxy carries a real shell", "$" in out or "#" in out, True)
     check("the target file is discoverable with grep", "/srv/app/releases" in out, True)
     check("the lab build script is not readable by the candidate", "/opt/lab" in out, False)

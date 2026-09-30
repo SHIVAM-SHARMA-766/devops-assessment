@@ -49,6 +49,21 @@ def main():
     check("an attempt cannot outlive the exam window", left <= 125, True)
     check("the candidate still gets the remaining window", left > 60, True)
 
+    section("the window is a ceiling only when the exam says so")
+    # The same 90 minute paper, the same two minutes of window left. With the
+    # restriction off a latecomer keeps the full duration, which is the point of
+    # the toggle: the window decides when people may start, not how long they get.
+    loose = fx.make_exam(a, [ids["mcq"]], duration_minutes=90,
+                         restrict_to_window=False,
+                         ends_at=soon.isoformat().replace("+00:00", "Z"))
+    c2b, u2b, _ = fx.make_candidate(a, loose)
+    fx.assign(a, loose, [u2b]); fx.publish(a, loose)
+    att2b = fx.start(c2b, loose)
+    loose_left = c2b.get(f"/candidate/attempts/{att2b}/time").json()["remaining_seconds"]
+    check("with the restriction off the full duration is given", loose_left > 5000, True)
+    check("and the restricted exam still stops at the window", left <= 125, True)
+    check("the setting is reported back", a.get(f"/admin/exams/{loose}").json()["restrict_to_window"], False)
+
     section("expiry closes and grades the attempt")
     short = fx.make_exam(a, [ids["mcq"]], duration_minutes=1)
     c3, u3, _ = fx.make_candidate(a, short)
@@ -57,7 +72,23 @@ def main():
     c3.put(f"/candidate/attempts/{att3}/answers/{ids['mcq']}",
            json={"payload": {"option_id": ids["mcq_options"]["pwd"]}})
 
-    print("    (waiting ~65s for the attempt to expire)")
+    # Expiry has to happen while the worker is busy, because the minute an exam
+    # ends is the minute two hundred people submit code. The sweep used to run
+    # between jobs on the same loop, so a grading backlog held every abandoned
+    # attempt open until it cleared.
+    busywork = a.post("/admin/questions", json={
+        "type": "programming", "title": fx.unique("Busywork"), "marks": 10,
+        "tags": ["dsa"], "body_md": "Print the sum.", "time_limit_ms": 2000,
+        "reference_language": "java",
+        "reference_solution": ("import java.util.*;public class Main{public static void "
+                               "main(String[] a){Scanner s=new Scanner(System.in);"
+                               "System.out.println(s.nextInt()+s.nextInt());}}"),
+        "test_cases": [{"name": f"t{i}", "stdin": "2 3", "expected_stdout": "5",
+                        "is_hidden": True, "weight": 100} for i in range(3)]}).json()
+    for _ in range(2):
+        a.post(f"/admin/questions/{busywork['id']}/verify")
+
+    print("    (waiting ~65s for the attempt to expire, with the worker grading)")
     deadline = time.time() + 100
     state = ""
     while time.time() < deadline:
@@ -65,7 +96,7 @@ def main():
         if state != "in_progress":
             break
         time.sleep(5)
-    check("the attempt expires by itself", state, "expired")
+    check("the attempt expires by itself, even with the queue busy", state, "expired")
 
     check("an expired attempt refuses new answers",
           c3.put(f"/candidate/attempts/{att3}/answers/{ids['mcq']}",

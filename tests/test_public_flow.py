@@ -24,7 +24,7 @@ def main():
 
     section("registering needs no account")
     bad = anon.post("/public/register", json={
-        "full_name": "Wrong Code", "email": f"{fx.unique('x')}@example.com",
+        "full_name": "Wrong Code", "phone": "9876500000", "email": f"{fx.unique('x')}@example.com",
         "exam_code": "EX-ZZZZ-ZZZZ", "password": "SomePass1234"})
     check("a wrong exam code is refused", bad.status_code, 404)
     check("it does not say why", "not valid" in bad.json()["detail"], True)
@@ -37,6 +37,34 @@ def main():
     check("a candidate id is issued", body["candidate_id"].startswith("CAND-"), True)
     check("the exam code is echoed back", body["exam_code"], code)
     check("it is flagged as a new account", body["new_account"], True)
+
+    section("a phone number is not optional")
+    # An email address bounces silently. A number is how the panel reaches a
+    # fresher on the day, so registration will not complete without one.
+    missing = anon.post("/public/register", json={
+        "full_name": "No Phone", "email": f"{fx.unique('nophone')}@example.com",
+        "exam_code": code, "password": "SomePass1234"})
+    check("registering without a phone is refused", missing.status_code, 422)
+    check("and the field is named", "phone" in missing.text, True)
+
+    nonsense = anon.post("/public/register", json={
+        "full_name": "Bad Phone", "email": f"{fx.unique('badphone')}@example.com",
+        "phone": "call me", "exam_code": code, "password": "SomePass1234"})
+    check("so is something that is not a number", nonsense.status_code, 422)
+    check("and so are too few digits",
+          anon.post("/public/register", json={
+              "full_name": "Short", "email": f"{fx.unique('short')}@example.com",
+              "phone": "12345", "exam_code": code,
+              "password": "SomePass1234"}).status_code, 422)
+
+    spaced_email = f"{fx.unique('spaced')}@example.com"
+    spaced = anon.post("/public/register", json={
+        "full_name": "Spaced Out", "email": spaced_email, "phone": "+91 98765 43210",
+        "exam_code": code, "password": "SomePass1234"})
+    check("the way people actually type it is accepted", spaced.status_code, 201)
+    stored = next(c for c in a.get(f"/admin/exams/{exam_id}/candidates").json()
+                  if c["email"] == spaced_email)
+    check("and it is stored as one number", stored["phone"], "+919876543210")
 
     section("the exam details come back")
     exam = body["exam"]
@@ -67,19 +95,19 @@ def main():
     # valid", which is the same answer as a wrong code, so there was nothing to
     # work out.
     lower = anon.post("/public/register", json={
-        "full_name": "Lower Case", "email": f"lower-{uuid4().hex[:8]}@example.com",
+        "full_name": "Lower Case", "phone": "9876500000", "email": f"lower-{uuid4().hex[:8]}@example.com",
         "exam_code": code.lower(), "password": "WalkInPass123"})
     check("registering with a lower-case code works", lower.status_code, 201)
     padded_email = f"padded-{uuid4().hex[:8]}@example.com"
     padded = anon.post("/public/register", json={
-        "full_name": "Padded", "email": padded_email,
+        "full_name": "Padded", "phone": "9876500000", "email": padded_email,
         "exam_code": f"  {code.lower()}  ", "password": "WalkInPass123"})
     check("surrounding space is ignored too", padded.status_code, 201)
     check("and they can sign in with the code in any case",
           Api().login(padded_email, "WalkInPass123", code.title()).status_code, 200)
     check("a genuinely wrong code is still refused",
           anon.post("/public/register", json={
-              "full_name": "Nope", "email": f"nope-{uuid4().hex[:8]}@example.com",
+              "full_name": "Nope", "phone": "9876500000", "email": f"nope-{uuid4().hex[:8]}@example.com",
               "exam_code": "NOPE-0000", "password": "WalkInPass123"}).status_code, 404)
 
     section("they are already enrolled")
@@ -89,7 +117,7 @@ def main():
 
     section("registering twice")
     again = anon.post("/public/register", json={
-        "full_name": "Walk In", "email": email, "exam_code": code,
+        "full_name": "Walk In", "phone": "9876500000", "email": email, "exam_code": code,
         "password": "WalkInPass123"})
     check("the same person cannot register twice", again.status_code, 409)
     check("they are told to sign in", "already registered" in again.json()["detail"], True)
@@ -99,7 +127,7 @@ def main():
     code2 = fx.exam_code(a, second)
     a.post(f"/admin/exams/{second}/registration?open=true")
     r2 = anon.post("/public/register", json={
-        "full_name": "Walk In", "email": email, "exam_code": code2,
+        "full_name": "Walk In", "phone": "9876500000", "email": email, "exam_code": code2,
         "password": "SecondPass123"})
     check("an existing candidate can join another exam", r2.status_code, 201)
     check("without a new account", r2.json()["new_account"], False)
@@ -139,7 +167,7 @@ def main():
     a.post(f"/admin/exams/{scheduled}/registration?open=true")
     waiter_email = f"{fx.unique('waiter')}@example.com"
     w = anon.post("/public/register", json={
-        "full_name": "Early Bird", "email": waiter_email, "exam_code": code3,
+        "full_name": "Early Bird", "phone": "9876500000", "email": waiter_email, "exam_code": code3,
         "password": "EarlyPass123"}).json()
     waiter = Api()
     waiter.login(waiter_email, "EarlyPass123", code3)
@@ -156,7 +184,7 @@ def main():
     section("registration can be closed again")
     a.post(f"/admin/exams/{exam_id}/registration?open=false")
     late = anon.post("/public/register", json={
-        "full_name": "Too Late", "email": f"{fx.unique('late')}@example.com",
+        "full_name": "Too Late", "phone": "9876500000", "email": f"{fx.unique('late')}@example.com",
         "exam_code": code, "password": "WalkInPass123"})
     check("a closed exam refuses new registrations", late.status_code, 404)
 

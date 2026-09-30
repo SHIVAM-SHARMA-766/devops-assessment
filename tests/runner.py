@@ -57,6 +57,7 @@ def run(main) -> int:
     here. KEEP_TEST_DATA=1 keeps everything, for when the state is the thing
     being inspected.
     """
+    _sweep.refuse_if_live()
     keep = os.environ.get("KEEP_TEST_DATA") == "1"
     before = None if keep else _sweep.snapshot()
     try:
