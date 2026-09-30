@@ -60,7 +60,7 @@ def main():
     check("no form is offered", anon.get(f"/public/exams/{plain_code}/form").json()["form"], None)
     check("and registering needs nothing more",
           anon.post("/public/register", json={
-              "full_name": "Plain", "email": f"plain-{uuid4().hex[:8]}@example.com",
+              "full_name": "Plain", "phone": "9876500000", "email": f"plain-{uuid4().hex[:8]}@example.com",
               "exam_code": plain_code, "password": "CandPass12345"}).status_code, 201)
 
     section("attaching a form makes it a requirement")
@@ -78,7 +78,7 @@ def main():
           Api().get("/public/exams/NOPE-0000/form").status_code, 404)
 
     r = anon.post("/public/register", json={
-        "full_name": "Skipper", "email": f"skip-{uuid4().hex[:8]}@example.com",
+        "full_name": "Skipper", "phone": "9876500000", "email": f"skip-{uuid4().hex[:8]}@example.com",
         "exam_code": code, "password": "CandPass12345"})
     check("registering without the form is refused", r.status_code, 422)
     check("and it names what is missing", "Roll number" in r.json()["detail"], True)
@@ -107,7 +107,7 @@ def main():
     check("registering with the form works", r.status_code, 201)
 
     r2 = anon.post("/public/register", json={
-        "full_name": "Wrong Year", "email": f"wy-{uuid4().hex[:8]}@example.com",
+        "full_name": "Wrong Year", "phone": "9876500000", "email": f"wy-{uuid4().hex[:8]}@example.com",
         "exam_code": code, "password": "CandPass12345",
         "form_values": {"roll_number": "1", "passing_year": "1999",
                         "resume": resume["id"], "i_agree": True}})
@@ -115,7 +115,7 @@ def main():
 
     section("an upload belongs to one registration")
     r3 = anon.post("/public/register", json={
-        "full_name": "Copy Cat", "email": f"cc-{uuid4().hex[:8]}@example.com",
+        "full_name": "Copy Cat", "phone": "9876500000", "email": f"cc-{uuid4().hex[:8]}@example.com",
         "exam_code": code, "password": "CandPass12345",
         "form_values": {"roll_number": "2", "passing_year": "2026",
                         "resume": resume["id"], "i_agree": True}})

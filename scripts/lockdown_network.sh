@@ -17,6 +17,36 @@ ID=$(docker network inspect -f '{{.Id}}' "$NETWORK") || {
 BR="br-${ID:0:12}"
 echo "sandbox bridge: $BR   api: $API_IP"
 
+# Bridged traffic must reach iptables at all.
+#
+# Two containers on the same bridge talk to each other at layer 2, and unless
+# br_netfilter is loaded with bridge-nf-call-iptables on, those packets never
+# enter the FORWARD chain — so every rule below is applied, printed, and does
+# nothing. A lab could then open a connection to the API on the shared sandbox
+# bridge. Dev machines usually have the module loaded already by something else,
+# which is exactly why this has to be asserted rather than assumed.
+# The header says to run this as root; it is also run through sudo by hand, and
+# a minimal root image may not have sudo at all.
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+
+if [ ! -e /proc/sys/net/bridge/bridge-nf-call-iptables ]; then
+    echo "loading br_netfilter (bridged packets are not filtered without it)"
+    as_root modprobe br_netfilter
+fi
+for knob in bridge-nf-call-iptables bridge-nf-call-ip6tables; do
+    as_root sysctl -qw "net.bridge.$knob=1"
+done
+# Survive a reboot: an exam host that comes back up unfiltered is worse than one
+# that never came up.
+echo br_netfilter | as_root tee /etc/modules-load.d/br_netfilter.conf >/dev/null
+printf 'net.bridge.bridge-nf-call-iptables = 1\nnet.bridge.bridge-nf-call-ip6tables = 1\n' \
+    | as_root tee /etc/sysctl.d/99-docker-bridge-filter.conf >/dev/null
+
+if [ "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" != "1" ]; then
+    echo "bridge-nf-call-iptables is still off; sandbox rules would not bite" >&2
+    exit 1
+fi
+
 # Applied from a throwaway privileged container sharing the host network
 # namespace, so operating the platform never requires host root, only the
 # Docker access the deploy already has.

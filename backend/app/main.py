@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 
 import websockets
@@ -11,12 +12,16 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.api import (admin_bank, admin_exams, admin_forms, admin_results, admin_rows,
-                     auth, candidate,
+from app.api.deps import client_ip
+from app.api import (admin_analytics, admin_bank, admin_exams, admin_forms,
+                     admin_results, admin_rows, admin_settings, auth, candidate,
                      execution, public)
 from app.config import settings
+from app.core.observability import (actor, new_request_id, request_id,
+                                    setup as setup_logging)
 from app.core.security import decode_access_token, hash_password
-from app.db import Base, SessionLocal, engine
+from app import migrate
+from app.db import SessionLocal, engine
 from app.models import ExamAttempt, Role, SandboxSession, User
 from app.services import attempts as attempt_svc
 
@@ -24,103 +29,15 @@ log = logging.getLogger("app")
 TERMINAL_PORT = 7681
 
 
-# Any stable arbitrary number; it only has to be the same in every worker.
-BOOTSTRAP_LOCK = 8_140_233
-
-
-# Additive schema patches. create_all() creates missing TABLES but never alters
-# an existing one, so a new column on a deployed table would silently not exist.
-# This is a stopgap and says so: Alembic is the real answer, and is the first
-# thing to add before this is deployed a second time. Every statement here is
-# additive and idempotent, so it can never destroy data.
-COLUMN_PATCHES = [
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS registration_open BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS registration_code VARCHAR(64)",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS hint TEXT",
-    "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_rating INTEGER",
-    "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_comment TEXT",
-    "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS feedback_at TIMESTAMPTZ",
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS candidate_id VARCHAR(32)",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_candidate_id ON users (candidate_id)",
-    "ALTER TABLE exam_candidates ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ",
-    "ALTER TABLE exam_candidates ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ix_exams_registration_code "
-    "ON exams (registration_code)",
-    # module is replaced by tags. The column is left in place and made
-    # nullable rather than dropped, so an existing deployment keeps its data
-    # while the application stops writing to it.
-    "ALTER TABLE questions ALTER COLUMN module DROP NOT NULL",
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS pool_counts JSONB NOT NULL DEFAULT '{}'::jsonb",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS allowed_languages JSONB "
-    "NOT NULL DEFAULT '[]'::jsonb",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS starters JSONB "
-    "NOT NULL DEFAULT '{}'::jsonb",
-    # Levels renamed to read the way people describe them out loud. The column
-    # has to be widened first: SQLAlchemy sizes a non-native Enum to its longest
-    # member, and "ADVANCED" does not fit the six characters "MEDIUM" needed.
-    "ALTER TABLE questions ALTER COLUMN difficulty TYPE VARCHAR(16)",
-    "UPDATE questions SET difficulty = 'BASIC' WHERE difficulty = 'EASY'",
-    "UPDATE questions SET difficulty = 'ADVANCED' WHERE difficulty = 'HARD'",
-    # Exam codes are matched case-insensitively by folding both sides to upper
-    # case, which only works if what is stored is already folded.
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS negative_marking BOOLEAN NOT NULL DEFAULT TRUE",
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS form_id INTEGER",
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS freshness_exams INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE exams ADD COLUMN IF NOT EXISTS skip_retaker_seen BOOLEAN NOT NULL DEFAULT TRUE",
-    "ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS row_id INTEGER",
-    # Tags are filtered by containment. As plain json that operator does not
-    # exist in Postgres and the bank's tag filter answered every request with
-    # a 500; as jsonb it is native and indexable.
-    "ALTER TABLE questions ALTER COLUMN tags TYPE JSONB USING tags::jsonb",
-    "CREATE INDEX IF NOT EXISTS ix_questions_tags ON questions USING gin (tags)",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS negative_percent DOUBLE PRECISION",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS expected_time_minutes INTEGER",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS explanation TEXT",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS snippet TEXT",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS ignore_trailing_slash BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS max_answer_length INTEGER",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS review_unmatched BOOLEAN NOT NULL DEFAULT TRUE",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS shuffle_options BOOLEAN NOT NULL DEFAULT TRUE",
-    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS pin_last_option BOOLEAN NOT NULL DEFAULT FALSE",
-    "UPDATE exams SET registration_code = UPPER(registration_code) "
-    "WHERE registration_code IS NOT NULL AND registration_code <> UPPER(registration_code)",
-]
-
-
-def patch_schema(engine_) -> None:
-    """Apply each patch in its own transaction.
-
-    One statement failing must not abort the ones after it: Postgres aborts the
-    whole transaction on error, so a single bad patch used to silently skip
-    every later one. Each runs alone, and a failure is logged loudly rather than
-    taking the application down.
-    """
-    for statement in COLUMN_PATCHES:
-        try:
-            with engine_.begin() as conn:
-                conn.execute(text(statement))
-        except Exception as exc:  # noqa: BLE001
-            log.error("schema patch failed: %s -- %s", statement, exc)
-
-
 def bootstrap() -> None:
-    """Create tables and ensure exactly one bootstrap administrator exists.
+    """Migrate the database and ensure exactly one bootstrap administrator.
 
-    Serialised with a Postgres advisory lock: uvicorn starts several workers
-    and they would otherwise race to CREATE TYPE, which fails noisily.
+    The schema comes from Alembic, not from create_all: a table that exists is
+    never altered by metadata alone, so a new column on a deployed table would
+    silently not be there. `migrate.upgrade` takes its own advisory lock, since
+    uvicorn starts several workers and they would otherwise race.
     """
-    with engine.connect() as conn:
-        conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": BOOTSTRAP_LOCK})
-        try:
-            Base.metadata.create_all(bind=conn)
-            conn.commit()
-        finally:
-            conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": BOOTSTRAP_LOCK})
-            conn.commit()
-
-    # After create_all and outside its transaction, so a failing patch cannot
-    # roll back the schema that was just created.
-    patch_schema(engine)
+    migrate.upgrade(engine)
 
     db = SessionLocal()
     try:
@@ -142,6 +59,7 @@ def bootstrap() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    setup_logging(settings.log_level)
     bootstrap()
     yield
 
@@ -164,8 +82,49 @@ app.add_middleware(
 
 
 @app.middleware("http")
+async def observed(request: Request, call_next):
+    """Give the request an id, then say what happened to it.
+
+    One line per request carrying who, what, how it ended and how long it took.
+    It replaces uvicorn's access log rather than joining it, because the same
+    request logged twice is how a log stops being read.
+    """
+    token = request_id.set(new_request_id(request.headers.get("x-request-id")))
+    who = actor.set("")
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id.get()
+        return response
+    finally:
+        took = int((time.perf_counter() - started) * 1000)
+        # Health checks every few seconds would otherwise be most of the log.
+        if request.url.path != f"{API}/health":
+            log.info("%s %s %s", request.method, request.url.path, status_code,
+                     extra={"method": request.method, "path": request.url.path,
+                            "status": status_code, "duration_ms": took,
+                            "ip": client_ip(request)})
+        request_id.reset(token)
+        actor.reset(who)
+
+
+@app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
+    # An API response is JSON. Nothing in it should ever be loading anything,
+    # so it says so — which also covers the case of a browser being talked into
+    # rendering one as a document. The interactive docs are the exception: they
+    # are a real page that loads its own assets.
+    # Not over one a route has already set. A candidate's document is served
+    # with a policy written for that response — it has to allow the browser's
+    # own PDF viewer — and replacing it with the blanket one both loosened what
+    # it forbids and broke the viewer.
+    if ("content-security-policy" not in response.headers
+            and not request.url.path.startswith("/api/docs")):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -178,11 +137,13 @@ async def security_headers(request: Request, call_next):
 API = "/api/v1"
 app.include_router(auth.router, prefix=API)
 app.include_router(public.router, prefix=API)
+app.include_router(admin_analytics.router, prefix=API)
 app.include_router(admin_bank.router, prefix=API)
 app.include_router(admin_exams.router, prefix=API)
 app.include_router(admin_forms.router, prefix=API)
 app.include_router(admin_rows.router, prefix=API)
 app.include_router(admin_results.router, prefix=API)
+app.include_router(admin_settings.router, prefix=API)
 app.include_router(candidate.router, prefix=API)
 app.include_router(execution.router, prefix=API)
 
@@ -192,7 +153,9 @@ def health():
     db = SessionLocal()
     try:
         db.execute(select(1))
-        return {"status": "ok"}
+        # Which migration this database is on. "Did the deploy actually migrate?"
+        # is otherwise answered by reading logs on the box.
+        return {"status": "ok", "schema": migrate.current(engine)}
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"status": "degraded", "detail": str(exc)}, status_code=503)
     finally:

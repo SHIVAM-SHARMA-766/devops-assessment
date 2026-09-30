@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core import sessions
+from app.core.observability import actor
 from app.core.security import csrf_matches, decode_access_token
 from app.db import get_db
 from app.models import Role, User
@@ -43,6 +44,11 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, int(claims["sub"]))
     if user is None or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account unavailable")
+    # Carried into every log line for the rest of this request, so "what
+    # happened to this candidate at 10:42" is a search rather than a
+    # reconstruction. The candidate id is what an invigilator has in front of
+    # them; the row id is what the database has.
+    actor.set(f"{user.candidate_id or user.email}#{user.id}")
     return user
 
 
