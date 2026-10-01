@@ -16,6 +16,7 @@ quietly rather than loudly:
     machine and fails on the next deployment.
 """
 import json
+import os
 import subprocess
 import sys
 
@@ -33,11 +34,20 @@ def compose(*args: str, database: str | None = None) -> subprocess.CompletedProc
     return subprocess.run(cmd + list(args), capture_output=True, text=True, timeout=300)
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def password() -> str:
-    with open("/home/shivam/shivam/devops-assessment/.env") as handle:
-        for line in handle:
-            if line.startswith("POSTGRES_PASSWORD="):
-                return line.split("=", 1)[1].strip()
+    """Read from the .env beside the compose file, not from a path on one laptop."""
+    if os.environ.get("POSTGRES_PASSWORD"):
+        return os.environ["POSTGRES_PASSWORD"]
+    try:
+        with open(os.path.join(ROOT, ".env")) as handle:
+            for line in handle:
+                if line.startswith("POSTGRES_PASSWORD="):
+                    return line.split("=", 1)[1].strip()
+    except FileNotFoundError:
+        pass
     return "assessment"
 
 

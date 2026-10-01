@@ -51,18 +51,26 @@ SQL
        || ' candidates=' || (SELECT count(*) FROM users WHERE id > ${BEFORE_USER} AND role <> 'ADMIN')"
 }
 trap cleanup EXIT
+failed=()
 for suite in tests/test_*.py; do
-    python3 "$suite" || fail=1
+    python3 "$suite" || { fail=1; failed+=("$suite"); }
 done
 
 # Browser suite last: it is the slowest and depends on everything above.
 if [ "${SKIP_UI:-0}" != "1" ]; then
-    python3 tests/ui/test_ui.py || fail=1
-    python3 tests/ui/test_public_ui.py || fail=1
-    python3 tests/ui/test_admin_ui.py || fail=1
-    python3 tests/ui/test_lockout.py || fail=1
-    python3 tests/ui/test_ux.py || fail=1
+    for suite in tests/ui/test_ui.py tests/ui/test_public_ui.py \
+                 tests/ui/test_admin_ui.py tests/ui/test_lockout.py tests/ui/test_ux.py; do
+        python3 "$suite" || { fail=1; failed+=("$suite"); }
+    done
 fi
 echo
-if [ "$fail" -eq 0 ]; then echo "ALL SUITES PASS"; else echo "SOME SUITES FAILED"; fi
+if [ "$fail" -eq 0 ]; then
+    echo "ALL SUITES PASS"
+else
+    # Naming them matters: a suite that cannot import something does not fail a
+    # check, it never runs at all, and "some suites failed" reads the same
+    # either way.
+    echo "SOME SUITES FAILED:"
+    printf '  %s\n' "${failed[@]}"
+fi
 exit $fail

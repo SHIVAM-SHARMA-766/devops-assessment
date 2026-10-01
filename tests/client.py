@@ -10,7 +10,15 @@ BASE = os.environ.get("API_BASE", "http://127.0.0.1:8001") + "/api/v1"
 
 class Api:
     def __init__(self) -> None:
-        self.http = httpx.Client(base_url=BASE, timeout=60.0, follow_redirects=False)
+        # No connection reuse. uvicorn closes an idle keep-alive connection
+        # after five seconds, and a suite that spends longer than that running
+        # a container then reuses a socket the server has already closed —
+        # which surfaces as "Server disconnected without sending a response"
+        # and looks exactly like the application crashing. A new connection per
+        # request costs nothing on localhost and removes the whole class.
+        self.http = httpx.Client(
+            base_url=BASE, timeout=60.0, follow_redirects=False,
+            limits=httpx.Limits(max_keepalive_connections=0))
 
     @property
     def csrf(self) -> str | None:

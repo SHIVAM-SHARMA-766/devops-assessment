@@ -1,0 +1,7 @@
+# What the suites need. They talk to the application over HTTP, over a
+# WebSocket for the terminal proxy, and through a real browser — so this is
+# deliberately not the application's own requirements.txt.
+httpx==0.28.1
+websockets==14.1
+openpyxl==3.1.5
+selenium==4.27.1
