@@ -206,6 +206,28 @@ above it. Most fields carry a placeholder, which hid it everywhere except the tw
 password boxes. The browser suite checks this now, along with keyboard order,
 focus visibility, phone layout and console errors.
 
+**The bank has subjects as well as tags.** A tag says what a question covers;
+a subject says which body of knowledge it belongs to, and it names the question's
+code. They were one axis until a bank of 38 questions had 26 tags at three levels
+of abstraction and a code taken from whichever one was typed first. Subjects are
+rows an admin manages, not a list in the code — the same reason fixed modules
+were dropped.
+
+**A question can be retired without destroying the record.** Archiving existed in
+the data, in the filter and in the counts, and nothing could set it, so the only
+way to remove a question was a delete that took it off every exam it had been on.
+Archived questions leave the pickers and stay on the papers.
+
+**Bulk edits, because the alternative is nobody doing it.** File, tag, untag,
+archive or restore any number of questions at once. Tags can be renamed
+everywhere, and renaming onto an existing tag merges the two.
+
+**The bank tells you what it is missing and what it has twice.** Coverage as
+subject against type and level, so the next question to write is whichever cell
+is empty. Possible duplicates, because nothing stopped the same question being
+added in different words. And the level an author declared held against the one
+candidates' success rate implies.
+
 **Copying an exam copies the paper, not the sitting.** The settings, sections,
 blueprint and shortlist come across; the candidates, attempts, results and
 registration code do not, and the copy is a draft with registration closed. The
@@ -266,8 +288,9 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_practical` | 24 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 76 | monitoring, review, manual override, audit trail, results, and a candidates CSV that counts who did not sit it |
 | `test_forms` | 46 | registration forms, hostile uploads, the documents an interviewer reads, the spreadsheet export |
+| `test_bank` | 38 | subjects, bulk edits, archiving, tag merges, duplicates and coverage |
 | `test_exam_reuse` | 36 | copying an exam without copying the sitting, and the numbers that say a question is broken |
-| `test_migrations` | 17 | the schema is migrated, an old database is caught up rather than clobbered, and the models and migrations agree |
+| `test_migrations` | 20 | the schema is migrated, an old database is caught up rather than clobbered, and the models and migrations agree |
 | `test_grading_batch` | 15 | one build per submission, cases kept apart inside the shared container, a hang that costs only its own time |
 | `test_preview` | 29 | the author's preview and the candidate's payload are one thing: every type authored, served and compared |
 | `test_mail` | 46 | mail settings an admin owns, a password that never comes back, a failed send recorded, and a registration email that really arrives |
@@ -277,10 +300,10 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 102 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
+| `tests/ui/test_admin_ui` | 114 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
-| `tests/ui/test_ux` | 21 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |
+| `tests/ui/test_ux` | 24 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |
 
 ```bash
 ./tests/run_all.sh                    # everything, including the browser suites

@@ -196,6 +196,39 @@ database is on, and `test_migrations` holds the models and the migrations to eac
 other — the failure it catches is a model changed and the migration forgotten,
 which works on the machine where the table was created and nowhere else.
 
+### A bank you can still use at five thousand questions
+
+Subjects, as a second axis above tags. The bank held 38 questions and 26 tags,
+sitting at three levels of abstraction — subjects beside topics beside single
+commands — with nothing in the data telling them apart, and the question's code
+came from whichever tag the author typed first. Subjects are rows an admin
+manages, nullable on existing questions, and they name the code.
+
+Then the things a bank needs once nobody can read all of it: bulk edits, tag
+renames that merge, tags that can widen a search instead of only narrowing it,
+duplicate detection, a coverage grid that shows which cells are empty, and the
+declared level held against what candidates actually did.
+
+Archiving turned out to be a feature that did not exist. `is_active` was in the
+model, in the browse filter and in the facet count, and nothing in the whole
+application ever set it — so the only way to retire a question was a delete that
+also took it off every exam it had been on.
+
+And the browse endpoint, which read every question in the bank into Python on
+every request, with the options and test cases eagerly loaded and never used, to
+return fifty rows. In the database now: 109ms to 10ms for a page, 181ms to 13ms
+for a keystroke, measured at 1,238 questions. The search box is debounced too,
+which it was not.
+
+### A hidden table header that scrolled the whole page
+
+Chasing why the bank scrolled sideways led to `<th className="th sr-only">`.
+`sr-only` positions absolutely, so inside a table that scrolls horizontally the
+cell escaped the clipping and widened the document — a page moving because of a
+cell nobody can see. It is an `aria-label` on an empty header now, in all five
+tables that had it, and the browser suite checks the page does not scroll
+sideways at four widths.
+
 ### Copying an exam, and finding the broken questions
 
 Running the same assessment for the next batch was twenty minutes of clicking

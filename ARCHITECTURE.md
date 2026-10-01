@@ -454,7 +454,85 @@ form.
 
 Closing registration stops new enrolments but never removes existing ones.
 
-## 6d. Tags rather than modules
+## 6d. Subjects over tags, tags over modules
+
+Two axes, because one was being asked to do the work of both.
+
+**Tags** replaced a fixed module list, and that decision stands: any enumeration
+an admin picks on day one is outgrown, and a question is usually about more than
+one thing. **Subjects** are the level above — which body of knowledge a question
+belongs to, as opposed to what it covers. A question has one subject and many
+tags.
+
+The evidence that the axis was missing is what the bank actually held: 38
+questions carrying 26 tags, sitting at three levels of abstraction with nothing
+in the data to tell them apart — `linux` and `git` beside `permissions` and
+`branching` beside `grep` and `cli`. The question's code came from whichever tag
+the author happened to type first, so `MCQ-PERM-0001` and `MCQ-LNX-0001` were
+the same kind of question labelled differently by accident.
+
+Subjects are rows in a table an admin manages, not an enum in code, for exactly
+the reason modules were dropped. `Question.subject_id` is nullable, because a
+bank built before this has none and leaving a question unsorted is better than
+filing it under a guess — the rail shows what is unfiled and the bank can be
+re-filed in bulk. A subject's `prefix` is fixed once created: codes carry it,
+and codes are read aloud in review meetings.
+
+The code falls back to the first tag when a question has no subject, so every
+code allocated before this still works.
+
+## 6g. What a bank needs once nobody can read all of it
+
+- **Archiving.** `is_active` existed in the model, in the browse filter and in
+  the facet count, and nothing in the application could set it — "archived" was
+  a state that could not be reached, so the only way to retire a question was a
+  delete that removed it from every exam it had ever been on, taking the record
+  of what was asked with it. It is a bulk action now; the question leaves the
+  pickers and stays on the papers.
+- **Bulk edits.** `POST /admin/questions/bulk` files, tags, untags, archives and
+  restores a list of questions, recorded once in the audit log with the ids.
+  The alternative to assigning 500 questions a subject is nobody assigning any.
+- **Tags that can be corrected.** `POST /admin/tags/rename` renames everywhere,
+  and renaming onto a tag that already exists merges the two. `cicd` and `ci-cd`
+  were two filter rows and two halves of a subject, and the only thing that made
+  them was a typo.
+- **Narrowing that can widen.** Tags are ANDed by default; `tag_mode=any` ORs
+  them. "A Linux or a networking question" could not be asked for at all.
+- **Duplicates.** Nothing stopped the same question being added twice, and a
+  bank accumulates them until two land on the same paper. `GET
+  /admin/questions/duplicates` compares the words of the title and body, with
+  the rare words doing the shortlisting first — a million comparisons at 1,200
+  questions becomes 125ms.
+- **Coverage.** Subject against type and level, as a grid. "What should I write
+  next" is answered by whichever cell is empty, and working that out by applying
+  filters one at a time is how it does not get worked out.
+- **Declared against measured difficulty.** The bank said 35 basic, 3 medium and
+  no advanced, which is not a bank where everything is easy — it is a field
+  nobody fills in honestly because nothing ever checked it. Now the success rate
+  is turned back into a level and held against the one on the question.
+
+### Browsing a bank that is too big to send
+
+`/admin/questions/browse` narrows, orders and pages **in the database**. It used
+to read every question in the bank into Python, with the options and test cases
+eagerly loaded and then never used, and filter the list there. Measured on 1,238
+questions:
+
+| | before | after |
+| --- | --- | --- |
+| a page of the bank | 109 ms | 10 ms |
+| a keystroke in the search box | 181 ms | 13 ms |
+| the facet counts | 36 ms | 9 ms |
+
+The search box is debounced as well, which it was not: typing "kubernetes" was
+ten requests, each reading the whole bank.
+
+One ordering stays in Python. How often a question has been used is not a
+column, and reproducing the blueprint's definition of "used" in SQL here is the
+thing that would drift apart from it, so that sort reads the matching ids — a
+column of integers rather than every question and its options.
+
+
 
 Questions carry free-form tags. A fixed module list is a guess about a taxonomy
 made before the bank exists, and it is always wrong by the second exam; it also
