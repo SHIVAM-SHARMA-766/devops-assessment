@@ -21,7 +21,7 @@ for the drive; that instance is stopped and the project now runs on one machine
 through `docker compose`, on port 3000. Everything in this document applies to
 either.
 
-**Verified by 989 checks** across twenty-seven suites that run against a live
+**Verified by 1,045 checks** across twenty-eight suites that run against a live
 stack — no mocks, real containers, real browsers. `bash tests/run_all.sh` runs
 all of them and refuses to run at all if candidates are registered on a live exam
 on that host.
