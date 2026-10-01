@@ -23,7 +23,7 @@ about to delete a question on the strength of it.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
@@ -31,8 +31,11 @@ from app.db import get_db
 from app.models import (
     AttemptStatus,
     CandidateAnswer,
+    Difficulty,
     ExamAttempt,
     Question,
+    QuestionType,
+    Subject,
     User,
 )
 
@@ -191,3 +194,121 @@ def question_analytics(
         "attempts": len(attempts),
         "enough_data_at": ENOUGH,
     }
+
+
+# What the bank claims a question is, against what candidates did with it.
+# A question declared basic that a quarter of people get right is one of the
+# two: mislabelled, or broken. Either is worth knowing before the next paper.
+MEASURED = [
+    (0.75, "basic"),
+    (0.45, "medium"),
+    (0.0, "advanced"),
+]
+
+
+def measured_level(success_rate: float) -> str:
+    for floor, name in MEASURED:
+        if success_rate >= floor:
+            return name
+    return "advanced"
+
+
+@router.get("/analytics/coverage")
+def bank_coverage(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """What the bank holds, as subject against type and level.
+
+    The question an author actually has is "what should I write next", and the
+    answer is whichever cell is empty. Working that out by applying filters one
+    at a time is how it does not get worked out.
+
+    Counts only live, finished questions: a draft is not something a paper can
+    draw on, and neither is an archived one.
+    """
+    rows = db.execute(
+        select(Question.subject_id, Question.type, Question.difficulty, func.count())
+        .where(Question.is_active.is_(True), Question.is_draft.is_(False))
+        .group_by(Question.subject_id, Question.type, Question.difficulty)).all()
+
+    subjects = {s.id: s for s in db.scalars(
+        select(Subject).order_by(Subject.position, Subject.name)).all()}
+
+    grid: dict[str, dict[str, int]] = {}
+    totals: dict[str, int] = {}
+    for subject_id, qtype, level, count in rows:
+        key = str(subject_id) if subject_id else "unsorted"
+        cell = f"{qtype.value}:{level.value}"
+        grid.setdefault(key, {})[cell] = grid.setdefault(key, {}).get(cell, 0) + count
+        totals[key] = totals.get(key, 0) + count
+
+    out = [
+        {"subject_id": s.id, "subject": s.name, "cells": grid.get(str(s.id), {}),
+         "total": totals.get(str(s.id), 0)}
+        for s in subjects.values()
+    ]
+    if "unsorted" in grid:
+        out.append({"subject_id": None, "subject": "Not filed under a subject",
+                    "cells": grid["unsorted"], "total": totals["unsorted"]})
+
+    return {
+        "subjects": out,
+        "types": [t.value for t in QuestionType],
+        "levels": [d.value for d in Difficulty],
+    }
+
+
+@router.get("/analytics/levels")
+def declared_against_measured(
+    min_answers: int = Query(default=ENOUGH, ge=1, le=1000),
+    db: Session = Depends(get_db), _: User = Depends(require_admin),
+):
+    """Where the level an author declared disagrees with what candidates did.
+
+    The bank's own numbers say the level is barely trusted — on a real bank of
+    38 questions, 35 were marked basic and none advanced. That is not a bank
+    where everything is easy; it is a field nobody fills in honestly, because
+    nothing has ever checked it.
+
+    Now something can. This is the same success rate the question report uses,
+    turned back into a level and held against the one on the question.
+    """
+    finished = db.scalars(select(ExamAttempt).where(
+        ExamAttempt.status.in_((AttemptStatus.SUBMITTED, AttemptStatus.EXPIRED,
+                                AttemptStatus.TERMINATED)))).all()
+    if not finished:
+        return {"questions": [], "attempts": 0}
+
+    answers = db.scalars(select(CandidateAnswer).where(
+        CandidateAnswer.attempt_id.in_([a.id for a in finished]))).all()
+
+    tally: dict[int, list[int]] = {}
+    for answer in answers:
+        served, right = tally.setdefault(answer.question_id, [0, 0])
+        tally[answer.question_id] = [
+            served + 1,
+            right + (1 if answer.max_score > 0 and answer.final_score >= answer.max_score else 0),
+        ]
+
+    questions = {q.id: q for q in db.scalars(
+        select(Question).where(Question.id.in_(tally or [0]))).all()}
+
+    out = []
+    for question_id, (served, right) in tally.items():
+        question = questions.get(question_id)
+        if question is None or served < min_answers:
+            continue
+        rate = right / served
+        measured = measured_level(rate)
+        declared = question.difficulty.value
+        out.append({
+            "question_id": question_id, "code": question.code, "title": question.title,
+            "subject": question.subject.name if question.subject else None,
+            "declared": declared, "measured": measured,
+            "success_rate": round(rate, 3), "served": served,
+            "agrees": declared == measured,
+        })
+
+    order = {"basic": 0, "medium": 1, "advanced": 2}
+    # The ones furthest from what was claimed first; that is the whole point.
+    out.sort(key=lambda r: -abs(order[r["declared"]] - order[r["measured"]]))
+    return {"questions": out, "attempts": len(finished),
+            "disagree": sum(1 for r in out if not r["agrees"])}

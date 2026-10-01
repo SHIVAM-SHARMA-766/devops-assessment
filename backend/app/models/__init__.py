@@ -165,6 +165,35 @@ class QuestionEnvironment(Base, TimestampMixin):
     boot_timeout_seconds: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
 
 
+class Subject(Base, TimestampMixin):
+    """What an exam is about, one level above the tags.
+
+    Tags say what a question covers — permissions, branching, ports. A subject
+    says which body of knowledge it belongs to: DevOps, Java, SQL, Aptitude.
+    They were the same thing until a bank of 38 questions had 26 tags sitting at
+    three different levels of abstraction, with the question's code taken from
+    whichever one the author happened to type first.
+
+    Rows, not an enum in code. The reason the bank dropped fixed modules in the
+    first place was that any list an admin picks on day one is outgrown, and
+    hard-coding subjects here would be the same mistake wearing a different
+    name. A subject is created, renamed and retired by whoever runs the bank.
+    """
+
+    __tablename__ = "subjects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    # Two to five letters that lead a question code: DEVOPS -> DVO, Java -> JAV.
+    # Stored rather than derived, because a code that has been read aloud in a
+    # review meeting must not change when somebody renames the subject.
+    prefix: Mapped[str] = mapped_column(String(8), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Retired rather than deleted: the questions keep pointing at it.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class Question(Base, TimestampMixin):
     __tablename__ = "questions"
 
@@ -195,6 +224,12 @@ class Question(Base, TimestampMixin):
     # enumeration an admin picks on day one, and a question is usually about
     # more than one thing.
     tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    # Which body of knowledge this belongs to. Nullable because a bank built
+    # before subjects existed has none, and an unsorted question is better than
+    # one filed under a guess.
+    subject_id: Mapped[int | None] = mapped_column(
+        ForeignKey("subjects.id", ondelete="SET NULL"), index=True)
+    subject: Mapped["Subject | None"] = relationship(lazy="joined")
     time_limit_seconds: Mapped[int | None] = mapped_column(Integer)
 
     # A question being written is not a question anyone can be asked. Drafts

@@ -14,8 +14,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import client_ip
 from app.api import (admin_analytics, admin_bank, admin_exams, admin_forms,
-                     admin_results, admin_rows, admin_settings, auth, candidate,
-                     execution, public)
+                     admin_results, admin_rows, admin_settings, admin_subjects,
+                     auth, candidate, execution, public)
 from app.config import settings
 from app.core.observability import (actor, new_request_id, request_id,
                                     setup as setup_logging)
@@ -144,6 +144,7 @@ app.include_router(admin_forms.router, prefix=API)
 app.include_router(admin_rows.router, prefix=API)
 app.include_router(admin_results.router, prefix=API)
 app.include_router(admin_settings.router, prefix=API)
+app.include_router(admin_subjects.router, prefix=API)
 app.include_router(candidate.router, prefix=API)
 app.include_router(execution.router, prefix=API)
 

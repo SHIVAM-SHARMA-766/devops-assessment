@@ -103,22 +103,32 @@ def main():
           psql("SELECT count(*) FROM users WHERE role = 'ADMIN'", SCRATCH) != "0", True)
 
     section("a database from before migrations is caught up, not clobbered")
-    # What an older deployment looks like: the tables are there, some of the
-    # later columns are not, and nothing is stamped.
+    # An older deployment has the shape of the baseline and nothing after it.
+    # Built by migrating to the baseline and stopping, rather than by dropping
+    # the handful of things added since: that list grows with every migration,
+    # and a simulation that falls behind it tests the wrong thing.
+    psql(f'DROP DATABASE IF EXISTS {SCRATCH}', "postgres")
+    psql(f'CREATE DATABASE {SCRATCH} OWNER assessment', "postgres")
+    compose("api", "alembic", "upgrade", "0001_initial", database=SCRATCH)
     psql("INSERT INTO users (email, full_name, password_hash, role, is_active, created_at) "
          "VALUES ('keep-me@example.com', 'Keep Me', 'x', 'CANDIDATE', true, now())", SCRATCH)
     psql("ALTER TABLE questions DROP COLUMN snippet", SCRATCH)
-    psql("ALTER TABLE mail_settings DROP COLUMN provider", SCRATCH)
     psql("DROP TABLE alembic_version", SCRATCH)
-    check("the older database is missing what was added later",
+    check("it has the baseline's tables", "questions.id" in columns(SCRATCH), True)
+    check("but not what came after", "questions.subject_id" in columns(SCRATCH), False)
+    check("nor a column the old patch list used to add",
           "questions.snippet" in columns(SCRATCH), False)
+    check("and nothing says which revision it is on",
+          "alembic_version.version_num" in columns(SCRATCH), False)
 
     r = compose("api", "python3", "-c", "from app.main import bootstrap; bootstrap()",
                 database=SCRATCH)
     check("starting against it succeeds", r.returncode, 0)
-    check("the missing column is put back", "questions.snippet" in columns(SCRATCH), True)
-    check("and the later one too", "mail_settings.provider" in columns(SCRATCH), True)
-    check("it is stamped rather than rebuilt",
+    check("the catch-up puts back what it was missing",
+          "questions.snippet" in columns(SCRATCH), True)
+    check("and the migrations since the baseline are applied",
+          "questions.subject_id" in columns(SCRATCH), True)
+    check("it ends up on the same revision as the running database",
           psql("SELECT version_num FROM alembic_version", SCRATCH), health["schema"])
     check("and nothing in it was destroyed",
           psql("SELECT full_name FROM users WHERE email = 'keep-me@example.com'", SCRATCH),

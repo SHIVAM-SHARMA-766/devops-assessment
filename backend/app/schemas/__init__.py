@@ -126,6 +126,7 @@ class QuestionIn(BaseModel):
     explanation: str | None = None
     snippet: str | None = None
     tags: list[str] = Field(default_factory=list)
+    subject_id: int | None = None
     time_limit_seconds: int | None = None
     is_draft: bool = False
 
@@ -193,6 +194,7 @@ class QuestionAdminOut(ORMModel):
     explanation: str | None
     snippet: str | None
     tags: list
+    subject_id: int | None = None
     time_limit_seconds: int | None
     accepted_answers: list
     case_sensitive: bool
@@ -375,6 +377,40 @@ class EventIn(BaseModel):
 class ReviewIn(BaseModel):
     updated_score: float = Field(ge=-1000, le=1000)
     comment: str = ""
+
+
+class SubjectIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    # Blank means "work one out from the name". Only used when the subject is
+    # created; a rename never rewrites codes that already carry it.
+    prefix: str = Field(default="", max_length=8)
+    description: str = ""
+    position: int = Field(default=0, ge=0, le=999)
+    is_active: bool = True
+
+
+class SubjectOut(BaseModel):
+    id: int
+    name: str
+    prefix: str
+    description: str
+    position: int
+    is_active: bool
+    questions: int
+
+
+class BulkQuestionIn(BaseModel):
+    question_ids: list[int] = Field(min_length=1)
+    action: Literal["assign_subject", "add_tags", "remove_tags", "archive", "restore"]
+    # None with assign_subject means "file these under nothing", which is how a
+    # question gets taken out of a subject without being given another.
+    subject_id: int | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class TagRenameIn(BaseModel):
+    old: str = Field(min_length=1, max_length=64)
+    new: str = Field(min_length=1, max_length=64)
 
 
 class QuestionPreviewIn(QuestionIn):

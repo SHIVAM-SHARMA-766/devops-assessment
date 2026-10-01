@@ -88,20 +88,27 @@ def tag_prefix(tags: list[str] | None) -> str:
     return letters[:4]
 
 
-def code_prefix(tags: list[str] | None, qtype: str = "") -> str:
+def code_prefix(tags: list[str] | None, qtype: str = "",
+                subject_prefix: str | None = None) -> str:
     """`MCQ-LNX`: what the question is, then what it is about.
 
     Type leads because that is how the bank is read — an admin looking for
-    another multiple choice question scans a column of MCQ codes — and the tag
-    follows so the code still says what the question covers. A question with no
-    tags is simply `MCQ-0007`.
+    another multiple choice question scans a column of MCQ codes — and the
+    subject follows so the code still says what the question covers.
+
+    The subject decides it when there is one. It used to be the first tag the
+    author happened to type, which made MCQ-PERM-0001 and MCQ-LNX-0001 the same
+    kind of question labelled differently by accident. The tag is still the
+    fallback, because a bank built before subjects existed has codes that were
+    derived that way and they must keep working.
     """
     kind = TYPE_PREFIXES.get((qtype or "").lower(), "Q")
-    subject = tag_prefix(tags)
+    subject = (subject_prefix or "").strip().upper() or tag_prefix(tags)
     return f"{kind}-{subject}" if subject else kind
 
 
-def question_code(db: Session, tags: list[str] | None, qtype: str = "") -> str:
+def question_code(db: Session, tags: list[str] | None, qtype: str = "",
+                  subject_prefix: str | None = None) -> str:
     """A readable code derived from what the question is and what it covers.
 
     Codes are read aloud in review meetings and typed into search boxes, so they
@@ -109,7 +116,7 @@ def question_code(db: Session, tags: list[str] | None, qtype: str = "") -> str:
     """
     from app.models import Question
 
-    prefix = code_prefix(tags, qtype)
+    prefix = code_prefix(tags, qtype, subject_prefix)
     existing = db.scalars(
         select(Question.code).where(Question.code.like(f"{prefix}-%"))
     ).all()

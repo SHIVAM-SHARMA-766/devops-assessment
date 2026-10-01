@@ -65,6 +65,7 @@ export const BLANK = {
   expected_time_minutes: null as number | null,
   explanation: "", snippet: "",
   tags: [] as string[],
+  subject_id: null as number | null,
   accepted_answers: [] as (AcceptedAnswer | string)[],
   case_sensitive: false, ignore_trailing_slash: false,
   max_answer_length: null as number | null, review_unmatched: true,
@@ -350,6 +351,10 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   const [prefixes, setPrefixes] = useState<{ prefixes: Record<string, string>;
                                             types: Record<string, string> }>(
     { prefixes: {}, types: {} });
+  const [subjects, setSubjects] = useState<any[]>([]);
+  useEffect(() => {
+    api.get<any[]>("/admin/subjects").then(setSubjects).catch(() => {});
+  }, []);
   useEffect(() => {
     api.get<any>("/admin/questions/code-prefixes")
       .then((r) => setPrefixes({ prefixes: r.prefixes || {}, types: r.types || {} }))
@@ -566,8 +571,18 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
               </select>
             </Field>
           </div>
+          <Field label="Subject"
+                 hint="Which body of knowledge this belongs to. It names the question's code.">
+            <select className="input" value={form.subject_id ?? ""}
+                    onChange={(e) => set({ subject_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">Not filed yet</option>
+              {subjects.map((s: any) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </Field>
           <Field label="Tags"
-                 hint="Exam rows find this question by these tags, so add every subject it belongs to. The first one names the code.">
+                 hint="Exam rows find this question by these tags. The subject says which bank it is in; tags say what it covers.">
             <TagInput value={form.tags} onChange={(t) => set({ tags: t })} suggestions={tags} />
           </Field>
           <Field label="Title" hint="What the candidate sees on the question card.">
