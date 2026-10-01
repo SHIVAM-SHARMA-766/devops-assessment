@@ -21,10 +21,14 @@ for the drive; that instance is stopped and the project now runs on one machine
 through `docker compose`, on port 3000. Everything in this document applies to
 either.
 
-**Verified by a thousand-odd checks** across twenty-seven suites that run against a live
+**Verified by 989 checks** across twenty-seven suites that run against a live
 stack — no mocks, real containers, real browsers. `bash tests/run_all.sh` runs
 all of them and refuses to run at all if candidates are registered on a live exam
 on that host.
+
+Every push runs all of them in GitHub Actions, firewall rules included — which
+makes CI stricter than a development machine, where the sandbox lockdown needs
+root and is usually skipped.
 
 **Known gaps**, in the order they are worth closing:
 

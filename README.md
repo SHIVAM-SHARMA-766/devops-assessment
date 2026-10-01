@@ -250,7 +250,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-999 checks across twenty-seven suites, run against the live stack:
+989 checks across twenty-seven suites, run against the live stack on every push:
 
 | Suite | Checks | Covers |
 |---|---|---|
