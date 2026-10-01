@@ -231,7 +231,7 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
                       <th className="th text-center">Serve</th>
                       <th className="th text-center">Marks</th>
                       <th className="th">Picked</th>
-                      <th className="th sr-only">Remove</th>
+                      <th className="th" aria-label="Remove" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">

@@ -104,7 +104,7 @@ export function Results() {
           <Table head={<tr><th className="th">Candidate</th><th className="th">Score</th>
                           <th className="th">Percentage</th><th className="th">Outcome</th>
                           <th className="th">Time taken</th><th className="th">Flags</th>
-                          <th className="th">Submitted</th><th className="th sr-only">Review</th></tr>}>
+                          <th className="th">Submitted</th><th className="th" aria-label="Review" /></tr>}>
             {rows.map((r: any) => (
               <tr key={r.attempt_id} className={r.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
                 <td className="td"><p className="font-medium text-ink">{r.candidate}</p>
@@ -206,7 +206,7 @@ export function AdminDashboard() {
               <Table head={<tr>
                        <th className="th">Exam</th><th className="th">Status</th>
                        <th className="th">Code</th><th className="th">Duration</th>
-                       <th className="th sr-only">Open</th></tr>}>
+                       <th className="th" aria-label="Open" /></tr>}>
                 {[...live, ...scheduled, ...draft].slice(0, 8).map((e) => (
                   <Row key={e.id} onClick={() => nav(`/admin/exams/${e.id}`)}>
                     <td className="td font-medium">{e.title}</td>

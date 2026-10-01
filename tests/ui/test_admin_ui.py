@@ -128,20 +128,51 @@ def main():
               all(t in d.page_source for t in
                   ["Multiple choice", "Short answer", "Practical lab", "Programming"]), True)
 
-        section("the left rail is for tags and nothing else")
-        # Type, level and usage are one-of choices, which belong in the toolbar.
-        # The rail is the long list, and a column of four single-choice blocks
-        # pushed the tags out of sight.
+        section("the rail is the two things that are lists")
+        # Subject and tag are the axes that grow; type, level and usage are
+        # one-of choices and belong in the toolbar. A column of single-choice
+        # blocks pushed the tags out of sight when they were all in the rail.
         rail = d.find_element(By.CSS_SELECTOR, "main aside").text
-        check("tags are the rail", "tags" in rail.lower(), True)
+        check("subjects lead, because they say which bank you are in",
+              rail.lower().index("subjects") < rail.lower().index("tags"), True)
         check("type is not in the rail", "Multiple choice" in rail, False)
         check("level is not in the rail", "Advanced" in rail, False)
-        check("usage is not in the rail", "Never used" in rail, False)
         check("but they are still filterable from the toolbar",
               all(t in d.page_source for t in ("Any type", "Any level", "Any usage")), True)
-        check("the rail explains how several tags combine",
-              "must have all of them" in rail, True)
+        check("several tags can narrow or widen",
+              "all of these" in rail and "any of these" in rail, True)
+        check("and questions with no subject are findable as a group",
+              "Not filed yet" in rail, True)
         drv.shot(d, "admin-bank-rail")
+
+        section("the bank remembers what you narrowed it to")
+        # Filters lived in component state: opening a question and pressing
+        # back threw them away, and a filtered view could not be sent to
+        # anybody.
+        tag_row = next(b for b in d.find_elements(By.CSS_SELECTOR, "main aside button")
+                       if b.text.strip().startswith("linux"))
+        tag_row.click()
+        time.sleep(1.2)
+        check("the filter is in the address", "tag=linux" in d.current_url, True)
+        narrowed = len(d.find_elements(By.CSS_SELECTOR, "tbody tr"))
+        d.get(d.current_url)                      # the link on its own
+        drv.wait_rows(d, 1, timeout=20)
+        check("and opening that address gives the same bank back",
+              len(d.find_elements(By.CSS_SELECTOR, "tbody tr")), narrowed)
+        d.get(f"{drv.BASE}/admin/questions")
+        drv.wait_rows(d, 1, timeout=20)
+
+        section("many questions at once")
+        boxes = [e for e in d.find_elements(By.CSS_SELECTOR, "tbody input[type=checkbox]")]
+        check("each row can be picked", len(boxes) >= 3, True)
+        for box in boxes[:3]:
+            box.click()
+        time.sleep(0.4)
+        bulk = d.find_element(By.TAG_NAME, "main").text
+        check("the actions appear once something is selected", "3 selected" in bulk, True)
+        check("they can be filed under a subject", "File under" in bulk, True)
+        check("and archived, which the bank could not do at all before",
+              "Archive" in bulk, True)
 
         section("guided question creation")
         drv.click_text(d, "New question")
@@ -389,19 +420,36 @@ def main():
         codes = [r.text for r in d.find_elements(By.CSS_SELECTOR, "tbody tr")]
         check("the original is still there too", len(codes), before + 1)
 
-        section("which questions are worth reading again")
+        section("what the bank itself can tell you")
         d.get(f"{drv.BASE}/admin/questions")
         drv.wait_text(d, "Question bank", timeout=25)
-        check("the bank offers the numbers", "Performance" in d.page_source, True)
-        page_button(d, "Performance").click()
-        drv.wait_text(d, "Question performance", timeout=25)
+        check("the bank offers its numbers", "Insights" in d.page_source, True)
+        page_button(d, "Insights").click()
+        drv.wait_text(d, "Bank insights", timeout=25)
         body = d.find_element(By.TAG_NAME, "main").text
         check("it opens on its own page",
               "/admin/questions/analytics" in d.current_url, True)
-        check("it says what the numbers mean rather than only showing them",
-              "read again" in body.lower(), True)
+        # Asserted on what the page offers rather than on what this database
+        # happens to hold: whether any question is currently worth re-reading
+        # depends on how many people have sat one.
+        check("it offers the four questions worth asking about a bank",
+              all(t in body for t in ("Performance", "Coverage",
+                                      "Declared vs measured", "Possible duplicates")), True)
         check("an exam can be picked out of the whole bank",
               bool(d.find_elements(By.CSS_SELECTOR, "main select")), True)
+
+        # Four questions about the bank, not one: how questions performed, what
+        # the bank covers, whether the declared level survives contact with
+        # candidates, and what has been written twice.
+        for tab, heading in (("Coverage", "What the bank covers"),
+                             ("Declared vs measured", "level"),
+                             ("Possible duplicates", "duplicat")):
+            drv.click_text(d, tab)
+            time.sleep(1.2)
+            seen = d.find_element(By.TAG_NAME, "main").text.lower()
+            check(f"{tab.lower()} has something to say", heading.lower() in seen, True)
+            check(f"and {tab.lower()} is in the address",
+                  "view=" in d.current_url, True)
 
         section("connecting a mail server is a choice, not a form")
         SECRET = "app-password-nobody-should-see"

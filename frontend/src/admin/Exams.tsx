@@ -88,7 +88,7 @@ export function ExamList() {
                    <th className="th">Exam</th><th className="th">Status</th>
                    <th className="th">Code</th><th className="th">Duration</th>
                    <th className="th">Window</th><th className="th">Pass</th>
-                   <th className="th sr-only">Actions</th></tr>}>
+                   <th className="th" aria-label="Actions" /></tr>}>
             {shown.map((e) => (
               <Row key={e.id} onClick={() => nav(`/admin/exams/${e.id}`)}>
                 <td className="td">
@@ -689,7 +689,7 @@ function CandidatesCard({ examId }: { examId: number }) {
                  <th className="th">Candidate</th><th className="th">Candidate ID</th>
                  <th className="th">Registered</th><th className="th">Rules</th>
                  <th className="th">Status</th><th className="th">Score</th>
-                 <th className="th">Flags</th><th className="th sr-only">Open</th>
+                 <th className="th">Flags</th><th className="th" aria-label="Open" />
                </tr>}>
           {data.candidates.map((c: any) => (
             <tr key={c.user_id}

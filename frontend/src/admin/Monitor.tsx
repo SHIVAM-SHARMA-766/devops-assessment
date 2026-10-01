@@ -176,7 +176,7 @@ export function Monitor() {
           <Table head={<tr><th className="th">Candidate</th><th className="th">Status</th>
                           <th className="th w-56">Progress</th><th className="th">Left</th>
                           <th className="th">Violations</th>
-                          <th className="th sr-only">Review</th></tr>}>
+                          <th className="th" aria-label="Review" /></tr>}>
             {data.candidates.map((c: any) => {
               const st = STATUS[c.status] ?? STATUS.not_started;
               return (

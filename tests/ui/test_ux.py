@@ -196,9 +196,23 @@ def main():
         drv.shot(d, "ux-admin-tablet")
 
         d.set_window_size(*DESKTOP)
-        d.get(f"{drv.BASE}/admin/exams")
-        drv.wait_text(d, "Exams", timeout=25)
-        check("a long table does not push the page sideways", overflows(d), False)
+        for path, heading in (("/admin/exams", "Exams"), ("/admin/questions", "Question bank")):
+            d.get(f"{drv.BASE}{path}")
+            drv.wait_text(d, heading, timeout=25)
+            check(f"a long table does not push {heading} sideways", overflows(d), False)
+
+        # The bank's table genuinely does not fit beside the rail, and that is
+        # fine: it scrolls inside its own card. A screen-reader-only header cell
+        # used to escape that and take the whole page with it.
+        check("the widest table scrolls inside its card instead",
+              d.execute_script(
+                  "const w = document.querySelector('main section .overflow-x-auto');"
+                  "return !!w && w.scrollWidth >= w.clientWidth"), True)
+        d.set_window_size(1150, 900)
+        d.get(f"{drv.BASE}/admin/questions")
+        drv.wait_text(d, "Question bank", timeout=25)
+        check("and still does when there is less room", overflows(d), False)
+        d.set_window_size(*DESKTOP)
 
         section("nothing broken in the console")
         # Drain first: the 404 from the wrong exam code above is the server

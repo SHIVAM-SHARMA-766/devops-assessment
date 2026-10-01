@@ -168,7 +168,12 @@ export function Layout() {
             </div>
           </header>
 
-          <main className="mx-auto max-w-[1440px] px-4 py-6 lg:px-8 2xl:max-w-[1800px]"><Outlet /></main>
+          {/* clip, not hidden: hidden would make this a scroll container and the
+            sticky rails and action bars inside it would stick to the wrong
+            thing. A dense table scrolls inside its own card; it does not get
+            to move the page. */}
+        <main className="mx-auto min-w-0 max-w-[1440px] overflow-x-clip px-4 py-6
+                         lg:px-8 2xl:max-w-[1800px]"><Outlet /></main>
         </div>
       </div>
     </CrumbCtx.Provider>
