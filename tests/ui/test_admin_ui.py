@@ -203,6 +203,59 @@ def main():
         check("and the author is told where it comes from",
               "Assigned on save, from the type and the first tag" in d.page_source, True)
 
+        section("sitting one question, to feel the clock")
+        # Checked here rather than on the whole paper: that one runs ninety
+        # minutes, and a display in whole minutes does not visibly move inside
+        # a test's patience. This one runs for the question's expected time.
+        drv.click_text(d, "Sit this question as a candidate")
+        time.sleep(1.5)
+        check("the editor can put the question in an exam",
+              "No answer here is recorded" in d.find_element(By.TAG_NAME, "body").text, True)
+        clock = lambda: next(e.text for e in d.find_elements(By.CSS_SELECTOR, "header span")
+                             if "left" in e.text)
+        started = clock()
+        time.sleep(3.5)
+        check("and the clock actually runs", clock() != started, True)
+        d.find_element(By.TAG_NAME, "body").send_keys(u"\ue00c")       # Escape
+        time.sleep(0.8)
+        check("escape gives the editor back",
+              "Question text" in d.find_element(By.TAG_NAME, "main").text, True)
+
+        section("the bank says it already has this one")
+        # The duplicates report finds them afterwards; this is for not writing
+        # one. Typing a title that exists should say so while it is being typed.
+        existing = a.get("/admin/questions/browse?limit=1&type=mcq").json()["items"][0]
+        title_box = next(e for e in d.find_elements(By.CSS_SELECTOR, "main input.input")
+                         if e.get_attribute("placeholder") == "Current working directory")
+        title_box.send_keys(existing["title"])
+        time.sleep(2)
+        check("it names what the bank already holds",
+              "already holds" in d.find_element(By.TAG_NAME, "main").text, True)
+        check("and links to it", existing["code"] in d.page_source, True)
+        title_box.clear()
+        title_box.send_keys("Which command lists files in a directory")
+        time.sleep(2)
+
+        section("things that are not wrong but are usually a mistake")
+        options = [e for e in d.find_elements(By.CSS_SELECTOR, "main input.input")
+                   if (e.get_attribute("placeholder") or "").startswith("Option")]
+        for box, text in zip(options, ["ls", "Pwd", "cd", "whoami"]):
+            box.send_keys(text)
+        time.sleep(1.2)
+        advice = d.find_element(By.TAG_NAME, "main").text
+        check("mixed capitalisation in the options is pointed out",
+              "start with a capital" in advice, True)
+        check("and it is clear none of it blocks a save",
+              "nothing here stops you saving" in advice.lower(), True)
+        for box in options:
+            box.clear()
+
+        section("writing the next question is not a trip through the bank")
+        check("the editor offers to go straight on",
+              "Save and write another" in d.page_source, True)
+        check("a picture can go in the question",
+              "Add a picture" in d.page_source, True)
+
         section("the checklist says what is still missing")
         check("it lists the sections of this question",
               all(t in d.page_source for t in ("Basics", "Question", "Options", "Scoring")), True)
@@ -464,6 +517,51 @@ def main():
               "Show answers" in d.find_element(By.TAG_NAME, "body").text, True)
         drv.shot(d, "admin-exam-preview")
 
+        section("and what sitting it feels like")
+        # The paper view says what is on the paper. It cannot say what the exam
+        # feels like — a clock running down, a palette filling in, a submit
+        # button you are not sure about — which is the part an author is
+        # judging and could only judge by taking the paper themselves.
+        next(b for b in d.find_elements(By.TAG_NAME, "button")
+             if b.text.strip() == "Sit it").click()
+        time.sleep(1.5)
+        body = d.find_element(By.TAG_NAME, "body").text
+        check("it says plainly that it is a preview",
+              "No answer here is recorded" in body, True)
+        check("there is a clock", "left" in body, True)
+        check("and a submit button", "Submit exam" in body, True)
+        check("and a question can be marked for review", "Mark for review" in body, True)
+        check("it is the browser window, not the screen",
+              d.execute_script("return document.fullscreenElement === null"), True)
+
+        # Walk to a question that has options: the paper also holds a lab and a
+        # programming question, and neither is answered by clicking.
+        picked = False
+        for n in range(len(d.find_elements(By.CSS_SELECTOR, "aside button"))):
+            d.find_elements(By.CSS_SELECTOR, "aside button")[n].click()
+            time.sleep(0.5)
+            if d.find_elements(By.CSS_SELECTOR, "[role=button]"):
+                picked = True
+                break
+        check("a question with options can be reached", picked, True)
+        d.find_elements(By.CSS_SELECTOR, "[role=button]")[0].click()
+        time.sleep(0.6)
+        check("and answering one counts it",
+              "1/" in d.find_element(By.TAG_NAME, "header").text, True)
+        drv.shot(d, "admin-try-exam")
+
+        drv.click_text(d, "Submit exam…")
+        time.sleep(0.8)
+        check("submitting says nothing was submitted",
+              "Nothing was submitted" in d.find_element(By.TAG_NAME, "body").text, True)
+        # The one in the dialog, not the one in the bar behind it — which the
+        # dialog's own backdrop is covering, as it should be.
+        next(b for b in d.find_elements(By.CSS_SELECTOR, "[role=dialog] button")
+             if "Leave the preview" in b.text).click()
+        time.sleep(1)
+
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}/preview")
+        drv.wait_text(d, "Back to the exam", timeout=25)
         drv.click_text(d, "Back to the exam")
         drv.wait_text(d, "Question", timeout=25)
         check("and it gives the exam back", f"/admin/exams/{exam_id}" in d.current_url, True)

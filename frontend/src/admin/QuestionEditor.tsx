@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { Badge, Button, Card, Field, IconButton } from "../components/ui";
 import { PageHeader } from "../components/Layout";
@@ -305,6 +305,58 @@ export function checklistFor(form: any, languages: { key: string }[]): Check[] {
 }
 
 /** Everything that would be rejected by the API, checked before we send it. */
+/**
+ * Things that are not wrong but are usually a mistake.
+ *
+ * Kept apart from problems(): none of these stop a question being saved, and a
+ * checklist that refuses to go green over a full stop is a checklist people
+ * learn to ignore. They are the tells of a question written in a hurry, and
+ * they all read as sloppiness on exam day — which candidates notice, and which
+ * costs the paper its authority.
+ */
+export function advice(form: any): string[] {
+  const out: string[] = [];
+  const options = (form.options ?? []).filter((o: any) => (o.text ?? "").trim());
+  const texts = options.map((o: any) => o.text.trim());
+
+  if (new Set(texts.map((t: string) => t.toLowerCase())).size !== texts.length)
+    out.push("Two options say the same thing.");
+
+  // The longest option being the right one is the oldest tell in multiple
+  // choice, and candidates who cannot answer the question still spot it.
+  if (texts.length > 2) {
+    const longest = texts.reduce((a: string, b: string) => (b.length > a.length ? b : a));
+    const correct = options.find((o: any) => o.is_correct);
+    if (correct && correct.text.trim() === longest &&
+        longest.length > 1.6 * (texts.reduce((a: number, t: string) => a + t.length, 0) / texts.length))
+      out.push("The correct option is much longer than the others — a guessable giveaway.");
+  }
+
+  // Capitalisation that is consistent within a question looks deliberate;
+  // half and half looks like three authors.
+  const capitals = texts.filter((t: string) => /^[A-Z]/.test(t)).length;
+  if (texts.length > 1 && capitals !== 0 && capitals !== texts.length)
+    out.push("Some options start with a capital and some do not.");
+
+  const lastIsNone = /^(none|all) of (the above|these)/i.test(texts[texts.length - 1] ?? "");
+  if (lastIsNone && form.shuffle_options && !form.pin_last_option)
+    out.push('"None of the above" moves when the options are shuffled — pin it last.');
+
+  const body = (form.body_md ?? "").trim();
+  if (body && !/[?:.]$/.test(body) && !/```/.test(body))
+    out.push("The question text does not end in a question mark or a full stop.");
+  if (/ {2,}/.test(form.title ?? "") || (form.title ?? "") !== (form.title ?? "").trim())
+    out.push("The title has stray spacing.");
+  if (body.length > 0 && body.length < 15 && form.type !== "practical")
+    out.push("The question text is very short — a candidate may not know what is being asked.");
+
+  if ((form.tags ?? []).length === 1 && !form.subject_id)
+    out.push("One tag and no subject: this will be hard to find again.");
+
+  return out;
+}
+
+
 function problems(form: any, languages: { key: string }[] = []): string[] {
   const out: string[] = [];
   if (form.title.trim().length < 3) out.push("Give the question a title.");
@@ -352,6 +404,10 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                                             types: Record<string, string> }>(
     { prefixes: {}, types: {} });
   const [subjects, setSubjects] = useState<any[]>([]);
+  const [similar, setSimilar] = useState<any[]>([]);
+  // Reset to a blank form of the same shape, so a sitting spent writing twenty
+  // questions is twenty questions rather than twenty round trips.
+  const [written, setWritten] = useState(0);
   useEffect(() => {
     api.get<any[]>("/admin/subjects").then(setSubjects).catch(() => {});
   }, []);
@@ -371,6 +427,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   }, [form.tags, form.type, prefixes]);
 
   const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
+  const titleRef = useRef<HTMLInputElement | null>(null);
   const issues = useMemo(() => (form.type ? problems(form, languages) : []), [form, languages]);
 
   // Accepted answers are stored either as bare strings, which is what every
@@ -391,9 +448,52 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   const outcomes = useMemo(() => scoreTable(form, penalty), [form, penalty]);
   const checklist = useMemo(() => (form.type ? checklistFor(form, languages) : []),
                             [form, languages]);
+  const warnings = useMemo(() => (form.type ? advice(form) : []), [form]);
+
+  // What the bank already holds that looks like this. Asked while the question
+  // is being written rather than reported afterwards: the point is that the
+  // duplicate is never created.
+  useEffect(() => {
+    const title = (form.title ?? "").trim();
+    if (title.length < 8) { setSimilar([]); return; }
+    const timer = setTimeout(() => {
+      const q = new URLSearchParams({ title, body_md: (form.body_md ?? "").slice(0, 2000) });
+      if (form.type) q.set("type", form.type);
+      if (question?.id) q.set("exclude", String(question.id));
+      api.get<any>(`/admin/questions/similar?${q}`)
+        .then((r) => setSimilar(r.matches)).catch(() => {});
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [form.title, form.body_md, form.type, question?.id]);
+
+  // A subject decides what its questions are usually worth. Applied only when
+  // the subject changes on a question nobody has saved yet, so it is a starting
+  // point rather than something that overwrites a deliberate number.
+  const lastSubject = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    const picked = subjects.find((s: any) => s.id === form.subject_id);
+    const changed = lastSubject.current !== undefined &&
+                    lastSubject.current !== form.subject_id;
+    lastSubject.current = form.subject_id ?? null;
+    if (!changed || !picked || savedId) return;
+    set({ marks: picked.default_marks,
+          negative_percent: picked.default_negative_percent ?? form.negative_percent });
+  }, [form.subject_id, subjects]);
   const done = checklist.filter((c) => c.state === "ok").length;
   const ready = checklist.length > 0 && done === checklist.length && issues.length === 0;
   const chosen = TYPES.find((t) => t.value === form.type);
+
+  // Ctrl+S to save, Ctrl+Enter to save and start the next one. An author
+  // filling a bank in one sitting should not have to find a button each time.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === "s") { e.preventDefault(); save(issues.length > 0); }
+      if (e.key === "Enter" && issues.length === 0) { e.preventDefault(); save(false, true); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
 
   const pickType = (value: string) => {
     // Sensible defaults per type, so a new question is usable immediately.
@@ -412,7 +512,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
     set({ type: value, ...defaults[value] });
   };
 
-  const save = async (asDraft = false) => {
+  const save = async (asDraft = false, andAnother = false) => {
     // A draft is saved as it stands: half a question is exactly what a draft is
     // for, and the checklist already says what is still missing.
     if (!asDraft && issues.length) { setError(issues[0]); return; }
@@ -430,6 +530,27 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         setForm((f: any) => ({ ...f, code: saved.code, is_draft: true }));
         setSavedId(saved.id);
         toast.success(`Draft saved as ${saved.code}`);
+      } else if (andAnother) {
+        // The next question is almost always the same shape as this one: same
+        // type, same subject, same tags, same marks. Writing seventy-two of
+        // them meant seventy-two trips back through the bank.
+        setWritten((n) => n + 1);
+        setSavedId(undefined);
+        setSimilar([]);
+        setForm((f: any) => ({
+          ...BLANK,
+          type: f.type, subject_id: f.subject_id, tags: f.tags,
+          difficulty: f.difficulty, marks: f.marks,
+          negative_percent: f.negative_percent, negative_marks: f.negative_marks,
+          expected_time_minutes: f.expected_time_minutes,
+          environment_id: f.environment_id,
+          allowed_languages: f.allowed_languages, starters: f.starters,
+          time_limit_seconds: f.time_limit_seconds,
+          accepted_answers: f.type === "short" ? [{ value: "", kind: "text" }] : [],
+        }));
+        toast.success(`${saved.code} added — next one`);
+        window.scrollTo({ top: 0 });
+        setTimeout(() => titleRef.current?.focus(), 50);
       } else {
         toast.success(isNew ? "Question added to the bank" : "Question updated");
         onSaved();
@@ -585,8 +706,33 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                  hint="Exam rows find this question by these tags. The subject says which bank it is in; tags say what it covers.">
             <TagInput value={form.tags} onChange={(t) => set({ tags: t })} suggestions={tags} />
           </Field>
+          {similar.length > 0 && (
+            <div role="status"
+                 className="rounded-lg border border-warn/30 bg-warn-soft p-3 text-sm">
+              <p className="font-medium text-warn">
+                The bank already holds {similar.length === 1 ? "a question" : "questions"} like this
+              </p>
+              <ul className="mt-1.5 space-y-1">
+                {similar.map((m) => (
+                  <li key={m.id}>
+                    <a href={`/admin/questions/${m.id}`} target="_blank" rel="noreferrer"
+                       className="text-accent-text hover:underline">
+                      <span className="font-mono text-xs">{m.code}</span> {m.title}
+                    </a>
+                    <span className="ml-1.5 text-xs text-ink-muted">
+                      {Math.round(m.similarity * 100)}% alike
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1.5 text-xs text-ink-muted">
+                Writing it anyway is fine — two of the same on one paper is not.
+              </p>
+            </div>
+          )}
+
           <Field label="Title" hint="What the candidate sees on the question card.">
-            <input className="input" value={form.title}
+            <input className="input" value={form.title} ref={titleRef}
                    onChange={(e) => set({ title: e.target.value })}
                    placeholder="Current working directory" />
           </Field>
@@ -613,6 +759,9 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                     placeholder={"Set the scene, then ask the question.\n\n" +
                                  "**bold**  `inline code`  # heading  - bullet\n\n" +
                                  "```\n$ ls -l /srv\n```"} />
+          <ImageInsert onInsert={(markdown) =>
+            set({ body_md: `${form.body_md ?? ""}${(form.body_md ?? "").endsWith("\n") ? "" : "\n\n"}${markdown}\n` })} />
+
           <Field label="Code or output snippet (optional)"
                  hint="A config file, some command output, the code the question is about.">
             <textarea className="input min-h-[90px] bg-slate-900 font-mono text-[13px] text-slate-100"
@@ -953,6 +1102,20 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
           </div>
         )}
 
+        {/* Not wrong, usually a mistake. Kept apart from the list above,
+            because a checklist that refuses to go green over a full stop is a
+            checklist people learn to ignore. */}
+        {warnings.length > 0 && (
+          <div className="rounded-lg border border-line bg-raised p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+              Worth a look · nothing here stops you saving
+            </p>
+            <ul className="mt-1.5 space-y-1 text-sm text-ink-muted">
+              {warnings.map((w) => <li key={w}>• {w}</li>)}
+            </ul>
+          </div>
+        )}
+
         <div className="sticky bottom-0 -mx-1 flex items-center justify-end gap-2 border-t
                         border-line bg-app/90 px-1 py-3 backdrop-blur">
           {issues.length > 0 && (
@@ -960,6 +1123,13 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
           )}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button variant="secondary" onClick={() => save(true)} loading={busy}>Save draft</Button>
+          {isNew && (
+            <Button variant="secondary" onClick={() => save(false, true)} loading={busy}
+                    disabled={issues.length > 0}
+                    title="Save this one and start another with the same type, subject and tags (Ctrl+Enter)">
+              Save and write another
+            </Button>
+          )}
           <Button onClick={() => save(false)} loading={busy} disabled={issues.length > 0}>
             {isNew && !savedId ? "Add to bank" : "Save changes"}
           </Button>
@@ -1065,5 +1235,53 @@ function AnswerTester({ form }: { form: any }) {
         </div>
       )}
     </Field>
+  );
+}
+
+
+/**
+ * A picture, into the question text.
+ *
+ * Half a DevOps question is a screenshot — command output, a diagram, a broken
+ * config — and until now it had to be described in words. The markdown it
+ * writes refers to the image by id on this installation, which is the only
+ * shape the renderer accepts: a question cannot send a candidate's browser
+ * anywhere, which matters in a hall that is not supposed to have a route out.
+ */
+function ImageInsert({ onInsert }: { onInsert: (markdown: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement | null>(null);
+
+  const upload = async (file: File) => {
+    setBusy(true); setError("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      // The name is a poor description but a better one than nothing, and it
+      // is what a candidate reads if the file ever goes missing.
+      body.append("alt", file.name.replace(/\.[a-z]+$/i, "").replace(/[-_]+/g, " "));
+      const made = await api.upload<any>("/admin/questions/images", body);
+      onInsert(made.markdown);
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(false); if (input.current) input.current.value = ""; }
+  };
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" loading={busy}
+                onClick={() => input.current?.click()}>
+          Add a picture
+        </Button>
+        <span className="text-xs text-ink-muted">
+          PNG, JPEG or WebP. It goes into the question text where a candidate will see it.
+        </span>
+      </div>
+      <input ref={input} type="file" className="hidden"
+             accept="image/png,image/jpeg,image/webp"
+             onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+      {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
+    </div>
   );
 }

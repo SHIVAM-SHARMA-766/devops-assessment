@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { Badge, Button, ErrorState, Icon, Loading } from "../components/ui";
 import { CandidateQuestion } from "./QuestionPreview";
+import { TryExam } from "./TryExam";
 
 /**
  * The whole paper, as a candidate would be served it.
@@ -28,6 +29,7 @@ export function ExamPreview() {
   const [at, setAt] = useState(0);
   const [showKey, setShowKey] = useState(true);
   const [paged, setPaged] = useState(true);
+  const [trying, setTrying] = useState(false);
   const nav = useNavigate();
 
   const load = () => {
@@ -55,6 +57,11 @@ export function ExamPreview() {
   }, [total, paged, examId]);
 
   if (error) return <ErrorState message={error} onRetry={load} />;
+
+  if (trying && data) {
+    return <TryExam exam={data.exam} questions={data.questions}
+                    onClose={() => setTrying(false)} />;
+  }
 
   return (
     <div className="flex h-screen flex-col bg-app">
@@ -89,6 +96,11 @@ export function ExamPreview() {
                    checked={paged} onChange={(e) => setPaged(e.target.checked)} />
             One at a time
           </label>
+          <Button size="sm" variant="secondary" icon="play" disabled={!data || total === 0}
+                  title="The same paper with a clock running and a palette filling in"
+                  onClick={() => setTrying(true)}>
+            Sit it
+          </Button>
           {data?.varies && (
             <Button size="sm" variant="secondary" icon="refresh"
                     title="Draw the paper again, as it would be for somebody else"

@@ -530,6 +530,7 @@ function SubjectManager({ open, onClose, subjects }: {
   const [rows, setRows] = useState<any[]>(subjects);
   const [name, setName] = useState("");
   const [prefix, setPrefix] = useState("");
+  const [marks, setMarks] = useState(2);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
@@ -541,7 +542,8 @@ function SubjectManager({ open, onClose, subjects }: {
     if (!name.trim()) return;
     setBusy(true);
     try {
-      await api.post("/admin/subjects", { name: name.trim(), prefix: prefix.trim() });
+      await api.post("/admin/subjects", { name: name.trim(), prefix: prefix.trim(),
+                                         default_marks: marks });
       setName(""); setPrefix("");
       reload();
     } catch (e: any) { toast.error(e.message); }
@@ -573,10 +575,16 @@ function SubjectManager({ open, onClose, subjects }: {
                      onKeyDown={(e) => e.key === "Enter" && add()} />
             </Field>
           </div>
-          <div className="w-28">
+          <div className="w-24">
             <Field label="Code" hint="Leads the question code.">
               <input className="input uppercase" value={prefix} placeholder="auto" maxLength={8}
                      onChange={(e) => setPrefix(e.target.value)} />
+            </Field>
+          </div>
+          <div className="w-24">
+            <Field label="Marks" hint="What a new one starts at.">
+              <input className="input text-center tabular-nums" type="number" min={0.5} step={0.5}
+                     value={marks} onChange={(e) => setMarks(Number(e.target.value))} />
             </Field>
           </div>
           <Button onClick={add} loading={busy} disabled={!name.trim()}>Add</Button>
@@ -588,12 +596,14 @@ function SubjectManager({ open, onClose, subjects }: {
           </p>
         ) : (
           <Table head={<tr><th className="th">Subject</th><th className="th w-20">Code</th>
+                           <th className="th w-20 text-right">Marks</th>
                            <th className="th w-24 text-right">Questions</th>
                            <th className="th" aria-label="Actions" /></tr>}>
             {rows.map((s) => (
               <tr key={s.id}>
                 <td className="td font-medium text-ink">{s.name}</td>
                 <td className="td font-mono text-xs text-ink-muted">{s.prefix}</td>
+                <td className="td text-right tabular-nums text-ink-muted">{s.default_marks}</td>
                 <td className="td text-right tabular-nums">{s.questions}</td>
                 <td className="td text-right">
                   <IconButton icon="trash" label={`Delete ${s.name}`}

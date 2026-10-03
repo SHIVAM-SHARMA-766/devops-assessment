@@ -3,6 +3,8 @@ import { api } from "../lib/api";
 import { Icon } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { toQuestionBody } from "./questionBody";
+import { Button } from "../components/ui";
+import { TryExam } from "./TryExam";
 
 const TYPE_LABEL: Record<string, string> = {
   mcq: "Multiple choice", msq: "Multiple select", short: "Short answer",
@@ -30,6 +32,7 @@ export function QuestionPreview({ form }: { form: any }) {
   const [view, setView] = useState<any>(null);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState("");
+  const [trying, setTrying] = useState(false);
   const latest = useRef(0);
 
   // Exactly what Save would post, not the editor's raw state.
@@ -107,6 +110,22 @@ export function QuestionPreview({ form }: { form: any }) {
       )}
 
       <CandidateQuestion payload={c} author={author} dim={stale} />
+
+      {/* The card says what the question looks like. It cannot say what the
+          exam feels like — a clock running, a palette filling, a submit button
+          you are not sure about — and that is the part an author is judging. */}
+      <Button size="sm" variant="secondary" className="w-full" icon="play"
+              onClick={() => setTrying(true)}>
+        Sit this question as a candidate
+      </Button>
+
+      {trying && (
+        <TryExam exam={{ title: form.title || "Untitled question",
+                         duration_minutes: form.expected_time_minutes || 2,
+                         negative_marking: true }}
+                 questions={[{ ...c, position: 1, question_id: -1 }]}
+                 onClose={() => setTrying(false)} />
+      )}
     </div>
   );
 }
@@ -124,11 +143,29 @@ export function QuestionPreview({ form }: { form: any }) {
  * reason the API keeps it separate, so that merging it into the payload has to
  * be a deliberate act.
  */
-export function CandidateQuestion({ payload, author = {}, label, dim, interactive, className = "" }: {
+export function CandidateQuestion({ payload, author = {}, label, dim, interactive,
+                                   answer, onAnswer, bare, className = "" }: {
   payload: any; author?: any; label?: string; dim?: boolean;
-  interactive?: boolean; className?: string;
+  // Inside the exam chrome the metadata line is already above the card, and
+  // drawing it twice is the kind of thing a preview is supposed to catch.
+  interactive?: boolean; bare?: boolean; className?: string;
+  // Given both, the options become controls somebody can actually press. The
+  // three read-only callers pass neither, so there is still one drawing of a
+  // question rather than one to look at and another to answer.
+  answer?: any; onAnswer?: (payload: any) => void;
 }) {
   const c = payload;
+  const live = !!onAnswer;
+  const chosen: number[] = answer?.option_ids ?? (answer?.option_id ? [answer.option_id] : []);
+  const pick = (id: number) => {
+    if (!onAnswer) return;
+    if (c.type === "msq") {
+      onAnswer({ option_ids: chosen.includes(id)
+        ? chosen.filter((x) => x !== id) : [...chosen, id] });
+    } else {
+      onAnswer({ option_id: chosen[0] === id ? null : id });
+    }
+  };
   const correct: number[] = author.correct_option_ids ?? [];
   const marks = Number(c.marks) || 0;
   const negative = Number(c.negative_marks) || 0;
@@ -137,23 +174,25 @@ export function CandidateQuestion({ payload, author = {}, label, dim, interactiv
 
   return (
     <div className={`select-none rounded-xl border border-line bg-surface
-                   ${interactive ? "" : "pointer-events-none"} ${dim ? "opacity-70" : ""} ${className}`}
+                   ${interactive || live ? "" : "pointer-events-none"} ${dim ? "opacity-70" : ""} ${className}`}
        aria-label="Candidate preview">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-        <span className="text-sm font-semibold text-ink">{label ?? "Q1"}</span>
-        <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">
-          {TYPE_LABEL[c.type] ?? c.type}
-        </span>
-        <span className="text-xs text-ink-muted">{marks} mark{marks === 1 ? "" : "s"}</span>
-        {negative > 0 && (
-          <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
-            −{negative} if wrong
+      {!bare && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+          <span className="text-sm font-semibold text-ink">{label ?? "Q1"}</span>
+          <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">
+            {TYPE_LABEL[c.type] ?? c.type}
           </span>
-        )}
-        {(c.tags ?? []).slice(0, 3).map((t: string) => (
-          <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">{t}</span>
-        ))}
-      </div>
+          <span className="text-xs text-ink-muted">{marks} mark{marks === 1 ? "" : "s"}</span>
+          {negative > 0 && (
+            <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
+              −{negative} if wrong
+            </span>
+          )}
+          {(c.tags ?? []).slice(0, 3).map((t: string) => (
+            <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">{t}</span>
+          ))}
+        </div>
+      )}
 
       <div className="px-4 py-4">
         <h2 className="text-[17px] font-semibold leading-snug text-ink">
@@ -215,9 +254,21 @@ export function CandidateQuestion({ payload, author = {}, label, dim, interactiv
                 )}
                 {options.map((o, n) => (
                   <div key={o.id}
-                       className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
-                    <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border
-                                     border-line-strong text-[11px] tabular-nums text-ink-faint">
+                       role={live ? "button" : undefined}
+                       tabIndex={live ? 0 : undefined}
+                       onClick={() => pick(o.id)}
+                       onKeyDown={(e) => live && (e.key === "Enter" || e.key === " ")
+                         && (e.preventDefault(), pick(o.id))}
+                       className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 transition
+                                   ${chosen.includes(o.id)
+                                     ? "border-accent bg-accent-soft" : "border-line bg-surface"}
+                                   ${live ? "cursor-pointer hover:bg-hover" : ""}`}>
+                    <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center border
+                                      text-[11px] tabular-nums
+                                      ${c.type === "msq" ? "rounded" : "rounded-full"}
+                                      ${chosen.includes(o.id)
+                                        ? "border-accent bg-accent text-ink-inverse"
+                                        : "border-line-strong text-ink-faint"}`}>
                       {n + 1}
                     </span>
                     <span className="text-sm text-ink">{o.text}</span>
@@ -239,9 +290,17 @@ export function CandidateQuestion({ payload, author = {}, label, dim, interactiv
             <div>
               <p className="label">Your answer</p>
               <div className="flex gap-2">
-                <div className="input max-w-sm text-ink-faint">
-                  Type your answer{c.max_answer_length ? ` · up to ${c.max_answer_length} characters` : ""}
-                </div>
+                {live ? (
+                  <input className="input max-w-sm" value={answer?.text ?? ""}
+                         maxLength={c.max_answer_length ?? undefined}
+                         placeholder={`Type your answer${
+                           c.max_answer_length ? ` · up to ${c.max_answer_length} characters` : ""}`}
+                         onChange={(e) => onAnswer?.({ text: e.target.value })} />
+                ) : (
+                  <div className="input max-w-sm text-ink-faint">
+                    Type your answer{c.max_answer_length ? ` · up to ${c.max_answer_length} characters` : ""}
+                  </div>
+                )}
                 <span className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-ink-inverse">
                   Submit answer
                 </span>

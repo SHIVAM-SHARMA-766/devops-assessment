@@ -387,6 +387,9 @@ class SubjectIn(BaseModel):
     description: str = ""
     position: int = Field(default=0, ge=0, le=999)
     is_active: bool = True
+    # What a new question in this subject is worth before anybody changes it.
+    default_marks: float = Field(default=1.0, gt=0, le=100)
+    default_negative_percent: float | None = Field(default=None, ge=0, le=100)
 
 
 class SubjectOut(BaseModel):
@@ -396,6 +399,8 @@ class SubjectOut(BaseModel):
     description: str
     position: int
     is_active: bool
+    default_marks: float
+    default_negative_percent: float | None = None
     questions: int
 
 

@@ -511,6 +511,47 @@ code allocated before this still works.
   nobody fills in honestly because nothing ever checked it. Now the success rate
   is turned back into a level and held against the one on the question.
 
+### Writing a question, rather than entering data
+
+Filling a bank is seventy-two repetitions of the same few actions, and most of
+what makes it slow or produces a sloppy question is something the application
+could say at the time.
+
+**Pictures.** Half a DevOps question is a screenshot — command output, a
+diagram, a broken config — and it had to be described in words. `question_images`
+holds them; the markdown refers to one by id and the renderer accepts
+`![alt](/api/v1/images/7)` and no other shape. That is deliberate: an authored
+URL pointing anywhere else is a request leaving an exam hall that is not
+supposed to have a route out, and a way to tell who opened the paper and when.
+The bytes are sniffed rather than trusted, no SVG (a script container wearing an
+image's extension), and the same file uploaded twice is one row. Reading one
+needs a session but not an admin, because the candidate sitting the question is
+who it is for.
+
+**The duplicate said before it is written.** `GET /admin/questions/similar` runs
+on a pause in typing and names what the bank already holds. Titles are compared
+on their own as well as everything against everything — an author who has typed
+only a title is the case this is for, and three words against a finished
+question's fifty finds nothing while the titles matching is the loudest signal
+there is.
+
+**Save and write another.** The next question is almost always the same shape:
+same type, subject, tags and marks. It keeps those and clears the rest, so a
+sitting spent writing twenty questions is twenty questions rather than twenty
+trips back through the bank. Ctrl+S saves, Ctrl+Enter saves and goes on.
+
+**What a subject is worth.** Marks are the same for almost every question in a
+subject and were typed again for each one. A subject carries a default, applied
+when the subject is chosen on a question nobody has saved yet — a starting point
+rather than something that overwrites a deliberate number.
+
+**Advice, kept apart from errors.** `advice()` names the tells of a question
+written in a hurry: two options that say the same thing, half the options
+capitalised, "None of the above" left unpinned while the options shuffle, a
+correct option conspicuously longer than the others. None of them block a save,
+and they are shown in their own block saying so — a checklist that refuses to go
+green over a full stop is a checklist people learn to ignore.
+
 ### Seeing a question without sitting one
 
 Three places show a question nobody is answering: the editor's live preview, a
@@ -542,6 +583,34 @@ screen reader and still walked by the tab key.
 Where an exam draws from blueprint rows, one preview is one candidate's paper.
 The page says so, and the seed is in the address — so "show me somebody else's"
 is a button.
+
+### Sitting the exam without sitting it
+
+The card on the editor's right says what a question looks like. It cannot say
+what the exam *feels* like: a clock running down, a palette filling in, a
+question you have to come back to, a submit button you are not sure about. That
+is the thing an author is actually trying to judge, and judging it meant
+registering a candidate and taking the paper.
+
+`TryExam` is that, from two places — one question from the editor, or the whole
+paper from the exam preview. It fills the browser window and stops there: the
+candidate's runner takes the display because the point there is that nothing
+else is reachable, and an author wants to look and leave. A bar across the top
+says the clock is real and nothing else is, and submitting says plainly that
+nothing was submitted.
+
+What is shared with the real runner is what would be wrong to get wrong — the
+question payload, the component that draws it, the metadata line, the clock's
+format. The chrome around it is drawn in `TryExam`. That line is deliberate: a
+timer styled a pixel differently mis-scores nobody, while a question drawn
+differently is the bug this codebase has already paid for twice.
+
+`CandidateQuestion` takes an answer and a handler, and only then do its options
+become controls somebody can press. The three read-only callers pass neither, so
+there is still one drawing of a question rather than one to look at and another
+to answer. The two types that need a machine behind them — a lab's shell, a
+code runner — say so rather than pretending: those belong to an attempt, and a
+preview that faked them would be the one thing a preview must not do.
 
 ### A blueprint row claims what is already there
 

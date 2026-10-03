@@ -206,7 +206,9 @@ def main():
         # used to escape that and take the whole page with it.
         check("the widest table scrolls inside its card instead",
               d.execute_script(
-                  "const w = document.querySelector('main section .overflow-x-auto');"
+                  "const t = document.querySelector('main table');"
+                  "if (!t) return false;"
+                  "const w = t.closest('.overflow-x-auto');"
                   "return !!w && w.scrollWidth >= w.clientWidth"), True)
         d.set_window_size(1150, 900)
         d.get(f"{drv.BASE}/admin/questions")

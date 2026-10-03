@@ -61,6 +61,18 @@ export const api = {
       credentials: "same-origin",
       body,
     }),
+  /** The same, but parsed and with the error shape every other call has. */
+  upload: async <T,>(p: string, body: FormData): Promise<T> => {
+    const res = await api.rawPost(p, body);
+    const text = await res.text();
+    let payload: any = null;
+    try { payload = text ? JSON.parse(text) : null; } catch { payload = text; }
+    if (!res.ok) {
+      throw new ApiError(res.status, typeof payload?.detail === "string"
+        ? payload.detail : `Upload failed (${res.status})`);
+    }
+    return payload as T;
+  },
 };
 
 export interface User {

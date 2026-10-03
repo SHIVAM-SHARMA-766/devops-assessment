@@ -399,6 +399,8 @@ def sweep_uploads(db) -> None:
     # Files with no row at all: the row went with its exam, the bytes did not.
     known = {name for (name,) in db.execute(select(UploadedFile.stored_name)).all()}
     orphans = 0
+    # Files only, and only this directory: question pictures live in one of
+    # their own below it and are not this sweep's business.
     for path in uploads.root().iterdir():
         if path.is_file() and path.name not in known:
             path.unlink(missing_ok=True)

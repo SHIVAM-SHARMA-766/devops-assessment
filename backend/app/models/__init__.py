@@ -192,6 +192,36 @@ class Subject(Base, TimestampMixin):
     position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Retired rather than deleted: the questions keep pointing at it.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # What a new question in this subject is worth before anybody changes it.
+    # Marks are the same for almost every question in a subject and were typed
+    # again for each one.
+    default_marks: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    default_negative_percent: Mapped[float | None] = mapped_column(Float)
+
+
+class QuestionImage(Base, TimestampMixin):
+    """A picture a question refers to.
+
+    Half a DevOps question is a screenshot: command output, a diagram, a broken
+    config. They had to be described in words or pasted as text, which is not
+    the same question.
+
+    Standalone rather than owned by one question. The markdown refers to it by
+    id, the same image can appear in two questions, and a question being
+    rewritten should not take its illustration with it.
+    """
+
+    __tablename__ = "question_images"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # The generated name on disk. Never the name the browser sent.
+    stored_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    # What a screen reader says, and what a candidate sees if the file is gone.
+    alt: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class Question(Base, TimestampMixin):

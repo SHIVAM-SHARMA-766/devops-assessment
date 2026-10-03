@@ -49,7 +49,9 @@ def _out(subject: Subject, counts: dict[int, int]) -> dict:
     return {
         "id": subject.id, "name": subject.name, "prefix": subject.prefix,
         "description": subject.description, "position": subject.position,
-        "is_active": subject.is_active, "questions": counts.get(subject.id, 0),
+        "is_active": subject.is_active, "default_marks": subject.default_marks,
+        "default_negative_percent": subject.default_negative_percent,
+        "questions": counts.get(subject.id, 0),
     }
 
 
@@ -77,7 +79,8 @@ def create_subject(body: SubjectIn, request: Request,
     subject = Subject(
         name=name, prefix=(body.prefix.strip().upper() or _derive_prefix(name))[:8],
         description=body.description.strip(), position=body.position,
-        is_active=body.is_active)
+        is_active=body.is_active, default_marks=body.default_marks,
+        default_negative_percent=body.default_negative_percent)
     db.add(subject)
     db.commit()
     db.refresh(subject)
@@ -104,6 +107,8 @@ def update_subject(subject_id: int, body: SubjectIn, request: Request,
     subject.description = body.description.strip()
     subject.position = body.position
     subject.is_active = body.is_active
+    subject.default_marks = body.default_marks
+    subject.default_negative_percent = body.default_negative_percent
     # The prefix is deliberately not changed here even when it is sent: codes
     # that carry it have been read aloud and written down, and renaming a
     # subject must not rewrite the history of what was asked.

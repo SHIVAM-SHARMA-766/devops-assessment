@@ -25,6 +25,7 @@ BEFORE_USER=$(psql "SELECT COALESCE(MAX(id),0) FROM users")
 BEFORE_ENV=$(psql "SELECT COALESCE(MAX(id),0) FROM question_environments")
 BEFORE_MAIL=$(psql "SELECT COALESCE(MAX(id),0) FROM email_log")
 BEFORE_SUBJECT=$(psql "SELECT COALESCE(MAX(id),0) FROM subjects")
+BEFORE_IMAGE=$(psql "SELECT COALESCE(MAX(id),0) FROM question_images")
 
 cleanup() {
     if [ "${KEEP_TEST_DATA:-0}" = "1" ]; then
@@ -45,6 +46,7 @@ DELETE FROM question_environments WHERE id > ${BEFORE_ENV};
 DELETE FROM users WHERE id > ${BEFORE_USER} AND role <> 'ADMIN';
 DELETE FROM email_log WHERE id > ${BEFORE_MAIL};
 DELETE FROM subjects WHERE id > ${BEFORE_SUBJECT};
+DELETE FROM question_images WHERE id > ${BEFORE_IMAGE};
 DELETE FROM audit_logs WHERE id > 0 AND actor_id IS NULL;
 COMMIT;
 SQL

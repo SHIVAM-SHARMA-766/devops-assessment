@@ -78,7 +78,7 @@ const PARTS = [
  * never the information the candidate needs at that range. It appears when it
  * starts to matter.
  */
-function timeLeft(seconds: number): string {
+export function timeLeft(seconds: number): string {
   if (seconds >= 600) return `${Math.ceil(seconds / 60)} min`;
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
@@ -836,7 +836,7 @@ function SaveState({ saving, online, pending }: {
   return null;
 }
 
-function QuestionMeta({ q, onMark, negative }: {
+export function QuestionMeta({ q, onMark, negative }: {
   q: Question; onMark: () => void; negative: boolean;
 }) {
   const marked = q.state === "marked" || q.state === "answered_marked";

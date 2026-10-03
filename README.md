@@ -206,6 +206,21 @@ above it. Most fields carry a placeholder, which hid it everywhere except the tw
 password boxes. The browser suite checks this now, along with keyboard order,
 focus visibility, phone layout and console errors.
 
+**An author can sit the exam.** From the editor for one question, or from an
+exam for the whole paper: the real clock running down, the palette filling in,
+mark for review, submit. It fills the browser window rather than taking the
+screen, and says at the top that nothing in it is recorded.
+
+**A question can have a picture in it.** Screenshots, diagrams and command
+output go into the question text and reach the candidate. Only images this
+installation serves — nothing an author writes can send a candidate's browser
+somewhere else.
+
+**The bank says it already has this question while you are writing it**, rather
+than in a report afterwards. Writing the next one keeps the type, subject, tags
+and marks and clears the rest, and the editor points out the tells of a question
+written in a hurry without blocking the save.
+
 **A question can be read beside the list, and a paper can be read whole.**
 Clicking a question opens it in a panel next to the bank — what the candidate is
 sent, with the answer key kept separate — instead of a page away. An exam has a
@@ -296,6 +311,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_practical` | 24 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
 | `test_admin_ops` | 76 | monitoring, review, manual override, audit trail, results, and a candidates CSV that counts who did not sit it |
 | `test_forms` | 46 | registration forms, hostile uploads, the documents an interviewer reads, the spreadsheet export |
+| `test_authoring_help` | 30 | similar questions found while writing, subject defaults, and pictures that only this installation serves |
 | `test_bank` | 38 | subjects, bulk edits, archiving, tag merges, duplicates and coverage |
 | `test_exam_reuse` | 36 | copying an exam without copying the sitting, and the numbers that say a question is broken |
 | `test_migrations` | 20 | the schema is migrated, an old database is caught up rather than clobbered, and the models and migrations agree |
@@ -308,7 +324,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 128 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
+| `tests/ui/test_admin_ui` | 145 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
 | `tests/ui/test_ux` | 24 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |

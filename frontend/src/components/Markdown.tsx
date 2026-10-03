@@ -10,7 +10,8 @@ import { useMemo } from "react";
  * become markup.
  *
  * Supported: fenced code, inline code, bold, italic, headings, bullet and
- * numbered lists, links (http/https only), and paragraphs.
+ * numbered lists, links (http/https only), pictures this installation serves,
+ * and paragraphs.
  */
 
 function escapeHtml(text: string): string {
@@ -21,6 +22,15 @@ function escapeHtml(text: string): string {
 
 function inline(text: string): string {
   let out = escapeHtml(text);
+  // Pictures, and only ones this installation serves. The whole URL surface is
+  // an id, so nothing an author writes can point a candidate's browser at
+  // another host — which would be a request leaving an exam hall that is not
+  // supposed to have one, and a way to tell who opened the paper and when.
+  // The alt text has already been escaped, so it cannot break out of the
+  // attribute it sits in.
+  out = out.replace(/!\[([^\]]*)\]\(\/api\/v1\/images\/(\d+)\)/g,
+    '<img src="/api/v1/images/$2" alt="$1" loading="lazy" ' +
+    'class="my-3 max-w-full rounded-lg border border-line" />');
   out = out.replace(/`([^`]+)`/g,
     '<code class="rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.85em] text-ink">$1</code>');
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold">$1</strong>');

@@ -400,6 +400,60 @@ def question_facets(db: Session = Depends(get_db), _: User = Depends(require_adm
     }
 
 
+@router.get("/questions/similar")
+def similar_questions(
+    title: str = Query(default="", max_length=255),
+    body_md: str = Query(default="", max_length=4000),
+    type: str | None = None,
+    exclude: int | None = None,
+    limit: int = Query(default=4, ge=1, le=20),
+    db: Session = Depends(get_db), _: User = Depends(require_admin),
+):
+    """Questions already in the bank that look like the one being written.
+
+    The duplicates report finds them afterwards; this is for finding them
+    before. An author half way through typing a question they have already
+    written should be told then, not in a report nobody opens — the point is
+    that the duplicate is never created.
+
+    Deliberately cheap and deliberately generous: it runs on every pause in
+    typing, and a near miss shown is better than a duplicate written.
+    """
+    words = lambda text: {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
+    wanted_title = words(title)
+    wanted_all = words(f"{title} {body_md}")
+    if len(wanted_title) < 2:
+        return {"matches": []}
+
+    stmt = select(Question).where(Question.is_active.is_(True))
+    if type:
+        stmt = stmt.where(Question.type == QuestionType(type))
+    if exclude:
+        stmt = stmt.where(Question.id != exclude)
+
+    def overlap(ours: set[str], theirs: set[str]) -> float:
+        return len(ours & theirs) / len(ours | theirs) if ours and theirs else 0.0
+
+    scored = []
+    for question in db.scalars(stmt).all():
+        # Titles against titles as well as everything against everything. An
+        # author who has typed only a title is the case this is for, and
+        # comparing their three words against a finished question's fifty finds
+        # nothing — while the titles matching exactly is the loudest signal
+        # there is that this question already exists.
+        score = max(overlap(wanted_title, words(question.title)),
+                    overlap(wanted_all, words(f"{question.title} {question.body_md or ''}")))
+        if score >= 0.45:
+            scored.append((score, question))
+
+    scored.sort(key=lambda pair: -pair[0])
+    return {"matches": [
+        {"id": q.id, "code": q.code, "title": q.title, "type": q.type.value,
+         "similarity": round(score, 2)}
+        for score, q in scored[:limit]
+    ]}
+
+
 @router.get("/questions/duplicates")
 def duplicate_questions(
     threshold: float = Query(default=0.82, ge=0.5, le=1.0),
