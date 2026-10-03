@@ -204,6 +204,9 @@ def main():
         # The bank's table genuinely does not fit beside the rail, and that is
         # fine: it scrolls inside its own card. A screen-reader-only header cell
         # used to escape that and take the whole page with it.
+        # The heading arrives before the rows do, and the check below is about
+        # the table.
+        drv.wait_rows(d, 1, timeout=20)
         check("the widest table scrolls inside its card instead",
               d.execute_script(
                   "const t = document.querySelector('main table');"

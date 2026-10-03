@@ -115,8 +115,9 @@ export function QuestionPreview({ form }: { form: any }) {
           exam feels like — a clock running, a palette filling, a submit button
           you are not sure about — and that is the part an author is judging. */}
       <Button size="sm" variant="secondary" className="w-full" icon="play"
+              title="Open it the way a candidate meets it — a clock running, a palette, a submit button"
               onClick={() => setTrying(true)}>
-        Sit this question as a candidate
+        Preview
       </Button>
 
       {trying && (

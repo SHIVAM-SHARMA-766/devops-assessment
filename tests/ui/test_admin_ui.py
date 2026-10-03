@@ -207,7 +207,7 @@ def main():
         # Checked here rather than on the whole paper: that one runs ninety
         # minutes, and a display in whole minutes does not visibly move inside
         # a test's patience. This one runs for the question's expected time.
-        drv.click_text(d, "Sit this question as a candidate")
+        drv.click_text(d, "Preview")
         time.sleep(1.5)
         check("the editor can put the question in an exam",
               "No answer here is recorded" in d.find_element(By.TAG_NAME, "body").text, True)
@@ -523,7 +523,7 @@ def main():
         # button you are not sure about — which is the part an author is
         # judging and could only judge by taking the paper themselves.
         next(b for b in d.find_elements(By.TAG_NAME, "button")
-             if b.text.strip() == "Sit it").click()
+             if b.text.strip() == "Preview").click()
         time.sleep(1.5)
         body = d.find_element(By.TAG_NAME, "body").text
         check("it says plainly that it is a preview",

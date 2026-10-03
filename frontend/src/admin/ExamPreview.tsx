@@ -99,7 +99,7 @@ export function ExamPreview() {
           <Button size="sm" variant="secondary" icon="play" disabled={!data || total === 0}
                   title="The same paper with a clock running and a palette filling in"
                   onClick={() => setTrying(true)}>
-            Sit it
+            Preview
           </Button>
           {data?.varies && (
             <Button size="sm" variant="secondary" icon="refresh"

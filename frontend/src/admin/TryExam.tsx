@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Badge, Button, Icon } from "../components/ui";
 import { QuestionMeta, timeLeft } from "../candidate/ExamRunner";
 import { CandidateQuestion } from "./QuestionPreview";
@@ -41,6 +42,14 @@ export function TryExam({ exam, questions, onClose }: {
     return () => clearInterval(tick);
   }, []);
 
+  // The page behind it keeps its scroll position but stops scrolling, so a
+  // stray wheel does not move something nobody can see.
+  useEffect(() => {
+    const was = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = was; };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -59,19 +68,25 @@ export function TryExam({ exam, questions, onClose }: {
   const percent = questions.length ? (answered.size / questions.length) * 100 : 0;
   const low = remaining < 600;
 
+  // Rendered straight into the body. It is opened from inside a sticky
+  // column, and `position: sticky` creates a stacking context of its own — so
+  // an overlay nested in one is trapped inside it however high its z-index,
+  // and the admin sidebar paints over the left of the exam. Nothing above it
+  // in the page can clip it or stack over it from here.
+  const portal = (node: React.ReactNode) => createPortal(node, document.body);
+
   if (!current) {
-    return (
-      <div className="fixed inset-0 z-50 grid place-items-center bg-app p-8 text-center">
+    return portal(
+      <div className="fixed inset-0 z-[100] grid place-items-center bg-app p-8 text-center">
         <div>
           <p className="text-sm text-ink">There is nothing to sit yet.</p>
           <Button className="mt-3" variant="secondary" onClick={onClose}>Close</Button>
         </div>
-      </div>
-    );
+      </div>);
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-app">
+  return portal(
+    <div className="fixed inset-0 z-[100] flex flex-col bg-app">
       {/* Said once, plainly, at the top. An author who forgets this is a
           preview and reports a bug about marks not saving has been misled by
           us, not by themselves. */}
@@ -180,10 +195,10 @@ export function TryExam({ exam, questions, onClose }: {
           </div>
           <dl className="mt-4 space-y-1 text-xs text-ink-muted">
             <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded bg-ok-soft" /> answered
+              <span className="h-3 w-3 rounded border border-ok/40 bg-ok-soft" /> answered
             </div>
             <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded bg-sunken" /> not yet
+              <span className="h-3 w-3 rounded border border-line-strong bg-sunken" /> not yet
             </div>
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-warn" /> marked for review
@@ -213,6 +228,5 @@ export function TryExam({ exam, questions, onClose }: {
           </div>
         </div>
       )}
-    </div>
-  );
+    </div>);
 }
