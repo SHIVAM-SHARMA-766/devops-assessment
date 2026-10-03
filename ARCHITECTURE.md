@@ -17,6 +17,7 @@
                     │ api — FastAPI                    │
                     │  auth, RBAC, exams, attempts     │
                     │  grading, terminal proxy         │
+                    │  proctor signalling (no media)   │
                     │  NO DOCKER ACCESS                │
                     └───┬───────────┬──────────────┬───┘
                         │           │              │
@@ -25,6 +26,8 @@
                  │  state   │  │ sessions │        │
                  └──────────┘  │ limits   │        │
                                │ job queue│        │
+                               │ proctor  │        │
+                               │  relay   │        │
                                └────┬─────┘        │
                                     │ jobs         │
                     ┌───────────────▼──────────┐   │
@@ -898,6 +901,117 @@ admin UI presents them that way. The controls that actually resist cheating are
 elsewhere: per-candidate flags make practical answers unshareable, options and
 question order differ per candidate, and hidden test cases are never revealed.
 
+## 8a. Watching, without keeping anything
+
+An exam can ask for a camera, a microphone, a screen, or any combination, as
+three booleans on the exam (`require_camera`, `require_screen`, `require_mic`).
+Nothing is on by default and nothing is global: an exam that did not ask for a
+camera never opens one, and the invigilator is not offered a live view of it.
+
+**There is no recorder.** No `MediaRecorder`, no upload endpoint, no object
+store, no column that holds a frame. The pictures and the sound travel browser
+to browser over WebRTC, and the server carries only the handshake — an offer, an
+answer, ICE candidates — plus the typed messages. That is a decision, not an
+omission: a recording is a file of somebody's face that then has to be stored,
+protected, kept for exactly as long as a policy says and destroyed on time, and
+none of that was asked for. Live viewing answers the actual question ("is
+somebody else in the room?") without acquiring a duty of care over a hundred
+candidates' bedrooms.
+
+### The wire
+
+`api/proctor.py` is one WebSocket per attempt, `/proctor/{attempt_id}`,
+authenticated from the session cookie like everything else. An admin may open
+any attempt's channel. A candidate may open only their own, and only while it is
+`in_progress` and unexpired — a submitted attempt is no longer watchable, so a
+channel cannot be used as a back door into a finished sitting.
+
+The relay goes through Valkey pub/sub rather than a dictionary in the process,
+because uvicorn runs two workers: a candidate landing on one and an invigilator
+on the other would otherwise be shouting into different rooms, and the symptom
+would be an intermittently blank live view rather than an error. Each message is
+stamped with the sender's role on the way out and dropped on the way in if it
+came from the same role, so nobody receives their own echo.
+
+The server does not understand the handshake and does not need to; SDP and ICE
+are opaque strings it forwards. What it does act on is a small set of message
+types it records, and one rule it enforces: a candidate's `call-offer`,
+`watch-start` and `watch-stop` are dropped. A candidate can answer a call and
+can type, but cannot dial the invigilator and cannot ask to be watched. Hiding
+the button would have been a client-side wish; this is the server refusing.
+
+ICE servers come from `GET /proctor/config` rather than the bundle, so an
+installation with no route out can empty `STUN_URLS` and the two browsers fall
+back to talking directly, which is what two machines in one hall do anyway.
+Across the internet, two browsers behind symmetric NAT need a TURN relay, which
+this installation does not run — the panel says so in those words rather than
+spinning.
+
+### What the candidate sees
+
+A gate at `z-[205]` — above the full-screen lockout on purpose, because an exam
+that wants both would otherwise cover its own permission prompt with "go full
+screen" and the candidate could do neither. It names what is wanted, promises
+nothing is recorded, says they will be told whenever somebody watches, and says
+when it stops. There is one button, and the paper is unreachable behind it.
+
+Screens are asked for one at a time, because a browser will neither enumerate
+displays nor hand one over that the person has not picked. `window.screen
+.isExtended` says whether there is a second one, which needs no permission, and
+the gate explains why it is asking twice. A share whose `displaySurface` is not
+`monitor` is rejected and the track stopped: a single window is not a screen,
+and sharing a window while the other half of the display holds the answers is
+the whole thing this exists to catch.
+
+Then a strip that cannot be dismissed, for the rest of the sitting. It is built
+from what the exam actually asked for — it said "your camera and screen"
+regardless, once, which tells somebody something untrue about their own machine
+— and it changes the moment an invigilator opens or closes the view. Being
+watched through your own camera without being told is not a thing to ship by
+accident, so `watching` is wired to the same message that starts the publish.
+
+A track that ends because the candidate used the browser's own "stop sharing"
+is reported as `PROCTOR_CAMERA_STOPPED` or `PROCTOR_SCREEN_STOPPED`, and the
+gate's requirement comes back.
+
+### What the invigilator sees
+
+One candidate at a time, from the monitor's list. Two hundred live streams into
+one browser is not a thing a browser does, and an invigilator watching everybody
+is watching nobody: the list covers the room, the panel is for looking closely
+at one person in it. Tiles are labelled, because a bare track says nothing about
+whether it is a face or a second monitor — the labels travel with the offer as a
+stream-id map — and any tile can be taken full size. They are muted: four rooms
+of sound at once is nobody's intent, and the call is where listening happens
+deliberately.
+
+Opening the panel sends `watch-start`, which is what tells the candidate. That
+ordering is the difference between invigilation and surveillance, and it is why
+the candidate's notice is driven by the same message as the publish rather than
+by a second one that could be omitted.
+
+### What is recorded
+
+Metadata, through the same `ExamEvent` as the rest of the anti-cheat:
+`PROCTOR_READY`, `PROCTOR_CAMERA_STOPPED`, `PROCTOR_SCREEN_STOPPED`,
+`PROCTOR_WATCH_STARTED`, `PROCTOR_WATCH_STOPPED`, each with who did it. Those
+are facts about the sitting that an appeal may turn on, and they are not
+pictures of anybody. `tests/test_proctor.py` asserts that nothing recorded is
+media.
+
+A browser refuses `getUserMedia` and `getDisplayMedia` outright on a page it
+does not consider secure, which means HTTPS or localhost and nothing a header
+can change. Invigilation therefore works on the machine that runs the stack and
+in a hall only behind TLS; the rest of the platform is content with plain HTTP
+on a trusted network. This is noted in SETUP.md where somebody deploying would
+otherwise find out from a candidate.
+
+Capture needs the browser's permission *and* the page's. The app sends
+`Permissions-Policy: camera=(self), microphone=(self), display-capture=(self)`
+from both nginx and the API middleware — it previously sent `camera=()`, which
+is a correct hardening header for an app that does not use a camera and silently
+forbade this one in a document that does.
+
 ## 9. Running it
 
 ### The worker's three loops
@@ -1113,8 +1227,15 @@ fault for that.
 
 ## 10. What is not built
 
-- WebSocket live monitoring — five-second polling is enough for an invigilator and
-  has fewer ways to fail mid-exam
+- WebSocket live monitoring of the *list* — five-second polling is enough for an
+  invigilator and has fewer ways to fail mid-exam. The live view of one candidate
+  is a WebSocket, because a handshake cannot be polled
+- Recording what the camera and screen showed — deliberate, see §8a; it would add
+  storage, a retention policy and a deletion duty for a question live viewing
+  already answers
+- TURN — two browsers behind symmetric NAT cannot reach each other without a
+  relay. One hall on one network does not need it; the panel says plainly when
+  there is no route rather than pretending
 - Languages beyond the four — the runtime table in `core/languages.py` takes one
   entry per language, plus a Dockerfile
 - gVisor or Firecracker — the container controls above are the current boundary;

@@ -145,7 +145,12 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
 
     return {
         "exam": {"id": exam.id, "title": exam.title, "status": exam.status.value,
-                 "duration_minutes": exam.duration_minutes},
+                 "duration_minutes": exam.duration_minutes,
+                 # Whether there is anything to watch. The monitor only offers a
+                 # live view on an exam that asked for one.
+                 "require_camera": exam.require_camera,
+                 "require_screen": exam.require_screen,
+                 "require_mic": exam.require_mic},
         "summary": {"assigned": len(assigned), **counts},
         "candidates": sorted(rows, key=lambda r: (r["status"] != "in_progress", r["name"])),
     }

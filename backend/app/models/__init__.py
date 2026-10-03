@@ -428,6 +428,17 @@ class Exam(Base, TimestampMixin):
     freshness_exams: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # 0 = off
     skip_retaker_seen: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
+    # Proctoring. Off by default and per exam, because watching somebody
+    # through their own camera is a decision somebody makes deliberately for a
+    # particular sitting, not a property of the software.
+    #
+    # Nothing is recorded. These switch on a live view an invigilator can open
+    # while the attempt is running and nothing else: no file is written, no
+    # frame leaves the two browsers, and when the attempt ends the streams end.
+    require_camera: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    require_screen: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    require_mic: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
     # Whether the negative marks questions carry apply on this exam at all.
     # The same bank is used for a screening round and a final; one of them
     # penalising a guess and the other not is a property of the exam, not of

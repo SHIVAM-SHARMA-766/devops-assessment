@@ -21,7 +21,7 @@ for the drive; that instance is stopped and the project now runs on one machine
 through `docker compose`, on port 3000. Everything in this document applies to
 either.
 
-**Verified by 1,045 checks** across twenty-eight suites that run against a live
+**Verified by 1,203 checks** across thirty-one suites that run against a live
 stack — no mocks, real containers, real browsers. `bash tests/run_all.sh` runs
 all of them and refuses to run at all if candidates are registered on a live exam
 on that host.
@@ -119,6 +119,45 @@ DOCKER-USER rules are silently ignored and the isolation is theatre.
 ---
 
 ## What changed most recently
+
+### Watching a live exam, without recording anybody
+
+An exam can now ask for a candidate's camera, microphone and screens, and an
+invigilator can open a live view of one candidate from the monitor while they
+are sitting it. Every display, each tile labelled and expandable to full size,
+and a share has to be a whole screen — a window is refused, because the rest of
+that screen is where the answers would be.
+
+**Nothing is recorded.** There is no `MediaRecorder` in the codebase, no upload
+endpoint and no column that holds a frame: the media goes browser to browser
+over WebRTC and the server carries only the handshake. That is the point rather
+than a shortcut. A recording is a file of somebody's face that then has to be
+stored, protected, retained for exactly as long as a policy says and destroyed
+on time; live viewing answers "is somebody else in the room?" without taking on
+a duty of care over a hundred people's bedrooms. What is written down is
+metadata on the attempt's existing timeline — that the candidate allowed it,
+that a camera stopped, that an invigilator started and stopped watching.
+
+The candidate is asked once, by a gate that names exactly what it wants and says
+in those words that nothing is kept, and is then told for the rest of the exam
+what is on and whenever somebody is actually looking. Opening the panel is what
+sends that notice, which is the difference between invigilation and
+surveillance.
+
+The invigilator can also message one candidate — it appears in their strip
+without taking them out of the paper — and offer a call, which the candidate
+accepts or refuses. A candidate cannot ring out: that was asked for, and the
+server drops a candidate's `call-offer` rather than the client hiding a button.
+
+Three smaller things fell out of building it. The relay goes through Valkey
+pub/sub, not a dictionary, because uvicorn runs two workers and a candidate on
+one with an invigilator on the other would have been an intermittently blank
+screen rather than an error. The permissions header had to change: the app sent
+`camera=(), microphone=()`, which is correct hardening for software that does
+not use a camera and silently forbade the feature in the document that now does.
+And the candidate's strip said "your camera and screen" whatever the exam had
+asked for, which tells somebody something untrue about their own machine; it is
+built from the exam's own switches now, and the browser suite asserts it.
 
 ### One serializer for what a candidate sees
 
@@ -326,7 +365,7 @@ real Chromium through Selenium.
 | --- | --- |
 | API suites | authoring, scheduling, attempts, grading, review, exports, registration, forms, rate limits, mail, migrations, and what the candidate is served |
 | Sandbox suites | isolation, per-candidate flags, the terminal proxy, network lockdown, and every language runtime |
-| Browser suites (Selenium) | the whole exam in a real browser, the admin console, public registration, the lockout overlay, and — separately — keyboard access, screen-reader labelling, phone and tablet layout, and console errors |
+| Browser suites (Selenium) | the whole exam in a real browser, the admin console, public registration, the lockout overlay, live invigilation in two browsers at once, and — separately — keyboard access, screen-reader labelling, phone and tablet layout, and console errors |
 
 The suites create and delete their own data by id watermark, and refuse to run at
 all if a live exam has candidates registered on that host, because a registration

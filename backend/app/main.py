@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import client_ip
 from app.api import (admin_analytics, admin_bank, admin_exams, admin_forms,
                      admin_results, admin_rows, admin_settings, admin_subjects,
-                     auth, candidate, execution, images, public)
+                     auth, candidate, execution, images, proctor, public)
 from app.config import settings
 from app.core.observability import (actor, new_request_id, request_id,
                                     setup as setup_logging)
@@ -128,7 +128,11 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    # An invigilated exam needs the camera, microphone and screen; `self` grants
+    # them to this origin only, and everything else stays off.
+    response.headers["Permissions-Policy"] = (
+        "geolocation=(), payment=(), usb=(), "
+        "camera=(self), microphone=(self), display-capture=(self)")
     if settings.cookie_secure:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -146,6 +150,7 @@ app.include_router(admin_results.router, prefix=API)
 app.include_router(admin_settings.router, prefix=API)
 app.include_router(admin_subjects.router, prefix=API)
 app.include_router(images.router, prefix=API)
+app.include_router(proctor.router, prefix=API)
 app.include_router(candidate.router, prefix=API)
 app.include_router(execution.router, prefix=API)
 

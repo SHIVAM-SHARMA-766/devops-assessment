@@ -159,6 +159,10 @@ def instructions(exam_id: int, db: Session = Depends(get_db),
             "require_fullscreen": exam.require_fullscreen,
             "negative_marking": exam.negative_marking,
             "violation_flag_at": exam.violation_flag_at,
+            # Said before they agree to sit, not sprung on them at the gate.
+            "require_camera": exam.require_camera,
+            "require_screen": exam.require_screen,
+            "require_mic": exam.require_mic,
             "allow_navigation": exam.allow_navigation,
             "max_attempts": exam.max_attempts,
         },
@@ -266,6 +270,12 @@ def get_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = Dep
             "violation_warn_at": exam.violation_warn_at,
             "violation_flag_at": exam.violation_flag_at,
             "violation_autosubmit_at": exam.violation_autosubmit_at,
+            # What this exam watches. The candidate's own page needs it to ask
+            # for the right permissions and to say, while it is happening, what
+            # is being watched.
+            "require_camera": exam.require_camera,
+            "require_screen": exam.require_screen,
+            "require_mic": exam.require_mic,
         },
         "questions": [
             _serialize_question(i, attempt, answers.get(i.exam_question.question_id)) for i in items

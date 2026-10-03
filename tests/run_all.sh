@@ -64,7 +64,8 @@ done
 # Browser suite last: it is the slowest and depends on everything above.
 if [ "${SKIP_UI:-0}" != "1" ]; then
     for suite in tests/ui/test_ui.py tests/ui/test_public_ui.py \
-                 tests/ui/test_admin_ui.py tests/ui/test_lockout.py tests/ui/test_ux.py; do
+                 tests/ui/test_admin_ui.py tests/ui/test_lockout.py \
+                 tests/ui/test_proctor_ui.py tests/ui/test_ux.py; do
         python3 "$suite" || { fail=1; failed+=("$suite"); }
     done
 fi

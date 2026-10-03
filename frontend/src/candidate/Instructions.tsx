@@ -29,6 +29,25 @@ const MINUTES: Record<string, number> = {
  * acknowledgement is enforced server-side too; this page is the polite version
  * of a rule the API will apply regardless.
  */
+/** "your camera and microphone", from what this exam actually asks for.
+ *
+ *  The same wording as the gate and the strip inside the exam, deliberately: a
+ *  candidate should not have to work out whether three pages are describing the
+ *  same thing. */
+function parts_of(exam: any): number {
+  return [exam.require_camera, exam.require_mic, exam.require_screen]
+    .filter(Boolean).length;
+}
+
+function watched(exam: any): string {
+  const parts = [exam.require_camera && "camera", exam.require_mic && "microphone",
+                 exam.require_screen && "screen"].filter(Boolean) as string[];
+  if (parts.length === 0) return "";
+  const list = parts.length === 1 ? parts[0]
+    : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+  return `your ${list}`;
+}
+
 export function Instructions() {
   const { examId } = useParams();
   const nav = useNavigate();
@@ -104,6 +123,8 @@ export function Instructions() {
     "Leaving full screen or switching tab",
     "Another person, phone or second screen",
     "Searching the web for answers",
+    ...(exam.require_camera || exam.require_screen || exam.require_mic
+      ? [`Turning off ${watched(exam)} once you have started`] : []),
   ];
 
   return (
@@ -169,6 +190,30 @@ export function Instructions() {
               )}
             </div>
           </Card>
+
+          {(exam.require_camera || exam.require_screen || exam.require_mic) && (
+            <Card title="This exam is invigilated">
+              <p className="text-sm text-ink-muted">
+                It needs {watched(exam)} for as long as you are sitting it, and
+                you will be asked for {parts_of(exam) === 1 ? "it" : "them"} before
+                the first question. An invigilator can open a live view while you
+                work, and can send you a message or ask to talk.
+              </p>
+              <p className="mt-2 text-sm text-ink">
+                <strong className="font-medium">Nothing is recorded.</strong> No
+                video, no sound and no picture of your screen is saved anywhere —
+                it is watched live or not at all. You will be told on screen
+                whenever somebody is watching, and it stops when you submit.
+              </p>
+              {exam.require_screen && (
+                <p className="mt-2 text-sm text-ink-muted">
+                  You will share a whole screen, not a single window, and every
+                  display you have. If that is not something you can agree to on
+                  this machine, say so before you start rather than after.
+                </p>
+              )}
+            </Card>
+          )}
 
           <Card title="Your time and your answers">
             <p className="text-sm text-ink-muted">

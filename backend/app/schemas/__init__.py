@@ -296,6 +296,11 @@ class RowsIn(BaseModel):
 
 class ExamIn(BaseModel):
     title: str = Field(min_length=3, max_length=255)
+    # Watching the people who sit it. Off unless somebody turns it on for this
+    # particular exam.
+    require_camera: bool = False
+    require_screen: bool = False
+    require_mic: bool = False
     description: str = ""
     duration_minutes: int = Field(default=90, gt=0, le=600)
     starts_at: datetime | None = None
@@ -329,6 +334,9 @@ class ExamOut(ORMModel):
     id: int
     title: str
     description: str
+    require_camera: bool = False
+    require_screen: bool = False
+    require_mic: bool = False
     duration_minutes: int
     starts_at: datetime | None
     ends_at: datetime | None

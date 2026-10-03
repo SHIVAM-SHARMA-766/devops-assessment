@@ -62,6 +62,13 @@ class Settings(BaseSettings):
     # the application says deliberately.
     log_level: str = "INFO"
 
+    # What a browser uses to find a route to the other browser. A hall where
+    # the invigilator and the candidates are on one network needs none of it —
+    # they find each other directly — so this is allowed to be empty, and an
+    # installation with no way out should set it that way rather than waiting
+    # for a server it cannot reach.
+    stun_urls: str = "stun:stun.l.google.com:19302"
+
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

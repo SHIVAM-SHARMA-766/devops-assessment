@@ -174,6 +174,27 @@ sorts next to a score.
 delete data by id watermark, which would take a registration made while they ran
 with it. Anyone registered on a live exam stops them dead.
 
+**An exam can be invigilated live, and nothing is recorded.** Per exam, tick
+camera, microphone, screen, or any mix: the candidate is asked for them once, in
+a gate that names exactly what it wants and says the word — no video, no sound
+and no picture of their screen is saved anywhere. An invigilator opens a live
+view of one candidate from the monitor and sees their face and every one of
+their displays as it happens, each tile labelled and expandable to full size.
+There is no recorder in the codebase and nothing to delete afterwards: the media
+goes browser to browser over WebRTC and the server only carries the handshake.
+A share has to be a whole screen — a single window is refused, because the rest
+of that screen is where the answers would be — and a machine with two displays
+is asked for both. The candidate is told on screen, in a strip they cannot
+dismiss, what is on and whenever somebody is actually looking. What is kept is a
+note rather than a picture: that a camera stopped, that an invigilator started
+watching, on the same timeline as every other event of the sitting.
+
+**The invigilator can talk to one candidate without stopping the room.** A
+message appears in the candidate's strip without taking them out of the paper,
+and they can reply. A call is offered by the invigilator and the candidate
+accepts or refuses it — a candidate cannot ring out, which was asked for
+explicitly and is enforced on the server rather than by hiding a button.
+
 **An invigilator can give someone their exam back.** More time on an attempt
 that is running, or reopening one that expired or was closed by the violation
 policy — with the violation count cleared so it does not close again on the next
@@ -301,7 +322,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-1,045 checks across twenty-eight suites, run against the live stack on every push:
+1,203 checks across thirty-one suites, run against the live stack on every push:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -328,11 +349,13 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_pooling` | 29 | drawing a random subset per candidate, and refusing to promise more than the exam holds |
 | `test_records` | 28 | question levels, deleting an exam or one candidate's record, and what that destroys |
 | `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
+| `test_proctor` | 19 | who may open an attempt's channel, a candidate who cannot call or watch, the relay between two workers, and that what is recorded is metadata rather than media |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
 | `tests/ui/test_admin_ui` | 153 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
-| `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
+| `tests/ui/test_public_ui` | 24 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
+| `tests/ui/test_proctor_ui` | 43 | two real browsers at once: the permission gate and what it promises, a camera track arriving over WebRTC, messages both ways, a call the candidate can refuse, and the strip that says when somebody is looking |
 | `tests/ui/test_ux` | 24 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |
 
 ```bash

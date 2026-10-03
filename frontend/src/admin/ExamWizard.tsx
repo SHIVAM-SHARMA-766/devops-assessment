@@ -33,6 +33,7 @@ const BLANK = {
   shuffle_questions: true, shuffle_options: true, allow_navigation: true,
   show_results_to_candidate: false, reveal_correct_answers: false,
   negative_marking: true, restrict_to_window: true, require_fullscreen: true,
+  require_camera: false, require_screen: false, require_mic: false,
   violation_warn_at: 1, violation_flag_at: 3, violation_autosubmit_at: 0,
   form_id: null as number | null, registration_open: false,
   freshness_exams: 0, skip_retaker_seen: true,
@@ -420,6 +421,22 @@ function Rules({ form, set, live }: { form: any; set: (p: any) => void; live: bo
       <Group title="Integrity">
         {toggle("require_fullscreen", "Require full screen",
                 "Leaving full screen counts as a violation.")}
+      </Group>
+
+      <Group title="Invigilation">
+        <p className="mb-2 text-xs text-ink-muted">
+          A live view an invigilator can open while somebody is sitting the
+          paper. <strong className="font-medium text-ink">Nothing is recorded</strong> —
+          no video, sound or picture of a screen is saved anywhere. The candidate
+          is told before they start and whenever somebody is watching, and they
+          cannot start until they have allowed it.
+        </p>
+        {toggle("require_camera", "Camera",
+                "A live view of the candidate. Their camera light is on for the whole exam.")}
+        {toggle("require_screen", "Screen",
+                "Every display they have, shared whole — a window is not accepted.")}
+        {toggle("require_mic", "Microphone",
+                "The room's sound, for the invigilator to listen to or to talk over.")}
       </Group>
 
       <Group title="After submitting">

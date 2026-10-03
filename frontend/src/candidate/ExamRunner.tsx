@@ -19,6 +19,8 @@ function ChunkLoading({ what }: { what: string }) {
   );
 }
 import { Lockout } from "./Lockout";
+import { useProctor } from "./proctor";
+import { ProctorGate, ProctorStrip } from "./ProctorGate";
 import { Markdown } from "../components/Markdown";
 
 interface Question {
@@ -43,7 +45,9 @@ interface AttemptPayload {
   attempt: { id: number; status: string; remaining_seconds: number; violation_count: number; flagged: boolean };
   exam: { id: number; title: string; allow_navigation: boolean; require_fullscreen: boolean;
           negative_marking: boolean;
-          violation_warn_at: number; violation_flag_at: number; violation_autosubmit_at: number };
+          violation_warn_at: number; violation_flag_at: number; violation_autosubmit_at: number;
+          // What this exam watches. Absent on an exam that watches nothing.
+          require_camera?: boolean; require_screen?: boolean; require_mic?: boolean };
   questions: Question[];
 }
 
@@ -555,6 +559,17 @@ export function ExamRunner() {
     }
   };
 
+  // Declared here, above the early returns: a hook that is called on one
+  // render and not the next is React error 310, and the whole page goes blank
+  // rather than degrading.
+  const need = {
+    camera: !!data?.exam.require_camera,
+    screen: !!data?.exam.require_screen,
+    mic: !!data?.exam.require_mic,
+  };
+  const invigilated = need.camera || need.screen || need.mic;
+  const proctor = useProctor(id, need, invigilated && !!data);
+
   if (error) return <div className="mx-auto max-w-lg p-10 text-center text-danger">{error}</div>;
   if (!data || !current) return <Loading label="Preparing your exam" />;
 
@@ -585,6 +600,8 @@ export function ExamRunner() {
         </div>
       )}
 
+      {invigilated && <ProctorGate proctor={proctor} need={need} />}
+
       {(lockout || windowed) && (
         <Lockout reason={lockout ?? "This exam has to be taken in full screen."}
                  violations={violations} flagged={flagged}
@@ -592,6 +609,10 @@ export function ExamRunner() {
                  autoSubmitAt={data.exam.violation_autosubmit_at}
                  remaining={remaining} onReturn={returnToExam} />
       )}
+
+      {/* Always on screen while they are: what is captured, who is looking,
+          and a way to say something. */}
+      {invigilated && <ProctorStrip proctor={proctor} need={need} />}
 
       {/* ----------------------------------------------------- part header -- */}
       <header className="sticky top-0 z-30 border-b border-line bg-surface">

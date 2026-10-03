@@ -6,6 +6,7 @@ import { clock } from "../lib/format";
 import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, ErrorState, Icon, Loading, ProgressBar, Table } from "../components/ui";
 import { useToast } from "../lib/toast";
+import { ProctorPanel } from "./ProctorPanel";
 
 const STATUS: Record<string, { tone: any; label: string }> = {
   not_started: { tone: "slate", label: "Not started" },
@@ -30,6 +31,10 @@ export function Monitor() {
   // Which attempt, if any, the invigilator is rescuing right now.
   const [rescue, setRescue] = useState<
     { id: number; kind: "extend" | "reinstate"; name: string } | null>(null);
+  // Whose live view is open. One at a time: two hundred streams into one
+  // browser is not a thing a browser does, and the list below is what covers
+  // the room.
+  const [watching, setWatching] = useState<{ id: number; name: string } | null>(null);
   const nav = useNavigate();
 
   const load = async () => {
@@ -73,6 +78,11 @@ export function Monitor() {
   if (error && !data) return <ErrorState message={error} onRetry={load} />;
   if (!data) return <Loading label="Loading live monitor" />;
 
+  // There is nothing to watch on an exam that does not ask for a camera or a
+  // screen, so the button does not appear on one.
+  const invigilated = !!(data.exam.require_camera || data.exam.require_screen
+                         || data.exam.require_mic);
+
   const s = data.summary;
   const closes = data.candidates.reduce(
     (max: number, c: any) => Math.max(max, c.remaining_seconds ?? 0), 0);
@@ -114,6 +124,11 @@ export function Monitor() {
                 onClick={() => setWall(false)}>Leave wall mode</Button>
       </div>
     );
+  }
+
+  if (watching) {
+    return <ProctorPanel attemptId={watching.id} name={watching.name}
+                         onClose={() => setWatching(null)} />;
   }
 
   return (
@@ -209,6 +224,16 @@ export function Monitor() {
                   <td className="td text-right">
                     {c.attempt_id && (
                       <div className="flex justify-end gap-1">
+                        {/* Only while they are sitting it: there is nothing to
+                            watch before, and watching afterwards would be
+                            watching a closed laptop. */}
+                        {c.status === "in_progress" && invigilated && (
+                          <Button variant="ghost" size="sm" icon="eye"
+                                  title="Open a live view. They are told it is open."
+                                  onClick={() => setWatching({ id: c.attempt_id, name: c.name })}>
+                            Watch
+                          </Button>
+                        )}
                         {c.status === "in_progress" ? (
                           <Button variant="ghost" size="sm"
                                   onClick={() => setRescue(rescue?.id === c.attempt_id

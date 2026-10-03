@@ -38,6 +38,19 @@ Two of these matter more than the others:
 
 Set `COOKIE_SECURE=true` as soon as you are behind HTTPS.
 
+### If you will invigilate live, you need HTTPS
+
+A browser will not open a camera, a microphone or a screen share on a page it
+does not consider secure, and this is not configurable from the page. Secure
+means HTTPS, or `http://localhost` / `http://127.0.0.1` — an exam served to a
+hall over `http://192.168.1.10:3000` will show candidates the invigilation gate
+and then fail to get past it, however many times they press Allow.
+
+So: invigilation is testable on the machine that runs it, and usable in a hall
+only behind HTTPS. Everything else in this platform works fine over plain HTTP
+on a trusted network. `STUN_URLS` is unrelated to this — it only helps two
+browsers find a route to each other, and can be left empty on one network.
+
 ## 2. Build the sandbox images
 
 The worker will not start a lab it cannot find an image for.

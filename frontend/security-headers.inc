@@ -8,7 +8,11 @@
 add_header X-Content-Type-Options nosniff always;
 add_header X-Frame-Options DENY always;
 add_header Referrer-Policy no-referrer always;
-add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+# An invigilated exam asks for the camera, the microphone and the screen,
+# so the page is allowed them — and only the page: `self` means this origin
+# and nothing it embeds. Everything else stays switched off, which is what
+# this header is for.
+add_header Permissions-Policy "geolocation=(), payment=(), usb=(), camera=(self), microphone=(self), display-capture=(self)" always;
 
 # Defence in depth. The Markdown renderer escapes its input and supports a fixed
 # set of tags precisely so authored text cannot become markup, but that is a

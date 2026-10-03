@@ -19,13 +19,26 @@ CHROME = os.environ.get("CHROME_BINARY", "/usr/bin/chromium")
 CHROMEDRIVER = os.environ.get("CHROMEDRIVER", "/usr/bin/chromedriver")
 
 
-def browser(width=1440, height=950):
+def browser(width=1440, height=950, media=False):
+    """A real Chromium.
+
+    `media=True` gives it a synthetic camera, microphone and screen and makes it
+    grant permission without a prompt. That is the only way to drive a page
+    that asks for them: a headless browser has no webcam, and nobody can click
+    the browser's own permission dialog from a test.
+    """
     opts = Options()
     if os.path.exists(CHROME):
         opts.binary_location = CHROME
     for flag in ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
                  f"--window-size={width},{height}"]:
         opts.add_argument(flag)
+    if media:
+        for flag in ["--use-fake-device-for-media-stream",
+                     "--use-fake-ui-for-media-stream",
+                     "--auto-select-desktop-capture-source=Entire screen",
+                     "--allow-running-insecure-content"]:
+            opts.add_argument(flag)
     # Selenium finds a driver itself when the path is not there, which is what
     # happens on a runner that ships its own.
     service = Service(CHROMEDRIVER) if os.path.exists(CHROMEDRIVER) else Service()
