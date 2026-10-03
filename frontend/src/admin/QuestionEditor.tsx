@@ -10,24 +10,24 @@ import { CodeQuestion, allowed, codeProblems } from "./CodeQuestion";
 import { useToast } from "../lib/toast";
 
 export const TYPES = [
-  { value: "mcq", label: "Multiple choice", blurb: "One correct option.",
+  { value: "mcq", label: "Multiple choice", short: "MCQ", blurb: "One correct option.",
     detail: "Auto-graded on an exact option match.", tone: "blue" as const,
     icon: "M9 12l2 2 4-4M21 12a9 9 0 11-18 0 9 9 0 0118 0z" },
-  { value: "msq", label: "Multiple select", blurb: "Several correct options.",
+  { value: "msq", label: "Multiple select", short: "MSQ", blurb: "Several correct options.",
     detail: "All-or-nothing, or partial credit.", tone: "indigo" as const,
     icon: "M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" },
-  { value: "short", label: "Short answer", blurb: "A word or a command.",
+  { value: "short", label: "Short answer", short: "Short", blurb: "A word or a command.",
     detail: "The only type queued for human review.", tone: "slate" as const,
     icon: "M4 7h16M4 12h10M4 17h7" },
   // Authoring a lab is a bigger job than authoring a question: machines,
   // internet allow-lists, setup scripts, per-candidate secrets and grading
   // checks. Until that exists, labs are built by hand and the type is shown
   // here so the plan is visible, not so it can be half-used.
-  { value: "practical", label: "Practical lab", blurb: "A real Linux terminal.",
+  { value: "practical", label: "Practical lab", short: "Lab", blurb: "A real Linux terminal.",
     detail: "Built for you on request — self-service authoring is coming.",
     tone: "amber" as const, soon: true,
     icon: "M4 17l6-6-6-6M12 19h8" },
-  { value: "programming", label: "Programming", blurb: "Code run against tests.",
+  { value: "programming", label: "Programming", short: "Code", blurb: "Code run against tests.",
     detail: "Python, JavaScript, Java or Bash.", tone: "green" as const,
     icon: "M16 18l6-6-6-6M8 6l-6 6 6 6" },
 ];
@@ -314,6 +314,25 @@ export function checklistFor(form: any, languages: { key: string }[]): Check[] {
  * they all read as sloppiness on exam day — which candidates notice, and which
  * costs the paper its authority.
  */
+/** Wrap what is selected, or drop the markers where the cursor is. */
+function wrapSelection(el: HTMLTextAreaElement | null, before: string, after: string,
+                       onChange: (value: string) => void) {
+  if (!el) return;
+  const { selectionStart: from, selectionEnd: to, value } = el;
+  const picked = value.slice(from, to);
+  const next = value.slice(0, from) + before + picked + after + value.slice(to);
+  onChange(next);
+  // Put the caret where somebody would carry on typing: inside the markers
+  // when nothing was selected, after them when something was.
+  requestAnimationFrame(() => {
+    el.focus();
+    const at = picked ? from + before.length + picked.length + after.length
+                      : from + before.length;
+    el.setSelectionRange(at, at);
+  });
+}
+
+
 export function advice(form: any): string[] {
   const out: string[] = [];
   const options = (form.options ?? []).filter((o: any) => (o.text ?? "").trim());
@@ -428,6 +447,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
   const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
   const titleRef = useRef<HTMLInputElement | null>(null);
+  const bodyRef = useRef<HTMLTextAreaElement | null>(null);
   const issues = useMemo(() => (form.type ? problems(form, languages) : []), [form, languages]);
 
   // Accepted answers are stored either as bare strings, which is what every
@@ -675,14 +695,17 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
         {/* ------------------------------------------------- basics ------ */}
         <Section title="Basics" id="sec-basics">
+          {/* The title leads. It used to sit fifth, under a code field that is
+              generated on save and that the hint tells you not to fill in —
+              the first thing an author met was the one thing they had no
+              reason to touch. */}
+          <Field label="Title" hint="What the candidate sees on the question card.">
+            <input className="input" value={form.title} ref={titleRef}
+                   onChange={(e) => set({ title: e.target.value })}
+                   placeholder="Current working directory" />
+          </Field>
+
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Question code"
-                   hint={form.code ? "Used in shortlists and search. Renaming it is allowed."
-                                   : "Assigned on save, from the type and the first tag."}>
-              <input className="input font-mono" value={form.code}
-                     placeholder={autoCode}
-                     onChange={(e) => set({ code: e.target.value })} />
-            </Field>
             <Field label="Level" >
               <select className="input" value={form.difficulty}
                       onChange={(e) => set({ difficulty: e.target.value })}>
@@ -706,36 +729,24 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
                  hint="Exam rows find this question by these tags. The subject says which bank it is in; tags say what it covers.">
             <TagInput value={form.tags} onChange={(t) => set({ tags: t })} suggestions={tags} />
           </Field>
-          {similar.length > 0 && (
-            <div role="status"
-                 className="rounded-lg border border-warn/30 bg-warn-soft p-3 text-sm">
-              <p className="font-medium text-warn">
-                The bank already holds {similar.length === 1 ? "a question" : "questions"} like this
-              </p>
-              <ul className="mt-1.5 space-y-1">
-                {similar.map((m) => (
-                  <li key={m.id}>
-                    <a href={`/admin/questions/${m.id}`} target="_blank" rel="noreferrer"
-                       className="text-accent-text hover:underline">
-                      <span className="font-mono text-xs">{m.code}</span> {m.title}
-                    </a>
-                    <span className="ml-1.5 text-xs text-ink-muted">
-                      {Math.round(m.similarity * 100)}% alike
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-xs text-ink-muted">
-                Writing it anyway is fine — two of the same on one paper is not.
-              </p>
-            </div>
-          )}
 
-          <Field label="Title" hint="What the candidate sees on the question card.">
-            <input className="input" value={form.title} ref={titleRef}
-                   onChange={(e) => set({ title: e.target.value })}
-                   placeholder="Current working directory" />
-          </Field>
+          <details className="rounded-lg border border-line bg-raised px-3 py-2">
+            <summary className="cursor-pointer text-[13px] text-ink-muted">
+              Question code
+              <span className="ml-1.5 font-mono text-xs text-ink-faint">
+                {form.code || autoCode}
+              </span>
+            </summary>
+            <div className="pt-3">
+              <Field label="Code"
+                     hint={form.code ? "Used in shortlists and search. Renaming it is allowed."
+                                     : "Assigned on save, from the type and the subject."}>
+                <input className="input font-mono" value={form.code}
+                       placeholder={autoCode}
+                       onChange={(e) => set({ code: e.target.value })} />
+              </Field>
+            </div>
+          </details>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Default marks"
                    hint="An exam row can override this for its own paper.">
@@ -754,33 +765,70 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
 
         {/* -------------------------------------------------- content ---- */}
         <Section title="Question text" id="sec-question">
-          <textarea className="input min-h-[170px] font-mono text-[13px]" value={form.body_md}
+          {/* The placeholder taught the syntax and then vanished at the first
+              keystroke. The buttons do the wrapping, and the picture lives
+              here rather than as a sentence below the box. */}
+          <div className="flex flex-wrap items-center gap-1 rounded-t-lg border border-b-0
+                          border-line bg-raised px-2 py-1.5">
+            {[["Bold", "**", "**", "B"], ["Code", "`", "`", "</>"],
+              ["Heading", "## ", "", "H"], ["Bullet", "- ", "", "•"]].map(
+              ([label, before, after, glyph]) => (
+              <button key={label} type="button" title={label} aria-label={label}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => wrapSelection(bodyRef.current, before, after,
+                                                   (v) => set({ body_md: v }))}
+                      className="h-7 min-w-7 rounded px-1.5 text-xs font-medium text-ink-muted
+                                 transition hover:bg-hover hover:text-ink">
+                {glyph}
+              </button>
+            ))}
+            <span className="mx-1 h-4 w-px bg-line" />
+            <ImageInsert onInsert={(markdown) =>
+              set({ body_md: `${form.body_md ?? ""}${(form.body_md ?? "").endsWith("\n") ? "" : "\n\n"}${markdown}\n` })} />
+          </div>
+          <textarea ref={bodyRef}
+                    className="input min-h-[170px] rounded-t-none font-mono text-[13px]"
+                    value={form.body_md}
                     onChange={(e) => set({ body_md: e.target.value })}
                     placeholder={"Set the scene, then ask the question.\n\n" +
-                                 "**bold**  `inline code`  # heading  - bullet\n\n" +
                                  "```\n$ ls -l /srv\n```"} />
-          <ImageInsert onInsert={(markdown) =>
-            set({ body_md: `${form.body_md ?? ""}${(form.body_md ?? "").endsWith("\n") ? "" : "\n\n"}${markdown}\n` })} />
 
-          <Field label="Code or output snippet (optional)"
-                 hint="A config file, some command output, the code the question is about.">
-            <textarea className="input min-h-[90px] bg-slate-900 font-mono text-[13px] text-slate-100"
-                      value={form.snippet ?? ""}
-                      onChange={(e) => set({ snippet: e.target.value })}
-                      placeholder="e.g. a config file, command output or code the question refers to" />
-          </Field>
+          {/* Three optional fields sat between the question and its options,
+              so the answer — the part that decides whether the question works
+              — started a screen and a half down. Open when any of them is
+              filled, so an edit never hides what is there. */}
+          <details className="rounded-lg border border-line bg-raised px-3 py-2"
+                   open={!!(form.snippet?.trim() || form.explanation?.trim() || form.hint?.trim())}>
+            <summary className="cursor-pointer text-[13px] text-ink-muted">
+              Snippet, explanation and hint
+              <span className="ml-1.5 text-xs text-ink-faint">
+                {[form.snippet?.trim() && "snippet",
+                  form.explanation?.trim() && "explanation",
+                  form.hint?.trim() && "hint"].filter(Boolean).join(" · ") || "none yet"}
+              </span>
+            </summary>
+            <div className="space-y-4 pt-3">
+              <Field label="Code or output snippet"
+                     hint="A config file, some command output, the code the question is about.">
+                <textarea className="input min-h-[90px] bg-slate-900 font-mono text-[13px] text-slate-100"
+                          value={form.snippet ?? ""}
+                          onChange={(e) => set({ snippet: e.target.value })}
+                          placeholder="e.g. a config file, command output or code the question refers to" />
+              </Field>
 
-          <Field label="Explanation (optional)"
-                 hint="Reviewers always see this. Candidates only if the exam reveals correct answers.">
-            <textarea className="input min-h-[70px]" value={form.explanation ?? ""}
-                      onChange={(e) => set({ explanation: e.target.value })} />
-          </Field>
+              <Field label="Explanation"
+                     hint="Reviewers always see this. Candidates only if the exam reveals correct answers.">
+                <textarea className="input min-h-[70px]" value={form.explanation ?? ""}
+                          onChange={(e) => set({ explanation: e.target.value })} />
+              </Field>
 
-          <Field label="Hint (optional)"
-                 hint="Hidden until the candidate asks. The request is recorded against their attempt.">
-            <input className="input" value={form.hint}
-                   onChange={(e) => set({ hint: e.target.value })} />
-          </Field>
+              <Field label="Hint"
+                     hint="Hidden until the candidate asks. The request is recorded against their attempt.">
+                <input className="input" value={form.hint}
+                       onChange={(e) => set({ hint: e.target.value })} />
+              </Field>
+            </div>
+          </details>
         </Section>
 
         {/* ---------------------------------------------- type specific -- */}
@@ -1091,31 +1139,6 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
           </div>
         </Section>
 
-        {issues.length > 0 && (
-          <div className="rounded-lg border border-warn/30 bg-warn-soft p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-warn">
-              Before you can save
-            </p>
-            <ul className="mt-1.5 space-y-1 text-sm text-warn">
-              {issues.map((p) => <li key={p}>• {p}</li>)}
-            </ul>
-          </div>
-        )}
-
-        {/* Not wrong, usually a mistake. Kept apart from the list above,
-            because a checklist that refuses to go green over a full stop is a
-            checklist people learn to ignore. */}
-        {warnings.length > 0 && (
-          <div className="rounded-lg border border-line bg-raised p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
-              Worth a look · nothing here stops you saving
-            </p>
-            <ul className="mt-1.5 space-y-1 text-sm text-ink-muted">
-              {warnings.map((w) => <li key={w}>• {w}</li>)}
-            </ul>
-          </div>
-        )}
-
         <div className="sticky bottom-0 -mx-1 flex items-center justify-end gap-2 border-t
                         border-line bg-app/90 px-1 py-3 backdrop-blur">
           {issues.length > 0 && (
@@ -1139,13 +1162,49 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
       {/* The question as the candidate meets it, updating as it is written.
           Authoring a question and seeing it are otherwise separate acts, and
           the gap is where "which of the follwing" survives to exam day. */}
-      <aside className="xl:sticky xl:top-[72px]">
+      <aside className="space-y-4 xl:sticky xl:top-[72px]">
         <Card title="As the candidate sees it"
               subtitle="Live, and in their layout." padded={false}>
           <div className="bg-app p-4">
             <QuestionPreview form={form} />
           </div>
         </Card>
+
+        {similar.length > 0 && (
+          <div role="status"
+               className="rounded-xl border border-warn/30 bg-warn-soft p-3 text-sm">
+            <p className="font-medium text-warn">
+              The bank already holds {similar.length === 1 ? "a question" : "questions"} like this
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {similar.map((m) => (
+                <li key={m.id} className="truncate">
+                  <a href={`/admin/questions/${m.id}`} target="_blank" rel="noreferrer"
+                     className="text-accent-text hover:underline">
+                    <span className="font-mono text-xs">{m.code}</span> {m.title}
+                  </a>
+                  <span className="ml-1.5 text-xs text-ink-muted">
+                    {Math.round(m.similarity * 100)}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-xs text-ink-muted">
+              Writing it anyway is fine — two of the same on one paper is not.
+            </p>
+          </div>
+        )}
+
+        {warnings.length > 0 && (
+          <div className="rounded-xl border border-line bg-raised p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+              Worth a look · nothing here stops you saving
+            </p>
+            <ul className="mt-1.5 space-y-1 text-[13px] text-ink-muted">
+              {warnings.map((w) => <li key={w}>• {w}</li>)}
+            </ul>
+          </div>
+        )}
       </aside>
       </div>
     </>
@@ -1268,20 +1327,17 @@ function ImageInsert({ onInsert }: { onInsert: (markdown: string) => void }) {
   };
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" loading={busy}
-                onClick={() => input.current?.click()}>
-          Add a picture
-        </Button>
-        <span className="text-xs text-ink-muted">
-          PNG, JPEG or WebP. It goes into the question text where a candidate will see it.
-        </span>
-      </div>
+    <>
+      <button type="button" disabled={busy} onClick={() => input.current?.click()}
+              title="Add a picture — PNG, JPEG or WebP, shown to the candidate in the question"
+              className="h-7 rounded px-2 text-xs font-medium text-ink-muted transition
+                         hover:bg-hover hover:text-ink disabled:opacity-50">
+        {busy ? "Uploading…" : "Picture"}
+      </button>
       <input ref={input} type="file" className="hidden"
              accept="image/png,image/jpeg,image/webp"
              onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-      {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
-    </div>
+      {error && <p className="w-full text-xs text-danger">{error}</p>}
+    </>
   );
 }

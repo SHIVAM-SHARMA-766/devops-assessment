@@ -206,6 +206,12 @@ above it. Most fields carry a placeholder, which hid it everywhere except the tw
 password boxes. The browser suite checks this now, along with keyboard order,
 focus visibility, phone layout and console errors.
 
+**The list is built to be scanned and the editor to be typed in.** A bank row
+is one line — thirteen on a screen rather than seven — with a sticky header and
+`j`/`k` to move. The editor asks for the title first rather than the code it
+generates for you, folds the optional fields away so the answer is not a screen
+and a half down, and gives the question text a toolbar.
+
 **An author can sit the exam.** From the editor for one question, or from an
 exam for the whole paper: the real clock running down, the palette filling in,
 mark for review, submit. It fills the browser window rather than taking the
@@ -324,7 +330,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 145 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
+| `tests/ui/test_admin_ui` | 153 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
 | `tests/ui/test_ux` | 24 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |

@@ -511,6 +511,41 @@ code allocated before this still works.
   nobody fills in honestly because nothing ever checked it. Now the success rate
   is turned back into a level and held against the one on the question.
 
+### What the bank and the editor look like
+
+Two measurements, because density and length are the whole argument.
+
+**The list.** A row was 77px and ten of twenty-nine fitted on a screen —
+`b-cld-01` broke across three lines in a column 24 units wide, "Multiple
+choice" wrapped in every row, tags stacked instead of flowing, and the level
+sat above the marks. Everything is one line now and a row is 57px: thirteen
+rows where there were seven. The header sticks, because a column heading that
+has scrolled away takes the meaning of every cell under it. The subject column
+only appears once something is filed, rather than being twenty-nine dashes, and
+the tags and usage columns stand down when the preview panel opens — clipping
+them was worse than hiding them.
+
+`j`/`k` move, `e` edits, Escape closes. The panel walks the list itself, which
+is what reading twenty questions against each other actually is.
+
+**The editor.** The first field was the question code — generated on save, with
+a hint saying so. The first thing an author met was the one thing they had no
+reason to touch, and the title was fifth. The title leads now; the code is
+folded away with the code it will be given shown on the fold.
+
+Three optional fields — snippet, explanation, hint — sat between the question
+and its options, so the answer started a screen and a half down. They fold too,
+and open by themselves when any of them is filled. An MCQ went from 2455px to
+1975px, a programming question from 4071px to 3543px.
+
+The question text has a toolbar rather than a syntax lesson in a placeholder
+that vanishes at the first keystroke, and the picture button lives in it.
+
+The right column was a sticky preview with empty space under it for the whole
+scroll. The similar-questions warning and the advice list live there now,
+beside the preview instead of buried in the form — and the two places that said
+"before you can save" word for word are one place.
+
 ### Writing a question, rather than entering data
 
 Filling a bank is seventy-two repetitions of the same few actions, and most of

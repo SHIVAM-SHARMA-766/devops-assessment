@@ -132,6 +132,37 @@ export function QuestionBank() {
       ? filter.tags.filter((t) => t !== tag)
       : [...filter.tags, tag] });
 
+  // Moving through a bank with the hands already on the keyboard. The list is
+  // the thing somebody spends an afternoon in; reaching for the mouse for each
+  // of five hundred rows is the cost nobody counts.
+  const rows: any[] = data?.items ?? [];
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !rows.length) return;
+
+      const here = rows.findIndex((r) => String(r.id) === previewing);
+      const move = (to: number) => {
+        const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
+        if (!row) return;
+        const next = new URLSearchParams(params);
+        next.set("preview", String(row.id));
+        setParams(next, { replace: true });
+      };
+      if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); move(here < 0 ? 0 : here + 1); }
+      if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); move(here < 0 ? 0 : here - 1); }
+      if (e.key === "e" && here >= 0) { e.preventDefault(); nav(`/admin/questions/${rows[here].id}`); }
+      if (e.key === "Escape" && previewing) {
+        const next = new URLSearchParams(params);
+        next.delete("preview");
+        setParams(next, { replace: true });
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [rows, previewing, params, setParams, nav]);
+
   const toggleRow = (id: number) => setPicked((s) => {
     const next = new Set(s);
     next.has(id) ? next.delete(id) : next.add(id);
@@ -193,6 +224,9 @@ export function QuestionBank() {
                  filter.search || filter.usage !== "any" || filter.archived;
   const total = data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
+  // A column of dashes is not a column: it only earns its width once
+  // something is filed.
+  const anyFiled = (facets?.subjects ?? []).some((s: any) => s.count > 0);
   const shownTags = (facets?.tags ?? []).filter((t: any) =>
     !tagSearch.trim() || t.tag.includes(tagSearch.trim().toLowerCase()));
 
@@ -404,12 +438,13 @@ export function QuestionBank() {
                                   ? new Set(data.items.map((r: any) => r.id))
                                   : new Set())} />
                        </th>
-                       <th className="th w-24">Code</th>
-                       <th className="th min-w-[14rem]">Question</th>
-                       <th className="th w-28">Subject</th>
-                       <th className="th w-36">Type</th><th className="th w-28">Tags</th>
-                       <th className="th w-24">Level</th>
-                       <th className="th w-24">Used</th>
+                       <th className="th w-[7.5rem]">Code</th>
+                       <th className="th min-w-[16rem]">Question</th>
+                       {anyFiled && <th className="th w-28">Subject</th>}
+                       <th className="th w-16">Type</th>
+                       {!previewing && <th className="th w-40">Tags</th>}
+                       <th className="th w-28">Level</th>
+                       {!previewing && <th className="th w-24">Used</th>}
                        <th className="th" aria-label="Actions" /></tr>}>
                 {data.items.map((r: any) => (
                   <Row key={r.id}
@@ -424,49 +459,59 @@ export function QuestionBank() {
                              aria-label={`Select ${r.code}`}
                              checked={picked.has(r.id)} onChange={() => toggleRow(r.id)} />
                     </td>
-                    <td className="td font-mono text-xs text-ink-muted">{r.code}</td>
+                    <td className="td whitespace-nowrap font-mono text-[11px] text-ink-muted">
+                      {r.code}
+                    </td>
                     <td className="td">
                       <span className="font-medium text-ink">{r.title}</span>
                       {!r.is_active && <Badge tone="slate">archived</Badge>}
                       {r.is_draft && <Badge tone="amber">draft</Badge>}
                     </td>
-                    <td className="td text-[13px]">
-                      {r.subject ?? <span className="text-ink-faint">—</span>}
-                    </td>
+                    {anyFiled && (
+                      <td className="td truncate text-[13px]">
+                        {r.subject ?? <span className="text-ink-faint">—</span>}
+                      </td>
+                    )}
+                    {/* The full name wraps onto two lines in every row, and a
+                        list is read by scanning it. The long one is a tooltip. */}
                     <td className="td">
-                      <Badge tone={TYPE_TONE[r.type]}>
-                        {TYPES.find((t) => t.value === r.type)?.label ?? r.type}
-                      </Badge>
+                      <span title={TYPES.find((t) => t.value === r.type)?.label ?? r.type}>
+                        <Badge tone={TYPE_TONE[r.type]}>
+                          {TYPES.find((t) => t.value === r.type)?.short ?? r.type}
+                        </Badge>
+                      </span>
                     </td>
-                    <td className="td">
-                      <div className="flex flex-wrap gap-1">
-                        {(r.tags ?? []).length === 0
-                          ? <span className="text-xs text-ink-faint">untagged</span>
-                          : r.tags.slice(0, 2).map((t: string) => (
-                              <button key={t}
-                                      onClick={(e) => { e.stopPropagation(); toggleTag(t); }}
-                                      className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-ink-muted
-                                                 transition hover:bg-hover hover:text-ink">
-                                {t}
-                              </button>))}
-                        {(r.tags ?? []).length > 2 &&
-                          <span className="text-2xs text-ink-faint">+{r.tags.length - 2}</span>}
-                      </div>
-                    </td>
-                    <td className="td">
+                    {!previewing && (
+                      <td className="td">
+                        <div className="flex gap-1 overflow-hidden whitespace-nowrap">
+                          {(r.tags ?? []).length === 0
+                            ? <span className="text-xs text-ink-faint">untagged</span>
+                            : r.tags.slice(0, 2).map((t: string) => (
+                                <button key={t}
+                                        onClick={(e) => { e.stopPropagation(); toggleTag(t); }}
+                                        className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-ink-muted
+                                                   transition hover:bg-hover hover:text-ink">
+                                  {t}
+                                </button>))}
+                          {(r.tags ?? []).length > 2 &&
+                            <span className="self-center text-2xs text-ink-faint"
+                                  title={r.tags.slice(2).join(", ")}>+{r.tags.length - 2}</span>}
+                        </div>
+                      </td>
+                    )}
+                    <td className="td whitespace-nowrap">
                       <LevelPill level={r.level} />
-                      <span className="block text-2xs text-ink-faint">{r.marks} marks</span>
+                      <span className="text-2xs text-ink-faint"> · {r.marks}m</span>
                     </td>
-                    <td className="td">
-                      {r.used
-                        ? <>
-                            <span className="text-[13px] tabular-nums text-ink">
+                    {!previewing && (
+                      <td className="td whitespace-nowrap text-[13px]">
+                        {r.used
+                          ? <span className="tabular-nums text-ink" title={when(r.last_used)}>
                               {r.used} exam{r.used === 1 ? "" : "s"}
                             </span>
-                            <span className="block text-2xs text-ink-faint">{when(r.last_used)}</span>
-                          </>
-                        : <span className="text-[13px] text-ok">Never used</span>}
-                    </td>
+                          : <span className="text-ok">Never used</span>}
+                      </td>
+                    )}
                     <td className="td">
                       <div className="flex justify-end gap-0.5">
                         <IconButton icon={r.is_active ? "lock" : "refresh"}
@@ -503,6 +548,12 @@ export function QuestionBank() {
 
         {previewing && (
           <QuestionPanel id={previewing}
+                         rows={rows}
+                         onPick={(id) => {
+                           const next = new URLSearchParams(params);
+                           next.set("preview", String(id));
+                           setParams(next, { replace: true });
+                         }}
                          onClose={() => {
                            const next = new URLSearchParams(params);
                            next.delete("preview");
@@ -694,14 +745,16 @@ function LevelPill({ level }: { level: string }) {
  * goes out. On a narrower screen there is no third column to be a column in, so
  * it covers the list instead.
  */
-function QuestionPanel({ id, onClose, onChanged }: {
-  id: string; onClose: () => void; onChanged: () => void;
+function QuestionPanel({ id, rows, onPick, onClose, onChanged }: {
+  id: string; rows: any[]; onPick: (id: number) => void;
+  onClose: () => void; onChanged: () => void;
 }) {
   const [data, setData] = useState<any>(null);
   const [admin, setAdmin] = useState<any>(null);
   const [error, setError] = useState("");
   const nav = useNavigate();
   const toast = useToast();
+  const at = rows.findIndex((r) => String(r.id) === id);
 
   useEffect(() => {
     setData(null); setError("");
@@ -740,9 +793,19 @@ function QuestionPanel({ id, onClose, onChanged }: {
             <p className="font-mono text-xs text-ink-muted">{admin?.code ?? "…"}</p>
             <p className="text-[13px] text-ink-muted">
               {data?.candidate ? "What a candidate is sent" : "Loading"}
+              {at >= 0 && ` · ${at + 1} of ${rows.length}`}
             </p>
           </div>
-          <IconButton icon="close" label="Close the preview" onClick={onClose} />
+          <div className="flex shrink-0 items-center">
+            {/* Reading twenty questions meant closing this and finding the
+                next row twenty times. */}
+            <IconButton icon="back" label="Previous question" disabled={at <= 0}
+                        onClick={() => rows[at - 1] && onPick(rows[at - 1].id)} />
+            <IconButton icon="chevron" label="Next question"
+                        disabled={at < 0 || at + 1 >= rows.length}
+                        onClick={() => rows[at + 1] && onPick(rows[at + 1].id)} />
+            <IconButton icon="close" label="Close the preview" onClick={onClose} />
+          </div>
         </div>
 
         {error ? <ErrorState message={error} />

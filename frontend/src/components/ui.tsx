@@ -106,7 +106,8 @@ export function IconButton({ icon, label, ...rest }: ButtonProps & { icon: strin
   return (
     <button {...rest} aria-label={label} title={label}
             className={`grid h-8 w-8 place-items-center rounded-lg text-ink-muted transition
-                        hover:bg-hover hover:text-ink ${rest.className ?? ""}`}>
+                        hover:bg-hover hover:text-ink disabled:pointer-events-none
+                        disabled:opacity-30 ${rest.className ?? ""}`}>
       <Icon name={icon} className="h-4 w-4" />
     </button>
   );
@@ -304,7 +305,9 @@ export function Table({ head, children }: { head: React.ReactNode; children: Rea
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full">
-        <thead className="border-b border-line bg-raised">{head}</thead>
+        {/* Sticky, because a column heading that has scrolled away takes the
+            meaning of every cell under it with it. */}
+        <thead className="sticky top-0 z-10 border-b border-line bg-raised">{head}</thead>
         <tbody className="divide-y divide-line">{children}</tbody>
       </table>
     </div>

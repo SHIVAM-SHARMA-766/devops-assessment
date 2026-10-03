@@ -197,11 +197,20 @@ def main():
         check("the bank is organised by tags, not a fixed module list",
               "Tags" in d.page_source and "Module" not in d.page_source, True)
 
-        code_box = d.find_elements(By.CSS_SELECTOR, "main input.input")[0]
+        # The code is generated and the field said so, yet it was the first
+        # thing on the page. It is folded away now, with the code it will get
+        # shown on the fold, and the title leads.
+        first = d.find_elements(By.CSS_SELECTOR, "main input.input")[0]
+        check("the first thing asked for is the title",
+              first.get_attribute("placeholder"), "Current working directory")
         check("a code is offered rather than demanded",
-              code_box.get_attribute("placeholder").startswith("MCQ-"), True)
+              "MCQ-" in d.find_element(By.CSS_SELECTOR, "main details summary").text, True)
+        drv.click_text(d, "Question code", tag="summary")
+        time.sleep(0.4)
+        code_box = next(e for e in d.find_elements(By.CSS_SELECTOR, "main input.input")
+                        if (e.get_attribute("placeholder") or "").startswith("MCQ-"))
         check("and the author is told where it comes from",
-              "Assigned on save, from the type and the first tag" in d.page_source, True)
+              "Assigned on save, from the type and the subject" in d.page_source, True)
 
         section("sitting one question, to feel the clock")
         # Checked here rather than on the whole paper: that one runs ninety
@@ -236,6 +245,19 @@ def main():
         title_box.send_keys("Which command lists files in a directory")
         time.sleep(2)
 
+        section("the question text has a toolbar rather than a syntax lesson")
+        body_box = d.find_element(By.CSS_SELECTOR, "main textarea")
+        body_box.send_keys("chmod 755 the file")
+        d.execute_script("arguments[0].setSelectionRange(6, 9)", body_box)
+        next(b for b in d.find_elements(By.CSS_SELECTOR, "main button")
+             if b.text.strip() == "</>").click()
+        time.sleep(0.5)
+        check("the code button wraps what is selected",
+              "`755`" in body_box.get_attribute("value"), True)
+        check("and a picture goes in from the same place",
+              any(b.text.strip() == "Picture" for b in d.find_elements(By.CSS_SELECTOR, "main button")),
+              True)
+
         section("things that are not wrong but are usually a mistake")
         options = [e for e in d.find_elements(By.CSS_SELECTOR, "main input.input")
                    if (e.get_attribute("placeholder") or "").startswith("Option")]
@@ -245,6 +267,9 @@ def main():
         advice = d.find_element(By.TAG_NAME, "main").text
         check("mixed capitalisation in the options is pointed out",
               "start with a capital" in advice, True)
+        check("and it sits beside the preview, not buried in the form",
+              "start with a capital" in
+              d.find_elements(By.CSS_SELECTOR, "main aside")[-1].text, True)
         check("and it is clear none of it blocks a save",
               "nothing here stops you saving" in advice.lower(), True)
         for box in options:
@@ -294,6 +319,10 @@ def main():
         # used to disagree, and a question went out missing the code it asked
         # about.
         check("and it says so", "What the server sends to a candidate" in d.page_source, True)
+        # The optional fields are folded away so the options are not a screen
+        # and a half down; open them to reach the snippet.
+        drv.click_text(d, "Snippet, explanation and hint", tag="summary")
+        time.sleep(0.5)
         snippet_box = next(e for e in d.find_elements(By.CSS_SELECTOR, "main textarea")
                            if "config file" in (e.get_attribute("placeholder") or ""))
         snippet_box.send_keys("total 4\ndrwxr-xr-x 2 root root")
@@ -317,8 +346,11 @@ def main():
         drv.wait_text(d, "What kind of question?", timeout=15)
         page_button(d, "Short answer").click()
         drv.wait_text(d, "Accepted answers", timeout=15)
+        # Said once, in the rail. It used to be repeated word for word under
+        # the form as well.
         check("it lists what is still missing",
-              "Before you can save" in d.page_source, True)
+              "need attention" in d.find_elements(By.CSS_SELECTOR, "main aside")[0].text, True)
+        check("and not twice", d.page_source.count("Before you can save"), 0)
         check("saving is blocked until it is valid",
               page_button(d, "Add to bank").get_attribute("disabled") is not None, True)
         check("the author decides what an unmatched answer means",
@@ -492,6 +524,20 @@ def main():
         check("and it is in the address, so the view can be sent to somebody",
               "preview=" in d.current_url, True)
         drv.shot(d, "admin-bank-preview")
+
+        # Reading twenty questions against each other used to be twenty
+        # closes and twenty row clicks.
+        check("the panel says where it is in the list",
+              " of " in panel[0].text, True)
+        d.find_element(By.CSS_SELECTOR, "[aria-label='Next question']").click()
+        time.sleep(1.2)
+        moved = d.find_element(By.CSS_SELECTOR, "[aria-label='Question preview']").text
+        check("and walks to the next one without closing", wanted in moved, False)
+        d.find_element(By.TAG_NAME, "body").send_keys("k")
+        time.sleep(1.2)
+        check("k walks back, with the hands already on the keyboard",
+              wanted in d.find_element(By.CSS_SELECTOR,
+                                       "[aria-label='Question preview']").text, True)
 
         d.find_element(By.CSS_SELECTOR, "[aria-label='Close the preview']").click()
         time.sleep(0.8)
