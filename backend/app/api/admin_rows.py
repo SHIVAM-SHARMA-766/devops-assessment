@@ -206,16 +206,30 @@ def autofill_row(
     exam = _editable(_get_exam(db, exam_id))
     row = _get_row(db, exam_id, row_id)
 
+    # Claim what is already on the exam and belongs to no row before pulling
+    # anything new. Attaching questions first and writing the blueprint second
+    # is an ordinary way to work, and it used to produce a row that filled with
+    # nothing while the exam went on serving every question it held.
+    shortfall = row.pick_count - (blueprint.row_state(db, exam, row).get("picked") or 0)
+    adopted = 0
+    for link in blueprint.adoptable(db, exam, row)[:max(0, shortfall)]:
+        link.row_id = row.id
+        link.marks_override = row.marks
+        adopted += 1
+
     position = db.scalar(select(func.coalesce(func.max(ExamQuestion.position), 0)).where(
         ExamQuestion.exam_id == exam_id)) or 0
     added = 0
+    if adopted:
+        db.flush()
     for question_id in blueprint.autofill(db, exam, row, search):
         position += 1
         db.add(ExamQuestion(exam_id=exam_id, question_id=question_id, row_id=row.id,
                             position=position, marks_override=row.marks))
         added += 1
     db.commit()
-    return {"added": added, "row": blueprint.row_state(db, exam, row)}
+    return {"added": added, "adopted": adopted,
+            "row": blueprint.row_state(db, exam, row)}
 
 
 @router.post("/exams/{exam_id}/rows/autofill")
@@ -223,10 +237,12 @@ def autofill_all(exam_id: int, db: Session = Depends(get_db), admin: User = Depe
     exam = _editable(_get_exam(db, exam_id))
     rows = db.scalars(
         select(ExamRow).where(ExamRow.exam_id == exam_id).order_by(ExamRow.position)).all()
-    added = 0
+    added = adopted = 0
     for row in rows:
-        added += autofill_row(exam_id, row.id, None, db, admin)["added"]
-    return {"added": added, **list_rows(exam_id, db, admin)}
+        result = autofill_row(exam_id, row.id, None, db, admin)
+        added += result["added"]
+        adopted += result["adopted"]
+    return {"added": added, "adopted": adopted, **list_rows(exam_id, db, admin)}
 
 
 @router.post("/exams/{exam_id}/rows/{row_id}/questions/{question_id}", status_code=201)

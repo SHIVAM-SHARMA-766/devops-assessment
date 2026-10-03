@@ -206,6 +206,14 @@ above it. Most fields carry a placeholder, which hid it everywhere except the tw
 password boxes. The browser suite checks this now, along with keyboard order,
 focus visibility, phone layout and console errors.
 
+**A question can be read beside the list, and a paper can be read whole.**
+Clicking a question opens it in a panel next to the bank — what the candidate is
+sent, with the answer key kept separate — instead of a page away. An exam has a
+preview that draws the paper the way a candidate's would be drawn and shows it in
+the browser window, with the palette, so the shape of the paper is visible before
+anybody sits it. Where an exam draws from rows, it says so and will show another
+candidate's draw.
+
 **The bank has subjects as well as tags.** A tag says what a question covers;
 a subject says which body of knowledge it belongs to, and it names the question's
 code. They were one axis until a bank of 38 questions had 26 tags at three levels
@@ -280,7 +288,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_exam_flow` | 78 | authoring validation, scheduling, attempts, everything the author sets reaching the candidate and nothing secret with it, navigation states, autosave, evaluation, withheld results, feedback |
 | `test_authoring` | 35 | answer patterns, penalties as a share, strict partial credit, codes allocated from the type and the first tag |
 | `test_authoring_settings` | 40 | numbers with a tolerance, spacing that matters, drafts kept off papers, programming limits, comparison modes and marking |
-| `test_blueprint` | 32 | rows, auto-fill, freshness, and the paper they produce |
+| `test_blueprint` | 38 | rows, auto-fill, freshness, and the paper they produce |
 | `test_execution` | 20 | running code, timeouts, containment, per-attempt authorization |
 | `test_languages` | 28 | all four runtimes run, grade and stay contained |
 | `test_language_choice` | 25 | one question answered in any language, the whole statement reaching the candidate, and the restriction enforced server-side |
@@ -292,7 +300,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_exam_reuse` | 36 | copying an exam without copying the sitting, and the numbers that say a question is broken |
 | `test_migrations` | 20 | the schema is migrated, an old database is caught up rather than clobbered, and the models and migrations agree |
 | `test_grading_batch` | 15 | one build per submission, cases kept apart inside the shared container, a hang that costs only its own time |
-| `test_preview` | 29 | the author's preview and the candidate's payload are one thing: every type authored, served and compared |
+| `test_preview` | 48 | the author's preview and the candidate's payload are one thing: every type authored, served and compared |
 | `test_mail` | 46 | mail settings an admin owns, a password that never comes back, a failed send recorded, and a registration email that really arrives |
 | `test_registration` | 25 | codes, opening registration, the admin overview, hints |
 | `test_pooling` | 29 | drawing a random subset per candidate, and refusing to promise more than the exam holds |
@@ -300,7 +308,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 114 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
+| `tests/ui/test_admin_ui` | 128 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 22 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
 | `tests/ui/test_ux` | 24 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |

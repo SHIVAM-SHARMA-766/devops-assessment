@@ -420,6 +420,54 @@ def main():
         codes = [r.text for r in d.find_elements(By.CSS_SELECTOR, "tbody tr")]
         check("the original is still there too", len(codes), before + 1)
 
+        section("reading a question without leaving the bank")
+        d.get(f"{drv.BASE}/admin/questions")
+        drv.wait_rows(d, 2, timeout=25)
+        listed = len(d.find_elements(By.CSS_SELECTOR, "tbody tr"))
+        first = d.find_elements(By.CSS_SELECTOR, "tbody tr td")[2]
+        wanted = first.text.strip()
+        first.click()
+        time.sleep(1.5)
+        panel = d.find_elements(By.CSS_SELECTOR, "[aria-label='Question preview']")
+        check("a panel opens beside the list", len(panel), 1)
+        check("the list is still there", len(d.find_elements(By.CSS_SELECTOR, "tbody tr")), listed)
+        check("it shows the question that was clicked", wanted in panel[0].text, True)
+        check("rendered as the candidate gets it",
+              "What a candidate is sent" in panel[0].text, True)
+        check("with what the candidate does not get, kept apart",
+              "What the candidate does not get" in panel[0].text, True)
+        check("and it is in the address, so the view can be sent to somebody",
+              "preview=" in d.current_url, True)
+        drv.shot(d, "admin-bank-preview")
+
+        d.find_element(By.CSS_SELECTOR, "[aria-label='Close the preview']").click()
+        time.sleep(0.8)
+        check("closing leaves the bank where it was",
+              len(d.find_elements(By.CSS_SELECTOR, "[aria-label='Question preview']")), 0)
+        check("and takes it out of the address", "preview=" in d.current_url, False)
+
+        section("the paper, as a candidate would be served it")
+        d.get(f"{drv.BASE}/admin/exams/{exam_id}/preview")
+        drv.wait_text(d, "Back to the exam", timeout=25)
+        time.sleep(1.2)
+        body = d.find_element(By.TAG_NAME, "main" if d.find_elements(By.TAG_NAME, "main")
+                              else "body").text
+        check("it takes the window, not the screen",
+              d.execute_script("return document.fullscreenElement === null"), True)
+        check("the admin chrome is out of the way",
+              d.find_element(By.TAG_NAME, "body").text.count("Question bank"), 0)
+        check("it says how long the paper is",
+              "minutes" in d.find_element(By.TAG_NAME, "body").text, True)
+        check("every question is reachable from a palette",
+              len(d.find_elements(By.CSS_SELECTOR, "footer button")) >= 3, True)
+        check("the answer key can be turned off",
+              "Show answers" in d.find_element(By.TAG_NAME, "body").text, True)
+        drv.shot(d, "admin-exam-preview")
+
+        drv.click_text(d, "Back to the exam")
+        drv.wait_text(d, "Question", timeout=25)
+        check("and it gives the exam back", f"/admin/exams/{exam_id}" in d.current_url, True)
+
         section("what the bank itself can tell you")
         d.get(f"{drv.BASE}/admin/questions")
         drv.wait_text(d, "Question bank", timeout=25)

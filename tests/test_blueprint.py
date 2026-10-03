@@ -182,6 +182,35 @@ def main():
     check("and so are the questions they held",
           len(a.get(f"/admin/exams/{third}/questions").json()), 0)
 
+    section("a row claims what is already on the exam")
+    # Attaching questions and then writing the blueprint is an ordinary order to
+    # work in, and it used to produce nothing: autofill pulls from the bank and
+    # skips whatever is already on the exam, so the row filled with nothing, the
+    # exam went on serving all of them, and the blueprint said it was drawing a
+    # subset. Silently.
+    tag = fx.unique("adopt")
+    held = [a.post("/admin/questions", json={
+        "type": "mcq", "title": f"Adopt {tag} {n}", "body_md": "Pick one.", "marks": 2,
+        "tags": [tag],
+        "options": [{"text": "a", "is_correct": True}, {"text": "b", "is_correct": False},
+                    {"text": "c", "is_correct": False}]}).json()["id"] for n in range(4)]
+    byhand = fx.make_exam(a, held)
+    a.put(f"/admin/exams/{byhand}/rows", json={"rows": [{
+        "type": "mcq", "tags": [tag], "level": None,
+        "pick_count": 4, "serve_count": 2, "marks": 2}]})
+
+    filled = a.post(f"/admin/exams/{byhand}/rows/autofill").json()
+    check("the row takes the questions that were already there", filled["adopted"], 4)
+    check("without adding duplicates from the bank", filled["added"], 0)
+    check("the exam still holds exactly what it held",
+          len(a.get(f"/admin/exams/{byhand}/questions").json()), 4)
+    row = rows_of(a, byhand)["rows"][0]
+    check("and the row is full", row["picked"], 4)
+    check("so the paper is a draw rather than everything",
+          len(a.get(f"/admin/exams/{byhand}/preview").json()["questions"]), 2)
+    check("pressing it again changes nothing",
+          a.post(f"/admin/exams/{byhand}/rows/autofill").json()["adopted"], 0)
+
     a.close()
 
 

@@ -21,7 +21,10 @@ import fixtures as fx
 # question sits in this candidate's paper, whether they have answered it, the
 # ids a save allocated, and the section — which belongs to the exam that used
 # the question, not to the question itself.
-SITUATIONAL = {"position", "state", "answer", "question_id", "section"}
+SITUATIONAL = {"position", "state", "answer", "question_id", "section",
+               # The whole-paper preview carries the answer key alongside each
+               # question, in its own block. A candidate's payload does not.
+               "author"}
 
 
 def comparable(payload: dict) -> dict:
@@ -127,6 +130,63 @@ def main():
           "max_answer_length" in short_view, True)
     check("but not what would be accepted",
           "git checkout" in json.dumps(short_view), False)
+
+    section("the whole paper, without anybody sitting it")
+    # An author checking a paper should not have to create an attempt to look
+    # at one, and what they look at has to be the paper rather than a
+    # description of it.
+    paper = a.get(f"/admin/exams/{exam_id}/preview")
+    check("an exam can be previewed", paper.status_code, 200)
+    shown = paper.json()
+    check("every question is in it", len(shown["questions"]), len(every))
+    check("numbered as the candidate sees them",
+          [q["position"] for q in shown["questions"]], list(range(1, len(every) + 1)))
+    check("the marks add up", shown["marks"], round(sum(q["marks"] for q in shown["questions"]), 2))
+
+    # The point of the whole exercise: this is the same payload, question for
+    # question, as the attempt produced.
+    by_id = {q["question_id"]: q for q in shown["questions"]}
+    for question_id in every:
+        check(f"question {question_id} is served identically to the preview",
+              comparable(by_id[question_id]), comparable(served[question_id]))
+
+    check("theory comes before practical, as it does in the exam",
+          [q["group"] for q in shown["questions"]].index("practical")
+          > max(i for i, q in enumerate(shown["questions"]) if q["group"] == "theory"), True)
+    check("the answer key comes too, in its own block",
+          all("author" in q for q in shown["questions"]), True)
+    check("and is not mixed into what the candidate gets",
+          "is_correct" in json.dumps([q for q in shown["questions"]]), False)
+    check("a paper everyone sits is marked as not varying", shown["varies"], False)
+
+    section("where the paper is drawn, the preview says so")
+    # Four questions shortlisted, two served: two candidates do not sit the
+    # same paper, so one preview cannot be the whole truth and has to say so.
+    tag = fx.unique("pool")
+    pool_ids = [a.post("/admin/questions", json={
+        "type": "mcq", "title": f"Pooled {tag} {n}", "body_md": "Pick one.",
+        "marks": 2, "tags": [tag],
+        "options": [{"text": "a", "is_correct": True}, {"text": "b", "is_correct": False},
+                    {"text": "c", "is_correct": False}]}).json()["id"] for n in range(4)]
+    pooled = fx.make_exam(a, pool_ids)
+    a.put(f"/admin/exams/{pooled}/rows", json={"rows": [{
+        "type": "mcq", "tags": [tag], "level": None,
+        "pick_count": 4, "serve_count": 2, "marks": 2}]})
+    a.post(f"/admin/exams/{pooled}/rows/autofill")
+
+    drawn = a.get(f"/admin/exams/{pooled}/preview").json()
+    check("it serves fewer than it holds", len(drawn["questions"]), 2)
+    check("and holds what was shortlisted", drawn["held"], 4)
+    check("and says this is one draw of many", drawn["varies"], True)
+    check("the same seed gives the same paper",
+          [q["question_id"] for q in a.get(f"/admin/exams/{pooled}/preview").json()["questions"]],
+          [q["question_id"] for q in drawn["questions"]])
+    seeds = {tuple(q["question_id"] for q in
+                   a.get(f"/admin/exams/{pooled}/preview?seed=s{n}").json()["questions"])
+             for n in range(8)}
+    check("and other seeds show other candidates' papers", len(seeds) > 1, True)
+    check("previewing writes no attempt",
+          a.get(f"/admin/exams/{pooled}/monitor").json()["candidates"], [])
 
     section("only an admin can see it")
     check("a candidate cannot preview a question",

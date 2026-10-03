@@ -7,6 +7,7 @@ import { when } from "../lib/format";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Loading, Modal, Row, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { TYPES } from "./QuestionEditor";
+import { CandidateQuestion } from "./QuestionPreview";
 
 const TYPE_TONE: Record<string, any> = {
   mcq: "blue", msq: "indigo", short: "slate", practical: "amber", programming: "green",
@@ -71,6 +72,7 @@ export function QuestionBank() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [subjects, setSubjects] = useState<any[]>([]);
   const [managing, setManaging] = useState(false);
+  const previewing = params.get("preview");
   const [renaming, setRenaming] = useState<string | null>(null);
   const nav = useNavigate();
   const toast = useToast();
@@ -213,7 +215,9 @@ export function QuestionBank() {
                       New question</Button>
                   </>} />
 
-      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className={`grid gap-5 ${previewing
+            ? "lg:grid-cols-[220px_minmax(0,1fr)] 2xl:grid-cols-[220px_minmax(0,1fr)_minmax(0,26rem)]"
+            : "lg:grid-cols-[220px_minmax(0,1fr)]"}`}>
         {/* ------------------------------------------------------- the rail -- */}
         <aside className="space-y-5 lg:sticky lg:top-[72px] lg:self-start">
           {/* Subject first: it is the one choice that says which bank you are
@@ -408,7 +412,13 @@ export function QuestionBank() {
                        <th className="th w-24">Used</th>
                        <th className="th" aria-label="Actions" /></tr>}>
                 {data.items.map((r: any) => (
-                  <Row key={r.id} onClick={() => nav(`/admin/questions/${r.id}`)}>
+                  <Row key={r.id}
+                       className={previewing === String(r.id) ? "bg-accent-soft" : ""}
+                       onClick={() => {
+                         const next = new URLSearchParams(params);
+                         next.set("preview", String(r.id));
+                         setParams(next, { replace: true });
+                       }}>
                     <td className="td" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" className="h-4 w-4 accent-accent"
                              aria-label={`Select ${r.code}`}
@@ -490,6 +500,16 @@ export function QuestionBank() {
             </>
           )}
         </Card>
+
+        {previewing && (
+          <QuestionPanel id={previewing}
+                         onClose={() => {
+                           const next = new URLSearchParams(params);
+                           next.delete("preview");
+                           setParams(next, { replace: true });
+                         }}
+                         onChanged={() => { load(); refreshFacets(); }} />
+        )}
       </div>
 
       <SubjectManager open={managing} onClose={() => { setManaging(false); refreshFacets(); }}
@@ -649,4 +669,116 @@ function FilterRow({ label, count, on, onClick }: {
 function LevelPill({ level }: { level: string }) {
   const tone = level === "advanced" ? "text-danger" : level === "medium" ? "text-warn" : "text-ok";
   return <span className={`text-xs capitalize ${tone}`}>{level}</span>;
+}
+
+
+/**
+ * One question, beside the list rather than instead of it.
+ *
+ * Opening a question used to mean leaving the bank: a page away, and on the way
+ * back the list was at the top again. Checking twenty questions against each
+ * other is the ordinary thing an author does and it was the expensive one.
+ *
+ * It renders what the server would send a candidate, through the same component
+ * the editor's preview uses, so the thing being checked here is the thing that
+ * goes out. On a narrower screen there is no third column to be a column in, so
+ * it covers the list instead.
+ */
+function QuestionPanel({ id, onClose, onChanged }: {
+  id: string; onClose: () => void; onChanged: () => void;
+}) {
+  const [data, setData] = useState<any>(null);
+  const [admin, setAdmin] = useState<any>(null);
+  const [error, setError] = useState("");
+  const nav = useNavigate();
+  const toast = useToast();
+
+  useEffect(() => {
+    setData(null); setError("");
+    Promise.all([
+      api.get<any>(`/admin/questions/${id}/candidate-view`),
+      api.get<any>(`/admin/questions/${id}`),
+    ]).then(([view, full]) => { setData(view); setAdmin(full); })
+      .catch((e) => setError(e.message));
+  }, [id]);
+
+  // Escape closes it, because it is the thing in front of you.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const archive = async () => {
+    try {
+      await api.post("/admin/questions/bulk", {
+        question_ids: [Number(id)], action: admin?.is_active ? "archive" : "restore" });
+      toast.success(admin?.is_active ? "Archived" : "Back in the bank");
+      onChanged(); onClose();
+    } catch (e: any) { toast.error(e.message); }
+  };
+
+  return (
+    <aside className="fixed inset-y-0 right-0 z-30 w-full max-w-md overflow-y-auto border-l
+                      border-line bg-app p-4 shadow-pop
+                      2xl:static 2xl:z-auto 2xl:max-w-none 2xl:overflow-visible 2xl:border-0
+                      2xl:bg-transparent 2xl:p-0 2xl:shadow-none"
+           aria-label="Question preview">
+      <div className="2xl:sticky 2xl:top-[72px] space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-mono text-xs text-ink-muted">{admin?.code ?? "…"}</p>
+            <p className="text-[13px] text-ink-muted">
+              {data?.candidate ? "What a candidate is sent" : "Loading"}
+            </p>
+          </div>
+          <IconButton icon="close" label="Close the preview" onClick={onClose} />
+        </div>
+
+        {error ? <ErrorState message={error} />
+         : !data ? <Loading label="Reading the question" />
+         : <>
+            <CandidateQuestion payload={data.candidate} author={data.author} />
+
+            <Card title="What the candidate does not get">
+              <dl className="space-y-2 text-[13px]">
+                {(data.author.accepted_answers ?? []).length > 0 && (
+                  <div>
+                    <dt className="text-xs text-ink-faint">Accepted answers</dt>
+                    <dd className="text-ink">
+                      {data.author.accepted_answers.map((a: any) =>
+                        typeof a === "string" ? a : a.value).join(" · ")}
+                    </dd>
+                  </div>
+                )}
+                {data.author.hint && (
+                  <div><dt className="text-xs text-ink-faint">Hint</dt>
+                       <dd className="text-ink">{data.author.hint}</dd></div>
+                )}
+                {data.author.explanation && (
+                  <div><dt className="text-xs text-ink-faint">Explanation</dt>
+                       <dd className="text-ink">{data.author.explanation}</dd></div>
+                )}
+                {(data.author.hidden_tests ?? []).length > 0 && (
+                  <div><dt className="text-xs text-ink-faint">Hidden tests</dt>
+                       <dd className="text-ink">{data.author.hidden_tests.length} on submit</dd></div>
+                )}
+                {!data.author.hint && !data.author.explanation &&
+                 (data.author.accepted_answers ?? []).length === 0 &&
+                 (data.author.hidden_tests ?? []).length === 0 && (
+                  <p className="text-ink-muted">Nothing beyond what is above.</p>
+                )}
+              </dl>
+            </Card>
+
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => nav(`/admin/questions/${id}`)}>Edit</Button>
+              <Button size="sm" variant="secondary" onClick={archive}>
+                {admin?.is_active ? "Archive" : "Restore"}
+              </Button>
+            </div>
+          </>}
+      </div>
+    </aside>
+  );
 }

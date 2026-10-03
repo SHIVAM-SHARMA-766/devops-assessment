@@ -106,179 +106,208 @@ export function QuestionPreview({ form }: { form: any }) {
         </p>
       )}
 
-      <div className={`pointer-events-none select-none rounded-xl border border-line bg-surface
-                       ${stale ? "opacity-70" : ""}`}
-           aria-label="Candidate preview">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-          <span className="text-sm font-semibold text-ink">Q1</span>
-          <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">
-            {TYPE_LABEL[c.type] ?? c.type}
+      <CandidateQuestion payload={c} author={author} dim={stale} />
+    </div>
+  );
+}
+
+/**
+ * One question, rendered from the payload the candidate is actually sent.
+ *
+ * Shared by the three places that show a question without anybody sitting it:
+ * the editor's live preview, the bank's preview panel and the whole-paper
+ * preview. They used to be — or would have become — three drawings of the same
+ * thing, and three drawings of the same thing is how one of them ends up wrong.
+ *
+ * `author` is the half a candidate never receives: which option is correct,
+ * whether the options are shuffled. It is kept separate here for the same
+ * reason the API keeps it separate, so that merging it into the payload has to
+ * be a deliberate act.
+ */
+export function CandidateQuestion({ payload, author = {}, label, dim, interactive, className = "" }: {
+  payload: any; author?: any; label?: string; dim?: boolean;
+  interactive?: boolean; className?: string;
+}) {
+  const c = payload;
+  const correct: number[] = author.correct_option_ids ?? [];
+  const marks = Number(c.marks) || 0;
+  const negative = Number(c.negative_marks) || 0;
+  const options: { id: number; text: string }[] = c.options ?? [];
+  const examples: any[] = c.sample_tests ?? [];
+
+  return (
+    <div className={`select-none rounded-xl border border-line bg-surface
+                   ${interactive ? "" : "pointer-events-none"} ${dim ? "opacity-70" : ""} ${className}`}
+       aria-label="Candidate preview">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+        <span className="text-sm font-semibold text-ink">{label ?? "Q1"}</span>
+        <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">
+          {TYPE_LABEL[c.type] ?? c.type}
+        </span>
+        <span className="text-xs text-ink-muted">{marks} mark{marks === 1 ? "" : "s"}</span>
+        {negative > 0 && (
+          <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
+            −{negative} if wrong
           </span>
-          <span className="text-xs text-ink-muted">{marks} mark{marks === 1 ? "" : "s"}</span>
-          {negative > 0 && (
-            <span className="rounded border border-danger/30 bg-danger-soft px-1.5 py-0.5 text-xs text-danger">
-              −{negative} if wrong
-            </span>
+        )}
+        {(c.tags ?? []).slice(0, 3).map((t: string) => (
+          <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">{t}</span>
+        ))}
+      </div>
+
+      <div className="px-4 py-4">
+        <h2 className="text-[17px] font-semibold leading-snug text-ink">
+          {c.title || <span className="text-ink-faint">Untitled question</span>}
+        </h2>
+        {c.body_md
+          ? <Markdown source={c.body_md} className="mt-2 text-sm" />
+          : <p className="mt-2 text-sm text-ink-faint">No question text yet.</p>}
+
+        {c.type === "programming" &&
+         ((c.input_format ?? "").trim() || (c.output_format ?? "").trim() || (c.constraints ?? "").trim()) && (
+          <div className="mt-3 space-y-2 rounded-lg border border-line bg-raised p-3">
+            {(c.input_format ?? "").trim() && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Input</p>
+                <p className="whitespace-pre-wrap text-sm text-ink">{c.input_format}</p>
+              </div>
+            )}
+            {(c.output_format ?? "").trim() && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Output</p>
+                <p className="whitespace-pre-wrap text-sm text-ink">{c.output_format}</p>
+              </div>
+            )}
+            {(c.constraints ?? "").trim() && (
+              <p className="text-xs text-ink-muted">{c.constraints}</p>
+            )}
+          </div>
+        )}
+
+        {(c.snippet ?? "").trim() && (
+          <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
+                          leading-relaxed text-slate-100"><code>{c.snippet}</code></pre>
+        )}
+
+        {c.has_hint && (
+          <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line
+                        px-2 py-1 text-xs text-ink-muted">
+            Show hint <span className="text-ink-faint">· costs 0 marks</span>
+          </p>
+        )}
+
+        <div className="mt-4">
+          {(c.type === "mcq" || c.type === "msq") && (
+            <>
+              <p className="mb-2 text-xs text-ink-muted">
+                {c.type === "msq"
+                  ? c.msq_scoring === "partial"
+                    ? "Select all that apply. Each wrong option cancels one correct option."
+                    : c.msq_scoring === "partial_strict"
+                      ? "Select all that apply. You get marks for each correct option, but any wrong option makes the question score 0."
+                      : "Select all that apply. Marks only if you pick exactly the correct options."
+                  : "Choose one answer."}
+                {author.shuffle_options ? " (Option order is shuffled per candidate.)" : ""}
+              </p>
+              <div className="space-y-2">
+                {options.length === 0 && (
+                  <p className="text-sm text-ink-faint">No options written yet.</p>
+                )}
+                {options.map((o, n) => (
+                  <div key={o.id}
+                       className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
+                    <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border
+                                     border-line-strong text-[11px] tabular-nums text-ink-faint">
+                      {n + 1}
+                    </span>
+                    <span className="text-sm text-ink">{o.text}</span>
+                    {/* The key is never in the candidate's payload; it comes
+                        back separately, because the author is the one
+                        checking it. */}
+                    {correct.includes(o.id) && (
+                      <span className="ml-auto shrink-0 text-xs text-ok" title="Correct answer">
+                        <Icon name="check" className="h-4 w-4" />
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
-          {(c.tags ?? []).slice(0, 3).map((t: string) => (
-            <span key={t} className="rounded bg-sunken px-1.5 py-0.5 text-xs text-ink-muted">{t}</span>
-          ))}
-        </div>
 
-        <div className="px-4 py-4">
-          <h2 className="text-[17px] font-semibold leading-snug text-ink">
-            {c.title || <span className="text-ink-faint">Untitled question</span>}
-          </h2>
-          {c.body_md
-            ? <Markdown source={c.body_md} className="mt-2 text-sm" />
-            : <p className="mt-2 text-sm text-ink-faint">No question text yet.</p>}
-
-          {c.type === "programming" &&
-           ((c.input_format ?? "").trim() || (c.output_format ?? "").trim() || (c.constraints ?? "").trim()) && (
-            <div className="mt-3 space-y-2 rounded-lg border border-line bg-raised p-3">
-              {(c.input_format ?? "").trim() && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Input</p>
-                  <p className="whitespace-pre-wrap text-sm text-ink">{c.input_format}</p>
+          {c.type === "short" && (
+            <div>
+              <p className="label">Your answer</p>
+              <div className="flex gap-2">
+                <div className="input max-w-sm text-ink-faint">
+                  Type your answer{c.max_answer_length ? ` · up to ${c.max_answer_length} characters` : ""}
                 </div>
-              )}
-              {(c.output_format ?? "").trim() && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Output</p>
-                  <p className="whitespace-pre-wrap text-sm text-ink">{c.output_format}</p>
-                </div>
-              )}
-              {(c.constraints ?? "").trim() && (
-                <p className="text-xs text-ink-muted">{c.constraints}</p>
-              )}
+                <span className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-ink-inverse">
+                  Submit answer
+                </span>
+              </div>
             </div>
           )}
 
-          {(c.snippet ?? "").trim() && (
-            <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-900 p-3 text-[13px]
-                            leading-relaxed text-slate-100"><code>{c.snippet}</code></pre>
-          )}
-
-          {c.has_hint && (
-            <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line
-                          px-2 py-1 text-xs text-ink-muted">
-              Show hint <span className="text-ink-faint">· costs 0 marks</span>
-            </p>
-          )}
-
-          <div className="mt-4">
-            {(c.type === "mcq" || c.type === "msq") && (
-              <>
-                <p className="mb-2 text-xs text-ink-muted">
-                  {c.type === "msq"
-                    ? c.msq_scoring === "partial"
-                      ? "Select all that apply. Each wrong option cancels one correct option."
-                      : c.msq_scoring === "partial_strict"
-                        ? "Select all that apply. You get marks for each correct option, but any wrong option makes the question score 0."
-                        : "Select all that apply. Marks only if you pick exactly the correct options."
-                    : "Choose one answer."}
-                  {author.shuffle_options ? " (Option order is shuffled per candidate.)" : ""}
+          {c.type === "practical" && (
+            <div className="space-y-3">
+              {!c.has_environment && (
+                <p className="text-sm text-danger">
+                  No lab environment attached — the candidate gets no terminal.
                 </p>
-                <div className="space-y-2">
-                  {options.length === 0 && (
-                    <p className="text-sm text-ink-faint">No options written yet.</p>
-                  )}
-                  {options.map((o, n) => (
-                    <div key={o.id}
-                         className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
-                      <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border
-                                       border-line-strong text-[11px] tabular-nums text-ink-faint">
-                        {n + 1}
-                      </span>
-                      <span className="text-sm text-ink">{o.text}</span>
-                      {/* The key is never in the candidate's payload; it comes
-                          back separately, because the author is the one
-                          checking it. */}
-                      {correct.includes(o.id) && (
-                        <span className="ml-auto shrink-0 text-xs text-ok" title="Correct answer">
-                          <Icon name="check" className="h-4 w-4" />
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {c.type === "short" && (
-              <div>
-                <p className="label">Your answer</p>
-                <div className="flex gap-2">
-                  <div className="input max-w-sm text-ink-faint">
-                    Type your answer{c.max_answer_length ? ` · up to ${c.max_answer_length} characters` : ""}
-                  </div>
-                  <span className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-ink-inverse">
-                    Submit answer
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {c.type === "practical" && (
-              <div className="space-y-3">
-                {!c.has_environment && (
-                  <p className="text-sm text-danger">
-                    No lab environment attached — the candidate gets no terminal.
-                  </p>
-                )}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <p className="label">Your answer (flag)</p>
-                    <div className="input font-mono text-ink-faint">{c.flag_format}</div>
-                  </div>
-                  <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
-                    candidate@lab:~$ <span className="animate-pulse">▋</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {c.type === "programming" && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap gap-1.5">
-                  {(c.languages ?? []).map((l: any) => (
-                    <span key={l.key} className="rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-muted">
-                      {l.label}
-                    </span>
-                  ))}
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <p className="label">Your answer (flag)</p>
+                  <div className="input font-mono text-ink-faint">{c.flag_format}</div>
                 </div>
                 <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
-                  1 <span className="text-slate-500">// the candidate's editor</span>
+                  candidate@lab:~$ <span className="animate-pulse">▋</span>
                 </div>
-                {examples.length === 0 ? (
-                  <p className="text-sm text-danger">
-                    No visible examples yet — a candidate cannot check their work.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {examples.map((t: any, i: number) => (
-                      <div key={i} className="rounded-lg border border-line bg-raised p-2.5">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                          {t.name || `Example ${i + 1}`}
-                        </p>
-                        <dl className="mt-1 space-y-1 font-mono text-xs">
-                          <div><dt className="text-ink-muted">in</dt>
-                               <dd className="whitespace-pre-wrap text-ink">{t.stdin?.trim() || "—"}</dd></div>
-                          <div><dt className="text-ink-muted">out</dt>
-                               <dd className="whitespace-pre-wrap text-ink">{t.expected_stdout?.trim() || "—"}</dd></div>
-                        </dl>
-                      </div>
-                    ))}
-                    {c.hidden_test_count > 0 && (
-                      <p className="text-xs text-ink-muted">
-                        Plus {c.hidden_test_count} hidden test{c.hidden_test_count === 1 ? "" : "s"} on submit.
-                      </p>
-                    )}
-                  </div>
-                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {c.type === "programming" && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {(c.languages ?? []).map((l: any) => (
+                  <span key={l.key} className="rounded-md bg-sunken px-2 py-0.5 text-xs text-ink-muted">
+                    {l.label}
+                  </span>
+                ))}
+              </div>
+              <div className="rounded-lg border border-slate-700 bg-[#0b1120] p-3 font-mono text-xs text-slate-300">
+                1 <span className="text-slate-500">// the candidate's editor</span>
+              </div>
+              {examples.length === 0 ? (
+                <p className="text-sm text-danger">
+                  No visible examples yet — a candidate cannot check their work.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {examples.map((t: any, i: number) => (
+                    <div key={i} className="rounded-lg border border-line bg-raised p-2.5">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                        {t.name || `Example ${i + 1}`}
+                      </p>
+                      <dl className="mt-1 space-y-1 font-mono text-xs">
+                        <div><dt className="text-ink-muted">in</dt>
+                             <dd className="whitespace-pre-wrap text-ink">{t.stdin?.trim() || "—"}</dd></div>
+                        <div><dt className="text-ink-muted">out</dt>
+                             <dd className="whitespace-pre-wrap text-ink">{t.expected_stdout?.trim() || "—"}</dd></div>
+                      </dl>
+                    </div>
+                  ))}
+                  {c.hidden_test_count > 0 && (
+                    <p className="text-xs text-ink-muted">
+                      Plus {c.hidden_test_count} hidden test{c.hidden_test_count === 1 ? "" : "s"} on submit.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

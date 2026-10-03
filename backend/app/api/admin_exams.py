@@ -12,7 +12,7 @@ from app.api.deps import client_ip, require_admin
 from app.core import audit
 from app.core.codes import normalise_code, unique_exam_code
 from app.core.security import hash_password
-from app.services import attempts as svc
+from app.services import attempts as svc, candidate_view
 from app.services.attempts import pool_shortfall
 from app.db import get_db
 from app.models import (
@@ -175,6 +175,59 @@ def duplicate_exam(
                  ip=client_ip(request))
     db.commit()
     return copy
+
+
+@router.get("/exams/{exam_id}/preview")
+def preview_exam(
+    exam_id: int, seed: str = "preview",
+    db: Session = Depends(get_db), _: User = Depends(require_admin),
+):
+    """The paper this exam would serve, without creating an attempt to see it.
+
+    Built by the same draw a candidate gets and serialized by the same function,
+    so what an author reads here is what a candidate is sent — the alternative
+    is a second description of the paper, which is how a question once went out
+    missing the code snippet it was asking about.
+
+    One draw of many where the exam uses blueprint rows or pools: two candidates
+    are not served the same paper, and the seed is what picks between them, so
+    an author can look at somebody else's.
+    """
+    exam = _get_exam(db, exam_id)
+    paper = svc.draw_paper(db, exam, seed=f"{seed}:{exam.id}")
+
+    questions = []
+    for position, (link, option_ids) in enumerate(paper, start=1):
+        payload = candidate_view.question_payload(
+            link.question,
+            marks=link.effective_marks,
+            position=position,
+            option_order=option_ids,
+            section=link.section.name if link.section else None,
+        )
+        # The author is the one reading this, so the key comes too — in its own
+        # block, the way the question preview keeps it.
+        payload["author"] = candidate_view.author_extras(link.question)
+        questions.append(payload)
+
+    drawn_from = db.scalar(select(func.count()).select_from(ExamQuestion)
+                           .where(ExamQuestion.exam_id == exam.id)) or 0
+    return {
+        "exam": {
+            "id": exam.id, "title": exam.title, "status": exam.status.value,
+            "duration_minutes": exam.duration_minutes,
+            "allow_navigation": exam.allow_navigation,
+            "negative_marking": exam.negative_marking,
+            "shuffle_questions": exam.shuffle_questions,
+        },
+        "questions": questions,
+        "marks": round(sum(q["marks"] for q in questions), 2),
+        "held": drawn_from,
+        # Whether every candidate sits this same paper, or a draw from a larger
+        # set — which changes what this preview is evidence of.
+        "varies": drawn_from > len(questions),
+        "seed": seed,
+    }
 
 
 @router.get("/exams/{exam_id}", response_model=ExamOut)

@@ -14,6 +14,7 @@ import { AdminDashboard, AuditLog, Results } from "./admin/Results";
 import { MailSettings } from "./admin/MailSettings";
 import { ExamBuilder, ExamList } from "./admin/Exams";
 import { ExamWizard } from "./admin/ExamWizard";
+import { ExamPreview } from "./admin/ExamPreview";
 import { Monitor } from "./admin/Monitor";
 import { QuestionBank } from "./admin/QuestionBank";
 import { QuestionAnalytics } from "./admin/QuestionAnalytics";
@@ -54,6 +55,12 @@ function App() {
 
       {/* The exam runner is full-screen: no app chrome to distract or click away. */}
       <Route path="/attempts/:attemptId" element={<Guard role="candidate"><ExamRunner /></Guard>} />
+
+      {/* The paper preview takes the window for the same reason, and sits
+          outside the console for a second one: a console merely covered is
+          still read by a screen reader and still walked by the tab key. */}
+      <Route path="/admin/exams/:examId/preview"
+             element={<Guard role="admin"><ExamPreview /></Guard>} />
 
       <Route element={<Guard><Layout /></Guard>}>
         <Route path="/exams" element={<Guard role="candidate"><CandidateHome /></Guard>} />

@@ -114,6 +114,11 @@ export function ExamList() {
                     </Button>
                   )}
                   <Button variant="ghost" size="sm"
+                          title="See the paper a candidate would be served"
+                          onClick={(ev) => { ev.stopPropagation(); nav(`/admin/exams/${e.id}/preview`); }}>
+                    Preview
+                  </Button>
+                  <Button variant="ghost" size="sm"
                           onClick={(ev) => { ev.stopPropagation(); nav(`/admin/exams/${e.id}/results`); }}>
                     Results
                   </Button>

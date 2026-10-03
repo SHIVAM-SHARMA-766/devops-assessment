@@ -186,11 +186,14 @@ def paper_shape(db: Session, exam: Exam) -> dict:
     return {"types": types, "question_count": served, "marks_low": lo, "marks_high": hi}
 
 
-def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
-    """Freeze this candidate's questions, their order, and their option order.
+def draw_paper(db: Session, exam: Exam, *, seed: str) -> list[tuple[ExamQuestion, list[int]]]:
+    """Which questions this exam serves, in what order, with which option order.
 
-    Frozen on purpose: computing any of it per request would reshuffle the paper
-    under a candidate who refreshes, and re-draw a different sample besides.
+    Pure: it reads the exam and returns a paper, and writes nothing. The draw is
+    seeded, so the same seed is the same paper — which is what lets an attempt
+    freeze one and lets the console show one without creating an attempt to look
+    at. Separated from `build_paper` so that "what paper does this exam produce"
+    has one answer rather than one for candidates and another for the preview.
     """
     links = db.scalars(
         select(ExamQuestion)
@@ -199,7 +202,7 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
         .order_by(ExamQuestion.position, ExamQuestion.id)
     ).all()
 
-    rng = random.Random(f"{attempt.id}:{exam.id}")
+    rng = random.Random(seed)
 
     # Draw the pool first. An exam can hold sixty multiple-choice questions and
     # serve forty of them, different forty per candidate, so that two people
@@ -258,8 +261,8 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
             rng.shuffle(bucket)
         ordered.extend(bucket)
 
-    max_score = 0.0
-    for position, link in enumerate(ordered, start=1):
+    paper: list[tuple[ExamQuestion, list[int]]] = []
+    for link in ordered:
         option_ids = [o.id for o in link.question.options]
         # The exam can switch shuffling off for everything, and a question can
         # opt out of it — for the ones where the order carries meaning.
@@ -271,6 +274,19 @@ def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
                 option_ids = head + tail
             else:
                 rng.shuffle(option_ids)
+        paper.append((link, option_ids))
+    return paper
+
+
+def build_paper(db: Session, attempt: ExamAttempt, exam: Exam) -> None:
+    """Freeze this candidate's paper.
+
+    Frozen on purpose: computing any of it per request would reshuffle the paper
+    under a candidate who refreshes, and re-draw a different sample besides.
+    """
+    max_score = 0.0
+    for position, (link, option_ids) in enumerate(
+            draw_paper(db, exam, seed=f"{attempt.id}:{exam.id}"), start=1):
         db.add(
             AttemptQuestion(
                 attempt_id=attempt.id,

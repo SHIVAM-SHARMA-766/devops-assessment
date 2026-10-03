@@ -511,6 +511,49 @@ code allocated before this still works.
   nobody fills in honestly because nothing ever checked it. Now the success rate
   is turned back into a level and held against the one on the question.
 
+### Seeing a question without sitting one
+
+Three places show a question nobody is answering: the editor's live preview, a
+panel beside the bank, and the whole paper. All three render
+`CandidateQuestion`, which takes the payload the candidate is sent and nothing
+else — because three drawings of the same thing is how one of them ends up
+wrong, which is the lesson that produced `candidate_view` in the first place.
+
+**Beside the bank, not instead of it.** Clicking a question used to be a page
+away, and on the way back the list was at the top again. Checking twenty
+questions against each other is the ordinary thing an author does and it was the
+expensive one. The panel is a third grid column on a wide screen and a sheet
+over the list on anything narrower, and it is in the address, so a question
+somebody should look at can be sent as a link.
+
+**The whole paper, without an attempt.** `GET /admin/exams/{id}/preview` runs the
+same draw a candidate gets and the same serializer, so an author reads the paper
+rather than a description of it. Nothing is written: `draw_paper` was split out
+of `build_paper` for this, so selecting and ordering the questions is one
+function and persisting them is another.
+
+It takes the browser window and not the screen. The candidate's runner takes the
+screen because there the point is that nothing else is reachable; an author
+checking a paper wants to glance and leave, and a page that swallows the display
+to do that is a page people stop opening. It is routed outside the admin shell
+rather than drawn over it, because a console merely covered is still read by a
+screen reader and still walked by the tab key.
+
+Where an exam draws from blueprint rows, one preview is one candidate's paper.
+The page says so, and the seed is in the address — so "show me somebody else's"
+is a button.
+
+### A blueprint row claims what is already there
+
+`autofill` pulls from the bank and skips anything already on the exam, so an
+admin who attached questions first and wrote the blueprint second got a row that
+filled with nothing. The exam went on serving every question it held while the
+blueprint said it was drawing a subset of them. Nothing reported it.
+
+A row now claims matching questions that are on the exam and belong to no row,
+up to its pick count, before it goes looking for more. Both orders of working
+produce the same paper.
+
 ### Browsing a bank that is too big to send
 
 `/admin/questions/browse` narrows, orders and pages **in the database**. It used

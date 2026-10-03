@@ -144,6 +144,26 @@ def matches(db: Session, row: ExamRow, search: str | None = None) -> list[Questi
     return list(db.scalars(stmt.order_by(Question.id)).all())
 
 
+def adoptable(db: Session, exam: Exam, row: ExamRow) -> list[ExamQuestion]:
+    """Questions already on this exam, belonging to no row, that this row wants.
+
+    An admin who attaches questions first and writes the blueprint second used
+    to get a row that filled with nothing: autofill pulls from the bank and
+    skips anything already on the exam, so there was nothing left to pull. The
+    row stayed empty, the exam went on serving all of them, and the blueprint
+    said it was drawing a subset. It was silent, and it was wrong.
+
+    So a row claims what is already here before it goes looking for more.
+    """
+    eligible = {q.id for q in matches(db, row)}
+    loose = db.scalars(
+        select(ExamQuestion)
+        .where(ExamQuestion.exam_id == exam.id, ExamQuestion.row_id.is_(None))
+        .options(selectinload(ExamQuestion.question))
+        .order_by(ExamQuestion.position, ExamQuestion.id)).all()
+    return [link for link in loose if link.question_id in eligible]
+
+
 def autofill(db: Session, exam: Exam, row: ExamRow, search: str | None = None) -> list[int]:
     """Choose questions for a row: fresh first, then least used, then oldest.
 

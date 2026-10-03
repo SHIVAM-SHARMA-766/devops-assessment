@@ -311,13 +311,13 @@ export function Table({ head, children }: { head: React.ReactNode; children: Rea
   );
 }
 
-export function Row({ children, flagged, onClick }: {
-  children: React.ReactNode; flagged?: boolean; onClick?: () => void;
+export function Row({ children, flagged, onClick, className = "" }: {
+  children: React.ReactNode; flagged?: boolean; onClick?: () => void; className?: string;
 }) {
   return (
     <tr onClick={onClick}
         className={`transition ${onClick ? "cursor-pointer" : ""}
-                    ${flagged ? "bg-danger-soft/40" : ""} hover:bg-hover`}>
+                    ${flagged ? "bg-danger-soft/40" : ""} ${className} hover:bg-hover`}>
       {children}
     </tr>
   );
