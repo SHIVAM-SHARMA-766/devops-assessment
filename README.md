@@ -356,7 +356,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-1,255 checks across thirty-one suites, run against the live stack on every push:
+1,259 checks across thirty-one suites, run against the live stack on every push:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -386,7 +386,7 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_proctor` | 42 | who may open an attempt's channel, a candidate who cannot call, watch or excuse themselves, the relay between two workers, a conversation that survives nobody being connected, and that what is recorded is metadata rather than media |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 164 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
+| `tests/ui/test_admin_ui` | 168 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 24 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
 | `tests/ui/test_proctor_ui` | 61 | two real browsers at once: the permission gate and what it promises, a camera track arriving over WebRTC, messages both ways, a call the candidate can refuse, a candidate with no webcam asking a person and being let in, and nothing anywhere saying when somebody is looking |

@@ -177,17 +177,24 @@ def main():
         # nothing, so building a paper felt broken rather than fiddly. This
         # clicks where somebody clicks: the middle of the row, whatever element
         # happens to be on top there.
-        picked_before = a.get(f"/admin/exams/{layout_exam}/rows").json()["rows"][0]["picked"]
+        blueprint_row = a.get(f"/admin/exams/{layout_exam}/rows").json()["rows"][0]
+        picked_before = blueprint_row["picked"]
+        # Stated rather than assumed: if the bank has nothing this row could
+        # use, the click below proves nothing and should say so.
+        check("the bank has something this row could use",
+              a.get(f"/admin/exams/{layout_exam}/rows/{blueprint_row['id']}/matches")
+               .json()["total"] > 0, True)
+        # Any match will do, and it must be found by shape rather than by code:
+        # this machine has a seeded bank and a CI runner has only whatever the
+        # suites made, so naming a question here is a test that passes at home.
         d.execute_script("""
-            const li = [...document.querySelectorAll('aside li')]
-                .find(e => e.innerText && e.innerText.includes('b-lin'));
+            const li = document.querySelector('aside ul:last-of-type li:has(button)');
             li && li.scrollIntoView({block: 'center'});
         """)
         time.sleep(0.6)
         # elementFromPoint only sees the viewport, hence the scroll above.
         hit = d.execute_script("""
-            const li = [...document.querySelectorAll('aside li')]
-                .find(e => e.innerText && e.innerText.includes('b-lin'));
+            const li = document.querySelector('aside ul:last-of-type li:has(button)');
             if (!li) return 'no match in the picker';
             const r = li.getBoundingClientRect();
             const el = document.elementFromPoint(r.left + r.width * 0.6, r.top + r.height / 2);
