@@ -601,6 +601,18 @@ class ExamAttempt(Base, TimestampMixin):
     ip: Mapped[str | None] = mapped_column(String(64))
     user_agent: Mapped[str | None] = mapped_column(String(400))
 
+    # Invigilation, per sitting rather than per exam.
+    #
+    # Not everybody has a working camera, and an exam that asks for one will
+    # otherwise stop a candidate at the door with nobody to appeal to. So they
+    # can say what they cannot share; `proctor_request` holds that until an
+    # invigilator answers, and `proctor_waived` holds what was allowed. Both are
+    # on the attempt because the decision is about one person on one day, not
+    # about the paper — and because an appeal later should be able to see that
+    # this candidate sat it without a camera, and that somebody said they could.
+    proctor_request: Mapped[list | None] = mapped_column(JSON)
+    proctor_waived: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+
     # Candidates never see a score, so this is the only thing they can tell us.
     feedback_rating: Mapped[int | None] = mapped_column(Integer)
     feedback_comment: Mapped[str | None] = mapped_column(Text)
@@ -789,6 +801,32 @@ class ExamEvent(Base):
     type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ProctorMessage(Base):
+    """What an invigilator and a candidate said to each other during a sitting.
+
+    Stored, unlike the camera and the screen. Three reasons, and none of them
+    contradicts that promise: a message sent while nobody is connected has to
+    wait somewhere; a candidate who reloads should not lose what they were
+    told; and "the invigilator told me to carry on" is exactly the kind of
+    claim an appeal turns on. It is text somebody chose to type, not a picture
+    of them taken while they worked.
+    """
+
+    __tablename__ = "proctor_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    # "admin" or "candidate". The role rather than only the person, because the
+    # candidate's side renders it as "the invigilator" whoever was on duty.
+    from_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # When the other side saw it. Drives the unread count on the monitor, so an
+    # invigilator watching thirty people notices the one who asked for help.
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ManualReview(Base):

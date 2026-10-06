@@ -964,15 +964,79 @@ and sharing a window while the other half of the display holds the answers is
 the whole thing this exists to catch.
 
 Then a strip that cannot be dismissed, for the rest of the sitting. It is built
-from what the exam actually asked for — it said "your camera and screen"
-regardless, once, which tells somebody something untrue about their own machine
-— and it changes the moment an invigilator opens or closes the view. Being
-watched through your own camera without being told is not a thing to ship by
-accident, so `watching` is wired to the same message that starts the publish.
+from what the exam actually asks of *this* candidate — it said "your camera and
+screen" regardless, once, which tells somebody something untrue about their own
+machine, and somebody excused from the camera should stop being told it is on.
+
+**It never says that an invigilator is looking right now.** That is the one
+place where the honest-sounding choice is the wrong one. The consent is real and
+it is asked for in plain words before the exam opens: a live view can be opened,
+and the candidate cannot start until they allow it. A live indicator on top of
+that does not add consent — it subtracts invigilation, because it tells somebody
+precisely when nobody is watching. So `watch-start` reaches the candidate's
+browser, because WebRTC needs it to, and changes nothing on screen.
+
+One honest limit, stated because the interface cannot state it: the handshake is
+peer to peer, so the candidate's own browser must act when a view opens, and
+somebody reading their network traffic could infer it. The exam already curtains
+itself when developer tools are open, which is the nearest thing to a defence
+available to a page.
 
 A track that ends because the candidate used the browser's own "stop sharing"
 is reported as `PROCTOR_CAMERA_STOPPED` or `PROCTOR_SCREEN_STOPPED`, and the
 gate's requirement comes back.
+
+Those reports used to be losable. `media-ready` fires the instant permission is
+granted, which can be a moment before the socket has finished connecting; the
+send was dropped and the "already announced" flag was set anyway, so nothing
+ever retried and the event simply never existed. Facts about the sitting now
+wait in a small outbox and go out when there is a wire. Handshake traffic does
+not queue: an offer answered two seconds after the other side gave up is noise.
+
+### When the camera will not open
+
+An exam that demands a camera and has no answer for the candidate whose laptop
+has none is not a stricter exam, it is one that fails shut. So the permission
+screen has a bell, and the thing on the other end is a person rather than a
+checkbox the candidate can tick for themselves.
+
+They say what they cannot share and may type why. That sets `proctor_request` on
+the attempt, records `PROCTOR_HELP_REQUESTED`, and puts them at the top of the
+monitor behind a banner — ahead of everyone who is merely sitting the exam,
+because a question asked mid-exam goes stale in minutes. The invigilator allows
+it or refuses, and either way the candidate stops waiting.
+
+What is allowed lives on the attempt, not the exam: `proctor_waived` excuses
+this one person on this one day, everybody else is still asked, and three weeks
+later an appeal can see that this candidate sat without a camera and who said
+they could. A refusal is recorded too (`PROCTOR_REFUSED`) — "we said no" is as
+much a fact about the sitting as "we said yes".
+
+The server decides, not the client. A candidate's `waiver` on the socket is
+dropped the same way their `call-offer` is, and `POST /proctor/{id}/waive` is
+403 for anybody who is not an invigilator.
+
+### Talking
+
+Messages are the one thing invigilation stores, and the exception proves the
+rule: they are text somebody chose to type, not a picture taken of them while
+they worked. Three reasons, all of which are about a message being useless if it
+evaporates. One sent while the other side is asleep has to wait somewhere. A
+candidate who reloads should not lose what they were told. And "the invigilator
+told me to carry on" is the first thing an appeal asks about.
+
+So `ProctorMessage` rows are written by both the REST handler and the socket
+relay — a conversation should not depend on which path a client happened to use
+— and `GET /proctor/{id}/state` returns the thread, marking the other side's
+messages read as it goes. That read is what drives the unread count on the
+monitor, so an invigilator with thirty names sees the one who said something.
+
+The invigilator's half deliberately does not live inside the live view. Most of
+what is said during an exam has nothing to do with watching anybody — "ten
+minutes left", "do the lab question last" — and making somebody open a video
+panel to type it would be a strange shape. `ProctorTalk` stands on its own in a
+drawer on the monitor, and the live view embeds the same component against the
+same stored thread.
 
 ### What the invigilator sees
 
@@ -994,10 +1058,11 @@ by a second one that could be omitted.
 
 Metadata, through the same `ExamEvent` as the rest of the anti-cheat:
 `PROCTOR_READY`, `PROCTOR_CAMERA_STOPPED`, `PROCTOR_SCREEN_STOPPED`,
-`PROCTOR_WATCH_STARTED`, `PROCTOR_WATCH_STOPPED`, each with who did it. Those
-are facts about the sitting that an appeal may turn on, and they are not
-pictures of anybody. `tests/test_proctor.py` asserts that nothing recorded is
-media.
+`PROCTOR_WATCH_STARTED`, `PROCTOR_WATCH_STOPPED`, `PROCTOR_HELP_REQUESTED`,
+`PROCTOR_WAIVED`, `PROCTOR_REFUSED`, each with who did it. Those are facts about
+the sitting that an appeal may turn on, and they are not pictures of anybody.
+Typed messages are kept as well, in `proctor_messages`.
+`tests/test_proctor.py` asserts that nothing recorded is media.
 
 A browser refuses `getUserMedia` and `getDisplayMedia` outright on a page it
 does not consider secure, which means HTTPS or localhost and nothing a header
@@ -1233,6 +1298,8 @@ fault for that.
 - Recording what the camera and screen showed — deliberate, see §8a; it would add
   storage, a retention policy and a deletion duty for a question live viewing
   already answers
+- Telling the candidate when a view is open — also deliberate, and for the
+  opposite reason: see §8a
 - TURN — two browsers behind symmetric NAT cannot reach each other without a
   relay. One hall on one network does not need it; the panel says plainly when
   there is no route rather than pretending

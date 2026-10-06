@@ -562,13 +562,16 @@ export function ExamRunner() {
   // Declared here, above the early returns: a hook that is called on one
   // render and not the next is React error 310, and the whole page goes blank
   // rather than degrading.
-  const need = {
+  // What the exam asks for. What this candidate actually has to share is that
+  // minus anything an invigilator excused them, which the hook owns because it
+  // can change while they are sitting there.
+  const asked = {
     camera: !!data?.exam.require_camera,
     screen: !!data?.exam.require_screen,
     mic: !!data?.exam.require_mic,
   };
-  const invigilated = need.camera || need.screen || need.mic;
-  const proctor = useProctor(id, need, invigilated && !!data);
+  const invigilated = asked.camera || asked.screen || asked.mic;
+  const proctor = useProctor(id, asked, invigilated && !!data);
 
   if (error) return <div className="mx-auto max-w-lg p-10 text-center text-danger">{error}</div>;
   if (!data || !current) return <Loading label="Preparing your exam" />;
@@ -600,7 +603,7 @@ export function ExamRunner() {
         </div>
       )}
 
-      {invigilated && <ProctorGate proctor={proctor} need={need} />}
+      {invigilated && <ProctorGate proctor={proctor} />}
 
       {(lockout || windowed) && (
         <Lockout reason={lockout ?? "This exam has to be taken in full screen."}
@@ -612,7 +615,7 @@ export function ExamRunner() {
 
       {/* Always on screen while they are: what is captured, who is looking,
           and a way to say something. */}
-      {invigilated && <ProctorStrip proctor={proctor} need={need} />}
+      {invigilated && <ProctorStrip proctor={proctor} />}
 
       {/* ----------------------------------------------------- part header -- */}
       <header className="sticky top-0 z-30 border-b border-line bg-surface">

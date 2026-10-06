@@ -277,6 +277,13 @@ def get_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = Dep
             "require_screen": exam.require_screen,
             "require_mic": exam.require_mic,
         },
+        "proctor": {
+            # What an invigilator has already excused this candidate from, and
+            # whether they are still waiting on an answer. On the attempt, not
+            # the exam: everybody else is still asked.
+            "waived": list(attempt.proctor_waived or []),
+            "request": attempt.proctor_request,
+        },
         "questions": [
             _serialize_question(i, attempt, answers.get(i.exam_question.question_id)) for i in items
         ],

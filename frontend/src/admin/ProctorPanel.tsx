@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Icon } from "../components/ui";
+import { api } from "../lib/api";
+import { ProctorTalk } from "./ProctorTalk";
 
 /**
  * The invigilator's live view of one candidate.
  *
  * It receives, it does not keep. There is no recorder here and no upload: the
  * tracks are attached to video elements and when the panel closes they are
- * dropped. Opening it tells the candidate it is open — that is not a courtesy,
- * it is the difference between invigilation and surveillance.
+ * dropped. Opening it does not tell the candidate: they agreed before they
+ * started that a view can be opened, and a light saying "now" would only tell
+ * them when it is safe not to be watched.
  *
  * One candidate at a time on purpose. Two hundred live streams into one
  * browser is not a thing a browser does, and an invigilator who is watching
  * everybody is watching nobody; the monitor's list is what covers the room,
  * and this is for looking closely at one person in it.
  */
-export function ProctorPanel({ attemptId, name, onClose }: {
-  attemptId: number; name: string; onClose: () => void;
+export function ProctorPanel({ attemptId, name, asked, onClose }: {
+  attemptId: number; name: string; asked: string[]; onClose: () => void;
 }) {
   const [tiles, setTiles] = useState<{ id: string; label: string; stream: MediaStream }[]>([]);
-  const [messages, setMessages] = useState<{ from: string; text: string; at: number }[]>([]);
-  const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("connecting");
   const [call, setCall] = useState<"none" | "ringing" | "live">("none");
   const [big, setBig] = useState<string | null>(null);
@@ -39,8 +40,7 @@ export function ProctorPanel({ attemptId, name, onClose }: {
 
     const start = async () => {
       try {
-        const config = await fetch("/api/v1/proctor/config", { credentials: "same-origin" })
-          .then((r) => r.json());
+        const config = await api.get<any>("/proctor/config");
         ice.current = config.ice_servers ?? [];
       } catch { ice.current = []; }
 
@@ -81,9 +81,6 @@ export function ProctorPanel({ attemptId, name, onClose }: {
             if (pc.current && msg.candidate)
               await pc.current.addIceCandidate(msg.candidate).catch(() => {});
             break;
-          case "message":
-            setMessages((m) => [...m, { from: "candidate", text: msg.text, at: Date.now() }]);
-            break;
           case "call-accept": setCall("live"); break;
           case "call-decline": setCall("none"); break;
           case "camera-stopped":
@@ -116,7 +113,7 @@ export function ProctorPanel({ attemptId, name, onClose }: {
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-ink">{name}</p>
           <p className="text-xs text-ink-muted">
-            Live view · nothing is recorded · they can see that you are watching
+            Live view · nothing is recorded · they are not shown that it is open
           </p>
         </div>
         <Badge tone={status === "live" ? "green" : status === "no route" ? "red" : "amber"}>
@@ -178,33 +175,10 @@ export function ProctorPanel({ attemptId, name, onClose }: {
           <p className="border-b border-line px-4 py-2.5 text-[13px] font-medium text-ink">
             Messages
           </p>
-          <div className="flex-1 space-y-2 overflow-y-auto p-4">
-            {messages.length === 0 ? (
-              <p className="text-sm text-ink-muted">
-                Nothing yet. A message appears on their screen without taking
-                them out of the paper.
-              </p>
-            ) : messages.map((m, n) => (
-              <p key={n} className={`text-sm ${m.from === "candidate" ? "text-ink" : "text-ink-muted"}`}>
-                <span className="font-medium">
-                  {m.from === "candidate" ? name.split(" ")[0] : "You"}:
-                </span>{" "}
-                {m.text}
-              </p>
-            ))}
-          </div>
-          <form className="flex gap-2 border-t border-line p-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!draft.trim()) return;
-                  send({ type: "message", text: draft.trim() });
-                  setMessages((m) => [...m, { from: "admin", text: draft.trim(), at: Date.now() }]);
-                  setDraft("");
-                }}>
-            <input className="input" value={draft} placeholder="Message this candidate"
-                   onChange={(e) => setDraft(e.target.value)} />
-            <Button size="sm" type="submit" disabled={!draft.trim()}>Send</Button>
-          </form>
+          {/* The same conversation the monitor's drawer shows, kept on the
+              server: an invigilator who answered from the list and then opened
+              the live view should not find an empty thread. */}
+          <ProctorTalk attemptId={attemptId} name={name} asked={asked} compact />
         </aside>
       </div>
     </div>

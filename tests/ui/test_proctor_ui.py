@@ -11,9 +11,13 @@ only way past the browser's own permission prompt: nothing in Selenium can
 click that.
 
 What this suite is really guarding is the promise the gate makes to the person
-sitting the exam. They are told what is captured, told nothing is kept, and
-told whenever somebody is looking. Those three are checked here, on screen,
-against the running app.
+sitting the exam: they are told what is captured and told nothing is kept,
+before they agree to any of it.
+
+It also checks the two things that promise does *not* include. The candidate is
+never told when an invigilator is actually looking — a light saying so would
+only say when it is safe not to be watched. And somebody whose camera will not
+open is not simply turned away: they can ask, and a person decides.
 """
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -160,8 +164,12 @@ def main():
               "Invigilated: your camera and microphone can be viewed live." in text, True)
         check("it promises nothing is recorded",
               "nothing is recorded" in text.lower(), True)
-        check("it says they will be told when somebody watches",
-              "told on screen whenever somebody is watching" in text, True)
+        # It used to promise "you will be told whenever somebody is watching".
+        # That promise is gone on purpose, so the gate must not still make it.
+        check("it promises nothing about being told when somebody looks",
+              "whenever somebody is watching" in text, False)
+        check("it does say they can speak to a person",
+              "message the invigilator at any time" in text, True)
         check("it says when it stops", "stops when you submit" in text, True)
 
         hidden = c.execute_script("""
@@ -220,15 +228,22 @@ def main():
               until(lambda: "live" in body(adm).lower(), timeout=30), True)
         drv.shot(adm, "ui-proctor-live")
 
-        section("the candidate is told while it is happening")
-        check("the strip changes to say somebody is looking",
-              until(lambda: "watching your camera" in body(c)), True)
+        section("the candidate is not told that it is happening")
+        # Deliberate. They agreed before they started that a live view can be
+        # opened; a light saying "right now" only tells them when it is not.
+        time.sleep(3)
+        page = body(c).lower()
+        check("nothing says somebody is watching", "is watching" in page, False)
+        check("nor that the view is open", "watching your" in page, False)
+        check("the strip still says what is captured",
+              "can be viewed live" in page, True)
 
         section("messages go both ways")
         note = "Please face the camera."
         box = adm.find_elements(By.CSS_SELECTOR, "input.input")[-1]
         box.send_keys(note)
         press(adm, "Send")
+        time.sleep(1)
         check("the invigilator's message reaches the candidate",
               until(lambda: note in body(c)), True)
         check("and is attributed", "Invigilator:" in body(c), True)
@@ -258,16 +273,85 @@ def main():
         check("and it holds who, not what they saw",
               all(set(p or {}) <= {"by", "user_id", "detail"} for p in payloads), True)
 
-        section("closing the view stops it")
+        section("closing the view")
         press(adm, "Back to the monitor")
         check("the invigilator is back on the list",
               until(lambda: "Watch" in body(adm)), True)
-        check("the candidate is told nobody is watching any more",
-              until(lambda: "watching your camera" not in body(c), timeout=30), True)
-        check("but is still told it can happen",
+        check("the candidate is still told it can happen",
               "can be viewed live" in body(c), True)
-        check("and the stopping is recorded",
+        check("and nothing on their screen marked either moment",
+              "is watching" in body(c).lower(), False)
+        check("the stopping is recorded for the invigilator's side",
               "PROCTOR_WATCH_STOPPED" in events(a, attempt), True)
+
+        section("the conversation outlives the live view")
+        # The panel and the monitor's drawer are one conversation kept on the
+        # server, not two lists in two components.
+        check("what was said is still there after closing the panel",
+              until(lambda: press(adm, "Message") and reply in body(adm)), True)
+        later = "Five minutes left."
+        adm.find_elements(By.CSS_SELECTOR, "input.input")[-1].send_keys(later)
+        press(adm, "Send")
+        check("and the invigilator can talk without opening a live view",
+              until(lambda: later in body(c)), True)
+        press(adm, "Close")
+        section("a candidate whose camera will not open is not simply turned away")
+        # A second browser, with no fake media at all: this Chromium genuinely
+        # has no camera, which is the situation the whole section exists for.
+        stuck_api, _, stuck_email = fx.make_candidate(a, watched)
+        stuck = drv.browser(1100, 850)
+        try:
+            drv.login(stuck, stuck_email, fx.CANDIDATE_PASSWORD, fx.exam_code(a, watched))
+            drv.wait_text(stuck, "How this exam works", timeout=25)
+            stuck.find_element(By.XPATH,
+                "//label[contains(., \"I've read the rules\")]//input").click()
+            time.sleep(0.4)
+            drv.click_text(stuck, "Start exam")
+            drv.wait_text(stuck, "Allow and start", timeout=30)
+            press(stuck, "Allow and start")
+            check("the refusal is explained",
+                  until(lambda: "cannot start until this is allowed" in body(stuck)), True)
+            check("and there is a way out that is a person",
+                  until(lambda: "I cannot share" in body(stuck)), True)
+
+            press(stuck, "I cannot share")
+            stuck.find_elements(By.CSS_SELECTOR, "textarea")[-1].send_keys(
+                "This machine has no webcam.")
+            press(stuck, "Send to the invigilator")
+            check("the candidate is told somebody has to answer",
+                  until(lambda: "Waiting for the invigilator" in body(stuck)), True)
+            check("they are not let in meanwhile",
+                  "Current working directory" in body(stuck) and
+                  "Waiting for the invigilator" in body(stuck), True)
+
+            adm.get(f"{drv.BASE}/admin/exams/{watched}/monitor")
+            check("the monitor says somebody is waiting",
+                  until(lambda: "waiting to hear from you" in body(adm), timeout=30), True)
+            press(adm, "Answer")
+            check("and says what they cannot share",
+                  until(lambda: "cannot share their camera" in body(adm)), True)
+            check("what they typed came with it",
+                  "no webcam" in body(adm).lower(), True)
+
+            press(adm, "Let them sit without it")
+            check("the candidate gets into the paper",
+                  until(lambda: "Waiting for the invigilator" not in body(stuck),
+                        timeout=30), True)
+            check("and the strip no longer claims a camera is on",
+                  "camera" not in body(stuck).split("Q1")[0].lower(), True)
+            check("it says who excused them",
+                  "excused you" in body(stuck), True)
+
+            stuck_attempt = next(x["attempt_id"] for x in
+                                 a.get(f"/admin/exams/{watched}/monitor").json()["candidates"]
+                                 if x["email"] == stuck_email)
+            kinds = events(a, stuck_attempt)
+            check("the asking is on the record", "PROCTOR_HELP_REQUESTED" in kinds, True)
+            check("and so is who allowed it", "PROCTOR_WAIVED" in kinds, True)
+            check("the exam still asks everybody else for a camera",
+                  a.get(f"/admin/exams/{watched}").json()["require_camera"], True)
+        finally:
+            stuck.quit(); stuck_api.close()
     finally:
         c.quit(); adm.quit()
         cand_api.close(); plain_api.close()

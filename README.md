@@ -184,16 +184,36 @@ There is no recorder in the codebase and nothing to delete afterwards: the media
 goes browser to browser over WebRTC and the server only carries the handshake.
 A share has to be a whole screen — a single window is refused, because the rest
 of that screen is where the answers would be — and a machine with two displays
-is asked for both. The candidate is told on screen, in a strip they cannot
-dismiss, what is on and whenever somebody is actually looking. What is kept is a
-note rather than a picture: that a camera stopped, that an invigilator started
-watching, on the same timeline as every other event of the sitting.
+is asked for both. What is kept is a note rather than a picture: that a camera
+stopped, that an invigilator started watching, on the same timeline as every
+other event of the sitting.
 
-**The invigilator can talk to one candidate without stopping the room.** A
-message appears in the candidate's strip without taking them out of the paper,
-and they can reply. A call is offered by the invigilator and the candidate
-accepts or refuses it — a candidate cannot ring out, which was asked for
-explicitly and is enforced on the server rather than by hiding a button.
+**The candidate agrees to it, and is not told when it is happening.** They
+cannot start until they have allowed what the exam asks for, and the strip above
+the paper says what can be viewed live for as long as they are sitting it. It
+never says that somebody is looking right now. A light that did would tell a
+candidate exactly when it is safe not to be watched, which is the opposite of
+what invigilation is for; consent is asked for in plain words up front, which is
+the part that has to be honest.
+
+**A broken webcam does not end somebody's exam.** An exam that demands a camera
+would otherwise turn away the candidate whose laptop has none, with nobody to
+appeal to — which protects no one. So the permission screen has a way through
+that is a person: they say what they cannot share, the invigilator sees them at
+the top of the monitor with a banner, and decides. The exemption is recorded
+against that one sitting, so an appeal can see this candidate sat without a
+camera and who allowed it; everybody else on the same exam is still asked.
+
+**The invigilator can talk to one candidate without stopping the room.** From
+the monitor, with no live view open: a message appears in the candidate's strip
+without taking them out of the paper, and they can reply. Messages are kept, so
+one sent while a laptop is asleep still arrives and a reload does not lose the
+conversation — the only thing invigilation stores, and the reason is that "the
+invigilator told me to carry on" is what an appeal turns on. Unread replies and
+anybody stuck at the permission screen are counted on the monitor and sorted to
+the top. A call is offered by the invigilator and the candidate accepts or
+refuses it; a candidate cannot ring out, which is enforced on the server rather
+than by hiding a button.
 
 **An invigilator can give someone their exam back.** More time on an attempt
 that is running, or reopening one that expired or was closed by the violation
@@ -226,6 +246,20 @@ a label, which reads correctly and announces as nothing — a screen reader says
 above it. Most fields carry a placeholder, which hid it everywhere except the two
 password boxes. The browser suite checks this now, along with keyboard order,
 focus visibility, phone layout and console errors.
+
+**Setting an exam up asks only for decisions somebody actually makes.** There
+used to be a "Structure" step whose three cards were read-only and whose own
+text said the choice was made on the next step — a step of the wizard that could
+not be completed, only passed through. What it showed now sits beside the rows
+that decide it. Times say which time zone they are on, because a
+`datetime-local` field shows no zone at all. The Rules step no longer arrives
+pre-ticked, since a green tick on a page nobody has opened claims a decision was
+made. The pre-publish checklist used to assert "violation limits are in order"
+unconditionally; it now catches warn-at-5-flag-at-2 and says what would happen,
+says whether the exam is invigilated and warns when the site is not on HTTPS —
+browsers refuse a camera on an insecure page — and offers to open the paper as a
+candidate would be served it, which was previously only reachable from a list
+two pages back.
 
 **The list is built to be scanned and the editor to be typed in.** A bank row
 is one line — thirteen on a screen rather than seven — with a sticky header and
@@ -322,7 +356,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-1,203 checks across thirty-one suites, run against the live stack on every push:
+1,255 checks across thirty-one suites, run against the live stack on every push:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -349,13 +383,13 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_pooling` | 29 | drawing a random subset per candidate, and refusing to promise more than the exam holds |
 | `test_records` | 28 | question levels, deleting an exam or one candidate's record, and what that destroys |
 | `test_public_flow` | 46 | code-driven registration, issued credentials, acknowledgement, countdown |
-| `test_proctor` | 19 | who may open an attempt's channel, a candidate who cannot call or watch, the relay between two workers, and that what is recorded is metadata rather than media |
+| `test_proctor` | 42 | who may open an attempt's channel, a candidate who cannot call, watch or excuse themselves, the relay between two workers, a conversation that survives nobody being connected, and that what is recorded is metadata rather than media |
 | `test_timer` | 13 | clock authority, window capping, whether a latecomer gets the full duration, auto-expiry |
 | `tests/ui/test_ui` | 44 | registration, the coding workspace and the whole exam, in a real Chromium |
-| `tests/ui/test_admin_ui` | 153 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
+| `tests/ui/test_admin_ui` | 164 | the exam wizard's basics, the blueprint table's layout, the tag rail, the guided question builder with its checklist, and the review queue |
 | `tests/ui/test_public_ui` | 24 | register with a code, sign in with the issued id, acknowledge, start |
 | `tests/ui/test_lockout` | 47 | the lockout overlay, de-duplication, blocked shortcuts and right click, full screen as a state, flagging |
-| `tests/ui/test_proctor_ui` | 43 | two real browsers at once: the permission gate and what it promises, a camera track arriving over WebRTC, messages both ways, a call the candidate can refuse, and the strip that says when somebody is looking |
+| `tests/ui/test_proctor_ui` | 61 | two real browsers at once: the permission gate and what it promises, a camera track arriving over WebRTC, messages both ways, a call the candidate can refuse, a candidate with no webcam asking a person and being let in, and nothing anywhere saying when somebody is looking |
 | `tests/ui/test_ux` | 24 | completing a form from the keyboard, what a screen reader is told, phone and tablet layout, honest errors, a quiet console |
 
 ```bash

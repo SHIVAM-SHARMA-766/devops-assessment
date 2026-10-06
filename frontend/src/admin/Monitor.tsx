@@ -7,6 +7,7 @@ import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, ErrorState, Icon, Loading, ProgressBar, Table } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { ProctorPanel } from "./ProctorPanel";
+import { ProctorTalk } from "./ProctorTalk";
 
 const STATUS: Record<string, { tone: any; label: string }> = {
   not_started: { tone: "slate", label: "Not started" },
@@ -35,6 +36,9 @@ export function Monitor() {
   // browser is not a thing a browser does, and the list below is what covers
   // the room.
   const [watching, setWatching] = useState<{ id: number; name: string } | null>(null);
+  // Who the invigilator is talking to. Separate from the live view on purpose:
+  // most of what is said during an exam is not about watching anybody.
+  const [talking, setTalking] = useState<{ id: number; name: string } | null>(null);
   const nav = useNavigate();
 
   const load = async () => {
@@ -82,6 +86,12 @@ export function Monitor() {
   // screen, so the button does not appear on one.
   const invigilated = !!(data.exam.require_camera || data.exam.require_screen
                          || data.exam.require_mic);
+  // What this exam asks of everybody, so the drawer can offer the right
+  // exemptions and no others.
+  const asked = [data.exam.require_camera && "camera", data.exam.require_mic && "mic",
+                 data.exam.require_screen && "screen"].filter(Boolean) as string[];
+  const waiting = data.candidates.filter(
+    (c: any) => c.status === "in_progress" && (c.proctor_request?.length || c.unread > 0));
 
   const s = data.summary;
   const closes = data.candidates.reduce(
@@ -127,7 +137,7 @@ export function Monitor() {
   }
 
   if (watching) {
-    return <ProctorPanel attemptId={watching.id} name={watching.name}
+    return <ProctorPanel attemptId={watching.id} name={watching.name} asked={asked}
                          onClose={() => setWatching(null)} />;
   }
 
@@ -140,6 +150,26 @@ export function Monitor() {
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/review`)}>Review queue</Button>
           <Button variant="secondary" onClick={() => nav(`/admin/exams/${examId}/results`)}>Results</Button>
         </>} />
+
+      {/* Somebody stuck at the permission screen cannot start and cannot be
+          seen in a list of thirty names. It goes above the numbers because it
+          is the only thing on this page with a clock on it. */}
+      {waiting.length > 0 && (
+        <div role="status"
+             className="flex flex-wrap items-center gap-3 rounded-xl border border-warn
+                        bg-warn-soft px-4 py-3">
+          <Icon name="alert" className="h-4 w-4 shrink-0 text-warn" />
+          <p className="flex-1 text-sm text-warn">
+            {waiting.length === 1
+              ? `${waiting[0].name} is waiting to hear from you.`
+              : `${waiting.length} candidates are waiting to hear from you.`}
+          </p>
+          <Button size="sm" onClick={() => setTalking({ id: waiting[0].attempt_id,
+                                                        name: waiting[0].name })}>
+            Answer {waiting.length === 1 ? "them" : waiting[0].name.split(" ")[0]}
+          </Button>
+        </div>
+      )}
 
       {/* Big enough to read from across a desk, which is where this lives for
           ninety minutes. Flagged is outlined as well as coloured. */}
@@ -158,6 +188,26 @@ export function Monitor() {
           </div>
         ))}
       </div>
+
+      {talking && (
+        <div className="fixed inset-0 z-[90] flex justify-end bg-black/30"
+             onClick={() => setTalking(null)}>
+          <aside className="flex h-full w-full max-w-md flex-col border-l border-line bg-surface"
+                 onClick={(e) => e.stopPropagation()}>
+            <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-ink">{talking.name}</p>
+                <p className="text-xs text-ink-muted">
+                  They see this without leaving the paper.
+                </p>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => setTalking(null)}>Close</Button>
+            </header>
+            <ProctorTalk attemptId={talking.id} name={talking.name} asked={asked}
+                         onChanged={load} />
+          </aside>
+        </div>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
         <Card title="Needs attention"
@@ -195,9 +245,23 @@ export function Monitor() {
             {data.candidates.map((c: any) => {
               const st = STATUS[c.status] ?? STATUS.not_started;
               return (
-                <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
+                <tr key={c.user_id} className={c.flagged ? "bg-danger-soft/40"
+                      : c.proctor_request?.length ? "bg-warn-soft/40" : "hover:bg-hover"}>
                   <td className="td"><p className="font-medium text-ink">{c.name}</p>
-                      <p className="text-xs text-ink-muted">{c.email}</p></td>
+                      <p className="text-xs text-ink-muted">{c.email}</p>
+                      {c.proctor_request?.length > 0 && (
+                        <p className="mt-0.5 text-xs font-medium text-warn">
+                          Cannot share their {c.proctor_request
+                            .map((k: string) => k === "mic" ? "microphone" : k).join(" or ")}
+                          {" "}· waiting for you
+                        </p>
+                      )}
+                      {c.proctor_waived?.length > 0 && (
+                        <p className="mt-0.5 text-xs text-ink-faint">
+                          Excused: {c.proctor_waived
+                            .map((k: string) => k === "mic" ? "microphone" : k).join(", ")}
+                        </p>
+                      )}</td>
                   <td className="td"><Badge tone={st.tone}>{st.label}</Badge></td>
                   <td className="td">
                     {c.total > 0 ? (
@@ -227,9 +291,23 @@ export function Monitor() {
                         {/* Only while they are sitting it: there is nothing to
                             watch before, and watching afterwards would be
                             watching a closed laptop. */}
+                        {c.status === "in_progress" && (
+                          <Button variant={c.proctor_request?.length || c.unread
+                                    ? "secondary" : "ghost"}
+                                  size="sm"
+                                  title="Send them a message without interrupting the paper."
+                                  onClick={() => setTalking({ id: c.attempt_id, name: c.name })}>
+                            Message
+                            {(c.unread > 0 || c.proctor_request?.length > 0) && (
+                              <span className="ml-1 rounded-full bg-danger px-1.5 text-2xs text-ink-inverse">
+                                {c.proctor_request?.length ? "!" : c.unread}
+                              </span>
+                            )}
+                          </Button>
+                        )}
                         {c.status === "in_progress" && invigilated && (
                           <Button variant="ghost" size="sm" icon="eye"
-                                  title="Open a live view. They are told it is open."
+                                  title="Open a live view of their camera and screen. They are not shown that it is open."
                                   onClick={() => setWatching({ id: c.attempt_id, name: c.name })}>
                             Watch
                           </Button>

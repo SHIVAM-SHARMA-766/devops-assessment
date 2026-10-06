@@ -7,9 +7,14 @@ import { Badge, Button, Card, ErrorState, Field, Icon, Loading } from "../compon
 import { useToast } from "../lib/toast";
 import { ExamRows } from "./ExamRows";
 
+// There used to be a "Structure" step between Basics and Questions. It was
+// three read-only cards whose own text said the choice is made by adding rows
+// on the next step — a step of the wizard that could not be completed, only
+// passed through. What it showed (which parts the paper has, and whether the
+// work fits the clock) now sits on the Questions step, next to the rows that
+// decide it.
 const STEPS = [
   { key: "basics", label: "Basics" },
-  { key: "structure", label: "Structure" },
   { key: "questions", label: "Questions" },
   { key: "rules", label: "Rules" },
   { key: "registration", label: "Registration" },
@@ -17,6 +22,22 @@ const STEPS = [
 ] as const;
 
 type StepKey = typeof STEPS[number]["key"];
+
+/** Which clock these times are on.
+ *
+ *  A datetime-local input shows no zone at all, and the browser's own format is
+ *  whatever its locale says — somebody scheduling an exam from a different city
+ *  to the one it is sat in has no way to tell from the field. The server stores
+ *  UTC; this says what the numbers on screen mean. */
+const TIMEZONE = (() => {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const offset = -new Date().getTimezoneOffset();
+    const sign = offset < 0 ? "-" : "+";
+    const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
+    return `Times are ${zone} (UTC${sign}${pad(offset / 60)}:${pad(offset % 60)}).`;
+  } catch { return "Times are in this computer's time zone."; }
+})();
 
 function toLocalInput(iso: string | null) {
   if (!iso) return "";
@@ -197,6 +218,11 @@ export function ExamWizard() {
           )}
 
           {step === "basics" && (
+            /* The form needs about 500px and had a 1050px card to itself, so
+               half the screen said nothing. The rail is what the author would
+               otherwise have to know: what each number does to the person
+               sitting it. */
+            <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
             <Card title="Basics">
               <Field label="Exam title">
                 <input className="input" value={form.title} disabled={live}
@@ -208,13 +234,14 @@ export function ExamWizard() {
                           onChange={(e) => set({ description: e.target.value })} />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Opens" hint="Leave blank to open as soon as it is published.">
+                <Field label="Opens"
+                       hint={`Leave blank to open as soon as it is published. ${TIMEZONE}`}>
                   <input className="input" type="datetime-local" value={form.starts_at} disabled={live}
                          onChange={(e) => set({ starts_at: e.target.value })} />
                 </Field>
                 <Field label="Closes"
                        hint={live ? "A live exam's closing time can be extended, not brought forward."
-                                  : "Leave blank for no fixed end."}>
+                                  : `Leave blank for no fixed end. ${TIMEZONE}`}>
                   <input className="input" type="datetime-local" value={form.ends_at}
                          onChange={(e) => set({ ends_at: e.target.value })} />
                 </Field>
@@ -261,12 +288,15 @@ export function ExamWizard() {
                 </p>
               )}
             </Card>
+            <BasicsRail form={form} exam={exam} />
+            </div>
           )}
 
-          {step === "structure" && <Structure plan={plan} duration={form.duration_minutes} />}
-
           {step === "questions" && (
-            id ? <ExamRows examId={id} onChanged={() => load(id)} />
+            id ? <>
+                   <Shape plan={plan} duration={form.duration_minutes} />
+                   <ExamRows examId={id} onChanged={() => load(id)} />
+                 </>
                : <Card title="Questions"><p className="text-sm text-ink-muted">
                    Fill in the basics first.</p></Card>
           )}
@@ -284,10 +314,13 @@ export function ExamWizard() {
           )}
 
           <div className="flex items-center justify-between">
-            <Button variant="secondary" disabled={index === 0}
-                    onClick={() => setStep(STEPS[index - 1].key)}>
-              ← {STEPS[Math.max(0, index - 1)].label}
-            </Button>
+            {/* Nothing is behind the first step, and a disabled button
+                labelled with the step you are standing on reads as a mistake. */}
+            {index > 0 ? (
+              <Button variant="secondary" onClick={() => setStep(STEPS[index - 1].key)}>
+                ← {STEPS[index - 1].label}
+              </Button>
+            ) : <span />}
             {index < STEPS.length - 1 && (
               <Button onClick={() => go(STEPS[index + 1].key)} loading={busy}>
                 Next: {STEPS[index + 1].label} →
@@ -301,22 +334,24 @@ export function ExamWizard() {
 }
 
 /* --------------------------------------------------------------- step state -- */
+/** "camera and screen", or "" when the exam watches nobody. */
+export function invigilation(form: any): string {
+  const parts = [form.require_camera && "camera", form.require_mic && "microphone",
+                 form.require_screen && "screen"].filter(Boolean) as string[];
+  if (parts.length === 0) return "";
+  return parts.length === 1 ? parts[0]
+    : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+}
+
 function stepState(form: any, exam: any, plan: any): Record<string, { ok: boolean | null; detail: string }> {
   const shape = plan?.shape;
   const rows = plan?.rows ?? [];
   const short = rows.filter((r: any) => r.picked < r.pick_count).length;
-  const parts = Object.keys(shape?.parts ?? {});
 
   return {
     basics: {
       ok: form.title.trim().length >= 3 ? true : null,
       detail: `${form.duration_minutes} min · pass ${form.passing_percent}%`,
-    },
-    structure: {
-      ok: parts.length > 0 ? true : null,
-      detail: parts.length === 0 ? "Nothing yet"
-        : parts.length === 2 ? "Theory, then practical"
-        : parts[0] === "theory" ? "Theory only" : "Practical only",
     },
     questions: {
       ok: !exam ? null : rows.length === 0 && !shape?.question_count ? false : short === 0,
@@ -324,9 +359,14 @@ function stepState(form: any, exam: any, plan: any): Record<string, { ok: boolea
         ? `${shape.question_count} per candidate` + (short ? ` · ${short} row(s) short` : "")
         : "Nothing picked",
     },
+    // Null, not true. There is nothing here that can be wrong, but a green
+    // tick on a step nobody has opened says "done" about a decision the author
+    // has not made — and these are the decisions that reach the candidate.
     rules: {
-      ok: true,
-      detail: `${form.require_fullscreen ? "Full screen" : "No full screen"} · flag at ${form.violation_flag_at}`,
+      ok: null,
+      detail: [form.require_fullscreen ? "Full screen" : "No full screen",
+               invigilation(form) || null,
+               `flag at ${form.violation_flag_at}`].filter(Boolean).join(" · "),
     },
     registration: {
       ok: exam?.registration_open ? true : null,
@@ -338,52 +378,94 @@ function stepState(form: any, exam: any, plan: any): Record<string, { ok: boolea
   };
 }
 
-/* ---------------------------------------------------------------- structure -- */
-function Structure({ plan, duration }: { plan: any; duration: number }) {
+/* -------------------------------------------------------------- basics rail -- */
+/** What these numbers mean to the person sitting the exam. */
+function BasicsRail({ form, exam }: { form: any; exam: any }) {
+  const window = form.starts_at && form.ends_at
+    ? Math.round((new Date(form.ends_at).getTime() - new Date(form.starts_at).getTime()) / 60000)
+    : null;
+
+  return (
+    <div className="space-y-4 rounded-xl border border-line bg-raised p-4 text-[13px]">
+      <div>
+        <p className="font-medium text-ink">What a candidate sees</p>
+        <p className="mt-1 text-ink-muted">
+          The title and description open the instructions page, before they
+          agree to anything. Write the description for somebody who has never
+          sat one of these.
+        </p>
+      </div>
+
+      <div className="border-t border-line pt-3">
+        <p className="font-medium text-ink">The clock</p>
+        <p className="mt-1 text-ink-muted">
+          {form.duration_minutes} minutes from the moment each candidate starts,
+          counted on the server. Refreshing, closing the tab or losing the
+          connection does not pause it.
+        </p>
+        {window != null && window < form.duration_minutes && (
+          <p className="mt-1.5 rounded-lg bg-warn-soft px-2 py-1.5 text-warn">
+            The window is only {window} minutes long, which is shorter than the
+            exam. {form.restrict_to_window
+              ? "Nobody will get the full time."
+              : "The last paper will finish after the window closes."}
+          </p>
+        )}
+      </div>
+
+      <div className="border-t border-line pt-3">
+        <p className="font-medium text-ink">Attempts</p>
+        <p className="mt-1 text-ink-muted">
+          {form.max_attempts === 1
+            ? "One attempt each. A candidate who closes the tab resumes the same attempt, not a new one."
+            : `Up to ${form.max_attempts} attempts each. The latest one counts.`}
+        </p>
+      </div>
+
+      {exam?.registration_code && (
+        <div className="border-t border-line pt-3">
+          <p className="font-medium text-ink">Exam code</p>
+          <p className="mt-1 font-mono text-ink">{exam.registration_code}</p>
+          <p className="mt-1 text-ink-muted">
+            Allocated when the exam was created, and unique across every exam.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------- shape -- */
+/** What the rows below add up to: which parts the paper has, and whether the
+ *  work fits the clock. It sits above the blueprint rather than on a step of
+ *  its own because it is a readout of them, not a decision. */
+function Shape({ plan, duration }: { plan: any; duration: number }) {
   const parts = plan?.shape?.parts ?? {};
   const has = (key: string) => (parts[key]?.questions ?? 0) > 0;
   const effort = plan?.shape?.effort_minutes ?? 0;
-
-  const options = [
-    { key: "both", title: "Theory, then practical",
-      blurb: "Candidates finish the theory, confirm, then move to practical.",
-      on: has("theory") && has("practical") },
-    { key: "theory", title: "Theory only",
-      blurb: "Multiple choice, multiple select and short answer.",
-      on: has("theory") && !has("practical") },
-    { key: "practical", title: "Practical only",
-      blurb: "Labs and programming problems.",
-      on: !has("theory") && has("practical") },
-  ];
+  const both = has("theory") && has("practical");
+  const shape = both ? "Theory, then practical"
+    : has("theory") ? "Theory only"
+    : has("practical") ? "Practical only" : "Nothing on the paper yet";
 
   return (
-    <Card title="Structure" subtitle="Which parts this exam has.">
-      {/* Derived from the rows rather than stored, so this can never disagree
-          with the paper. The choice is made by adding rows on the next step. */}
-      <div className="grid gap-3 sm:grid-cols-3">
-        {options.map((o) => (
-          <div key={o.key}
-               className={`rounded-xl border p-4 ${o.on
-                 ? "border-accent bg-accent-soft" : "border-line bg-surface opacity-70"}`}>
-            <p className="text-sm font-semibold text-ink">{o.title}</p>
-            <p className="mt-1 text-xs text-ink-muted">{o.blurb}</p>
-          </div>
-        ))}
-      </div>
-      <p className="mt-4 text-sm text-ink-muted">
-        This follows from the rows you add on the next step, so it cannot drift from the
-        paper. Theory always comes before practical, and Part 2 unlocks when the candidate
-        confirms they are done with Part 1.
-      </p>
-      {effort > 0 && (
-        <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${
-          effort > duration ? "bg-danger-soft text-danger" : "bg-raised text-ink-muted"}`}>
-          {effort > duration
-            ? `The paper is about ${effort} minutes of work in a ${duration} minute exam.`
-            : `About ${effort} minutes of work in a ${duration} minute exam.`}
-        </p>
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-line
+                    bg-raised px-5 py-3 text-[13px]">
+      <span className="font-medium text-ink">{shape}</span>
+      {both && (
+        <span className="text-ink-muted">
+          Part 2 unlocks when the candidate confirms they are done with Part 1.
+        </span>
       )}
-    </Card>
+      {effort > 0 && (
+        <span className={`ml-auto rounded-lg px-2.5 py-1 ${
+          effort > duration ? "bg-danger-soft font-medium text-danger" : "text-ink-muted"}`}>
+          {effort > duration
+            ? `About ${effort} minutes of work in a ${duration} minute exam.`
+            : `About ${effort} minutes of work in a ${duration} minute exam.`}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -428,8 +510,10 @@ function Rules({ form, set, live }: { form: any; set: (p: any) => void; live: bo
           A live view an invigilator can open while somebody is sitting the
           paper. <strong className="font-medium text-ink">Nothing is recorded</strong> —
           no video, sound or picture of a screen is saved anywhere. The candidate
-          is told before they start and whenever somebody is watching, and they
-          cannot start until they have allowed it.
+          agrees to it before they start and cannot begin until they have, but
+          is not shown when a view is actually open: a light saying so would
+          only tell them when it is safe not to be watched. Somebody whose
+          camera will not open can ask you, and you decide.
         </p>
         {toggle("require_camera", "Camera",
                 "A live view of the candidate. Their camera light is on for the whole exam.")}
@@ -592,7 +676,40 @@ function Review({ exam, form, plan, done, onGo, onPublish, busy }: {
     { ok: stale === 0, warn: stale > 0,
       label: stale ? `${stale} picked question(s) were used recently` : "Nothing stale on the paper",
       fix: "questions" as StepKey },
-    { ok: true, label: "Violation limits are in order", fix: "rules" as StepKey },
+    // This used to be a hardcoded pass, which told the author nothing: warn at
+    // 5 and flag at 2 sailed through it.
+    ...(() => {
+      const warn = form.violation_warn_at, flag = form.violation_flag_at;
+      const stop = form.violation_autosubmit_at;
+      const wrong = (warn > 0 && flag > 0 && warn > flag)
+        || (flag > 0 && stop > 0 && flag > stop)
+        || (warn > 0 && stop > 0 && warn > stop);
+      return [{
+        ok: !wrong,
+        label: wrong
+          ? `Violation limits are out of order: warn at ${warn}, flag at ${flag}`
+            + (stop > 0 ? `, submit at ${stop}` : ", never submitted")
+            + " — a candidate would be flagged before they were warned."
+          : `Warned at ${warn}, flagged at ${flag}`
+            + (stop > 0 ? `, submitted automatically at ${stop}` : ", never auto-submitted"),
+        fix: "rules" as StepKey,
+      }];
+    })(),
+    // Invigilation is the most consequential thing on the day and the checklist
+    // used to be silent about it.
+    ...(invigilation(form) ? [{
+      ok: window.location.protocol === "https:" || window.location.hostname === "localhost"
+          || window.location.hostname === "127.0.0.1",
+      warn: !(window.location.protocol === "https:" || window.location.hostname === "localhost"
+              || window.location.hostname === "127.0.0.1"),
+      label: window.location.protocol === "https:" || window.location.hostname === "localhost"
+             || window.location.hostname === "127.0.0.1"
+        ? `Invigilated: candidates must share their ${invigilation(form)}. Nothing is recorded.`
+        : `Invigilated (${invigilation(form)}), but this site is not on HTTPS — browsers `
+          + "refuse a camera or a screen share on an insecure page, so candidates will be "
+          + "stopped at the permission screen.",
+      fix: "rules" as StepKey,
+    }] : []),
     { ok: !!exam.registration_open, warn: !exam.registration_open,
       label: exam.registration_open
         ? `Registration open · ${exam.registration_code}`
@@ -643,6 +760,13 @@ function Review({ exam, form, plan, done, onGo, onPublish, busy }: {
           Once live, questions, marking and rules are locked for fairness. You can still
           extend the closing time.
         </p>
+        {/* The one screen where somebody is about to commit a paper to real
+            people, and the only way to look at it first was from the exams
+            list two pages back. */}
+        <Button variant="secondary"
+                onClick={() => window.open(`/admin/exams/${exam.id}/preview`, "_blank")}>
+          See it as a candidate
+        </Button>
         <Button size="lg" loading={busy} disabled={blocking.length > 0 || exam.status === "live"}
                 onClick={onPublish}>
           {exam.status === "live" ? "Already live" : "Publish exam"}

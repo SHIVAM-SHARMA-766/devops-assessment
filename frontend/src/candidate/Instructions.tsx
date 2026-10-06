@@ -202,8 +202,8 @@ export function Instructions() {
               <p className="mt-2 text-sm text-ink">
                 <strong className="font-medium">Nothing is recorded.</strong> No
                 video, no sound and no picture of your screen is saved anywhere —
-                it is watched live or not at all. You will be told on screen
-                whenever somebody is watching, and it stops when you submit.
+                it is watched live or not at all. It stops when you submit, and
+                you can message the invigilator at any point during the exam.
               </p>
               {exam.require_screen && (
                 <p className="mt-2 text-sm text-ink-muted">

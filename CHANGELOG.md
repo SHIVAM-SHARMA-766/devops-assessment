@@ -21,7 +21,7 @@ for the drive; that instance is stopped and the project now runs on one machine
 through `docker compose`, on port 3000. Everything in this document applies to
 either.
 
-**Verified by 1,203 checks** across thirty-one suites that run against a live
+**Verified by 1,255 checks** across thirty-one suites that run against a live
 stack — no mocks, real containers, real browsers. `bash tests/run_all.sh` runs
 all of them and refuses to run at all if candidates are registered on a live exam
 on that host.
@@ -119,6 +119,77 @@ DOCKER-USER rules are silently ignored and the isolation is theatre.
 ---
 
 ## What changed most recently
+
+### A way through for the candidate whose camera will not open
+
+An exam that demands a camera and has no answer for somebody whose laptop has
+none is not a stricter exam, it is one that fails shut — and it fails on the
+person least able to do anything about it, at the worst possible moment. The
+permission screen now has a way through, and the thing on the other end is a
+person: the candidate says what they cannot share, the invigilator sees them at
+the top of the monitor behind a banner, and decides. What is allowed is recorded
+against that one sitting, so an appeal can see this candidate sat without a
+camera and who allowed it. Everybody else on the same exam is still asked.
+
+The decision belongs to the invigilator and the server enforces that: a
+candidate's attempt to excuse themselves is dropped on the socket and refused
+over HTTP, alongside the existing rule that they cannot start a call or ask to
+be watched.
+
+### The candidate is no longer told when somebody is looking
+
+The first cut put a live indicator in the strip — "an invigilator is watching
+your camera right now" — on the grounds that being watched without being told is
+surveillance rather than invigilation. That reasoning was half right, and the
+half it got wrong matters more: consent is what makes it honest, and consent is
+taken up front, in plain words, before the exam will open. A live indicator adds
+nothing to it and subtracts from the invigilation, because it tells a candidate
+exactly when it is safe not to be watched.
+
+So the strip says what can be viewed live for as long as they are sitting, and
+never says that it is being viewed now. One limit is stated in ARCHITECTURE.md
+rather than pretended away: the handshake is peer to peer, so the candidate's
+browser has to act when a view opens and somebody reading their own network
+traffic could infer it.
+
+### Messages that survive the other side being away
+
+Invigilator and candidate could already type at each other, but only through a
+socket and only while the live view was open — so a message sent to a sleeping
+laptop vanished, a reload lost the conversation, and saying "ten minutes left"
+meant opening a video panel first. Messages are now kept, which makes them the
+only thing invigilation stores; the exception is the point, because they are
+text somebody chose to type rather than a picture taken of them while they
+worked, and "the invigilator told me to carry on" is the first thing an appeal
+asks about.
+
+The invigilator's side moved out of the live view into a drawer on the monitor,
+with unread counts and anybody stuck at the permission screen sorted to the top.
+The live view embeds the same component against the same stored thread.
+
+Building this found a real bug in the first cut: `media-ready` fires the instant
+permission is granted, which can be a moment before the socket has connected.
+The send was dropped, the "already announced" flag was set anyway, and the event
+simply never existed. Facts about the sitting now wait in a small outbox.
+
+### Setting an exam up asks only for real decisions
+
+A review of the creation flow found a step that could not be completed. The
+"Structure" step was three read-only cards whose own text said the choice was
+made on the next step, so it has gone and what it showed sits beside the rows
+that decide it. The Rules step no longer arrives pre-ticked — a green tick on a
+page nobody has opened claims a decision was made. The first step no longer
+offers a disabled back button labelled with the step you are standing on. Times
+say which time zone they are on, because a `datetime-local` field shows none.
+The Basics form had a 1050px card for 500px of fields, and the empty half now
+explains what each number does to the person sitting the exam.
+
+The pre-publish checklist asserted "violation limits are in order"
+unconditionally, which told the author nothing: warn at five and flag at two
+sailed through it. It now catches that and says what would happen, says whether
+the exam is invigilated and warns when the site is not on HTTPS, and offers to
+open the paper as a candidate would be served it — which was previously only
+reachable from a list two pages back.
 
 ### Watching a live exam, without recording anybody
 

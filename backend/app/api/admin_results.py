@@ -28,6 +28,7 @@ from app.models import (
     ExamQuestion,
     FormSubmission,
     ManualReview,
+    ProctorMessage,
     Question,
     QuestionState,
     RegistrationForm,
@@ -109,7 +110,20 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
         ).all()
     )
 
-    rows, counts = [], {"not_started": 0, "in_progress": 0, "completed": 0, "flagged": 0}
+    # Who is waiting to hear back. An invigilator watching thirty names needs
+    # the one who cannot open their camera to stand out from the other
+    # twenty-nine, without opening anything.
+    unread_by_attempt = dict(
+        db.execute(
+            select(ProctorMessage.attempt_id, func.count(ProctorMessage.id))
+            .where(ProctorMessage.from_role == "candidate",
+                   ProctorMessage.read_at.is_(None))
+            .group_by(ProctorMessage.attempt_id)
+        ).all()
+    )
+
+    rows, counts = [], {"not_started": 0, "in_progress": 0, "completed": 0, "flagged": 0,
+                        "waiting": 0}
     for link in assigned:
         attempt = latest.get(link.user_id)
         if attempt is None:
@@ -119,6 +133,7 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
                 "status": "not_started", "progress": 0, "answered": 0, "total": 0,
                 "remaining_seconds": None, "violations": 0, "flagged": False,
                 "attempt_id": None, "score": None,
+                "proctor_request": None, "proctor_waived": [], "unread": 0,
             })
             continue
 
@@ -141,7 +156,13 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
             "violations": attempt.violation_count, "flagged": attempt.flagged,
             "attempt_id": attempt.id,
             "score": attempt.final_score if attempt.status is not AttemptStatus.IN_PROGRESS else None,
+            # Invigilation, for this one sitting.
+            "proctor_request": attempt.proctor_request,
+            "proctor_waived": list(attempt.proctor_waived or []),
+            "unread": unread_by_attempt.get(attempt.id, 0),
         })
+        if attempt.proctor_request or unread_by_attempt.get(attempt.id):
+            counts["waiting"] += 1
 
     return {
         "exam": {"id": exam.id, "title": exam.title, "status": exam.status.value,
@@ -152,7 +173,11 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
                  "require_screen": exam.require_screen,
                  "require_mic": exam.require_mic},
         "summary": {"assigned": len(assigned), **counts},
-        "candidates": sorted(rows, key=lambda r: (r["status"] != "in_progress", r["name"])),
+        # Anybody waiting on an answer sorts to the top of the people who are
+        # actually sitting it: a question asked mid-exam goes stale in minutes.
+        "candidates": sorted(rows, key=lambda r: (r["status"] != "in_progress",
+                                                  not (r["proctor_request"] or r["unread"]),
+                                                  r["name"])),
     }
 
 

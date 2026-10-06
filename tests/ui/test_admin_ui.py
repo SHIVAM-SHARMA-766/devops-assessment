@@ -71,6 +71,57 @@ def main():
               "after the exam was meant to be over" in d.page_source, True)
         drv.shot(d, "admin-exam-window")
 
+        section("the wizard asks only for decisions somebody actually makes")
+        steps = [b.text.split("\n")[0] for b in
+                 d.find_elements(By.CSS_SELECTOR, "nav button")]
+        # There used to be a "Structure" step: three read-only cards whose own
+        # text said the choice was made on the next step. A step you can only
+        # pass through is a step that should not be there.
+        check("there is no step that cannot be completed",
+              any("Structure" in x for x in steps), False)
+        check("five steps, not six", len(steps), 5)
+        check("and none of them is ticked before it has been opened",
+              len(d.find_elements(By.CSS_SELECTOR, "nav button .bg-ok")), 0)
+        check("the first step offers no way back to itself",
+              [b.text for b in d.find_elements(By.TAG_NAME, "button")
+               if b.text.startswith("←")], [])
+        check("the times say which clock they are on",
+              "Times are" in d.page_source and "UTC" in d.page_source, True)
+        # The form needs about 500px and had a 1050px card to itself.
+        check("the empty half of the page explains the numbers",
+              "What a candidate sees" in d.page_source, True)
+        check("including what the clock does",
+              "counted on the server" in d.page_source, True)
+
+        section("the pre-flight checks say something that can be false")
+        drv.fill(d, "main input.input", f"Wizard Check {fx.unique('')}")
+        drv.click_text(d, "Next: Questions")
+        drv.wait_text(d, "Keep it fresh", timeout=20)
+        check("what the paper adds up to is shown beside the rows that decide it",
+              "Nothing on the paper yet" in d.page_source, True)
+
+        d.execute_script("""[...document.querySelectorAll('nav button')]
+            .find(b => b.innerText.includes('Rules'))?.click();""")
+        time.sleep(1.0)
+        nums = d.find_elements(By.CSS_SELECTOR, "main input[type=number]")
+        for box, value in ((nums[0], "5"), (nums[1], "2")):
+            box.clear(); box.send_keys(value)
+        time.sleep(0.3)
+        d.execute_script("""[...document.querySelectorAll('nav button')]
+            .find(b => b.innerText.includes('Review'))?.click();""")
+        drv.wait_text(d, "Review and publish", timeout=20)
+        time.sleep(0.8)
+        # "Violation limits are in order" used to be a hardcoded pass: warn at
+        # five and flag at two sailed through it and told the author nothing.
+        check("limits in the wrong order are caught",
+              "out of order" in d.page_source, True)
+        check("and it says what would happen",
+              "flagged before they were warned" in d.page_source, True)
+        check("the paper can be read as a candidate before it is published",
+              any("See it as a candidate" in b.text
+                  for b in d.find_elements(By.TAG_NAME, "button")), True)
+        drv.shot(d, "admin-exam-review")
+
         section("the blueprint table survives the picker taking width")
         # The nine-column table shares the page with a 380px panel. When the two
         # were allowed to fight over one column the tags cell was squeezed to

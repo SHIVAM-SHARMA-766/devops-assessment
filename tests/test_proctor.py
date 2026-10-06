@@ -9,7 +9,14 @@ allowed on the wire, what the wire refuses to carry, and what it writes down.
 
 What it writes down is metadata and only metadata: that a camera stopped, that
 somebody started watching. Those are facts an appeal may turn on and they are
-not pictures of anybody.
+not pictures of anybody. Typed messages are the exception, and deliberately so
+— a message sent while the other side is away has to wait somewhere, and what
+an invigilator told somebody mid-exam is the first thing an appeal asks about.
+
+The other half of this suite is the way out for somebody whose camera will not
+open. An exam that demands one would otherwise turn them away at the door with
+nobody to appeal to, which protects nobody; so they can ask, an invigilator
+decides, and the decision is recorded against that one sitting.
 """
 import asyncio
 import json
@@ -168,6 +175,79 @@ def main():
     check("though an invigilator may still open the channel",
           asyncio.run(refused(a, attempt)), False)
 
+    section("a candidate who cannot share can ask a person")
+    # The point of the whole section: an exam that asks for a camera must not
+    # be an exam that a broken webcam makes impossible to sit.
+    stuck_ids = fx.make_questions(a)
+    stuck_exam = fx.make_exam(a, [stuck_ids["mcq"]], require_camera=True, require_mic=True)
+    fx.publish(a, stuck_exam)
+    stuck, stuck_id, stuck_email = fx.make_candidate(a, stuck_exam)
+    sitting = fx.start(stuck, stuck_exam)
+
+    asked = stuck.post(f"/proctor/{sitting}/help",
+                       json={"missing": ["camera"], "note": "No webcam on this laptop."})
+    check("they can say what they cannot share", asked.status_code, 200)
+    check("and it is on the attempt", asked.json()["request"], ["camera"])
+    check("nonsense is not a request",
+          stuck.post(f"/proctor/{sitting}/help", json={"missing": ["gpu"]}).status_code, 422)
+
+    row = next(c for c in a.get(f"/admin/exams/{stuck_exam}/monitor").json()["candidates"]
+               if c["attempt_id"] == sitting)
+    check("the monitor says who is waiting", row["proctor_request"], ["camera"])
+    check("and what they said is unread", row["unread"], 1)
+    check("the summary counts them",
+          a.get(f"/admin/exams/{stuck_exam}/monitor").json()["summary"]["waiting"], 1)
+
+    check("a candidate cannot excuse themselves",
+          stuck.post(f"/proctor/{sitting}/waive", json={"allow": ["camera"]}).status_code, 403)
+    check("nor can one ask on somebody else's behalf",
+          other.post(f"/proctor/{sitting}/help", json={"missing": ["camera"]}).status_code, 404)
+
+    allowed = a.post(f"/proctor/{sitting}/waive",
+                     json={"allow": ["camera"], "note": "Verified, carry on."})
+    check("an invigilator can allow it", allowed.json()["waived"], ["camera"])
+    state = stuck.get(f"/proctor/{sitting}/state").json()
+    check("the candidate is told", state["waived"], ["camera"])
+    check("and is no longer waiting on an answer", state["request"], None)
+    check("their own exam payload agrees",
+          stuck.get(f"/candidate/attempts/{sitting}").json()["proctor"]["waived"], ["camera"])
+    check("but only theirs — the exam still asks everybody else",
+          a.get(f"/admin/exams/{stuck_exam}").json()["require_camera"], True)
+
+    kinds = [e["type"] for e in a.get(f"/admin/attempts/{sitting}").json()["events"]]
+    check("asking is recorded", "PROCTOR_HELP_REQUESTED" in kinds, True)
+    check("and so is the decision", "PROCTOR_WAIVED" in kinds, True)
+
+    refusal = a.post(f"/proctor/{sitting}/waive", json={"allow": [], "note": "Use your phone."})
+    check("a refusal is also an answer", refusal.json()["waived"], [])
+    check("and it is recorded as one",
+          "PROCTOR_REFUSED" in [e["type"] for e in
+                                a.get(f"/admin/attempts/{sitting}").json()["events"]], True)
+
+    section("what was said survives nobody being connected")
+    # The reason messages are kept at all: an invigilator types while the
+    # candidate's laptop is asleep, and the candidate must still get it.
+    a.post(f"/proctor/{sitting}/messages", json={"text": "Ten minutes left."})
+    stuck.post(f"/proctor/{sitting}/messages", json={"text": "Understood."})
+    said = [(m["from"], m["text"]) for m in stuck.get(f"/proctor/{sitting}/state").json()["messages"]]
+    check("both sides are in one conversation",
+          ("admin", "Ten minutes left.") in said and ("candidate", "Understood.") in said, True)
+    check("in the order they were said",
+          said.index(("admin", "Ten minutes left.")) < said.index(("candidate", "Understood.")), True)
+    check("an empty message is refused",
+          a.post(f"/proctor/{sitting}/messages", json={"text": "   "}).status_code, 422)
+    check("a stranger cannot read the conversation",
+          other.get(f"/proctor/{sitting}/state").status_code, 404)
+
+    before = next(c for c in a.get(f"/admin/exams/{stuck_exam}/monitor").json()["candidates"]
+                  if c["attempt_id"] == sitting)["unread"]
+    a.get(f"/proctor/{sitting}/state")
+    after = next(c for c in a.get(f"/admin/exams/{stuck_exam}/monitor").json()["candidates"]
+                 if c["attempt_id"] == sitting)["unread"]
+    check("unread counts what the invigilator has not opened", before > 0, True)
+    check("and clears when they do", after, 0)
+
+    stuck.close()
     other.close()
     cand.close()
     a.close()
