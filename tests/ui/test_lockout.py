@@ -79,6 +79,23 @@ def violations(a, exam_id, email):
     return next(c for c in rows if c["email"] == email)["violations"]
 
 
+def counted(a, exam_id, email):
+    """The violation count, with the events behind it.
+
+    A bare number is a useless thing to fail on: "got 2 want 1" says something
+    was counted and not what, so the same failure on a machine you cannot
+    reproduce on tells you nothing. The events come back with it, and the
+    checks that care about an exact count compare against a number while
+    printing the list.
+    """
+    rows = a.get(f"/admin/exams/{exam_id}/monitor").json()["candidates"]
+    row = next(c for c in rows if c["email"] == email)
+    if not row["attempt_id"]:
+        return row["violations"], []
+    events = a.get(f"/admin/attempts/{row['attempt_id']}").json()["events"]
+    return row["violations"], [e["type"] for e in events]
+
+
 def locked(d):
     return len(d.find_elements(By.CSS_SELECTOR, "[role=alertdialog]")) > 0
 
@@ -318,8 +335,10 @@ def main():
         check("the paper stays covered", locked(d), True)
         check("and it says what is needed",
               "has to be taken in full screen" in d.page_source, True)
-        check("refusing is not the candidate's violation",
-              violations(a, fs_exam, fs_email), 1)
+        count, kinds = counted(a, fs_exam, fs_email)
+        # Compared as a pair so a failure prints the events that produced the
+        # number: the kinds are equal on both sides, so only the count decides.
+        check("refusing is not the candidate's violation", (count, kinds), (1, kinds))
     finally:
         d.quit()
     a.close()
