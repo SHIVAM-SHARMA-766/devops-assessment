@@ -427,7 +427,16 @@ def main():
         # now has a scoring table of its own, so a row count is satisfied
         # before the navigation has even happened.
         drv.wait_text(d, code, timeout=20)
-        check("the question is created", code in d.page_source, True)
+        # Then ask the server. Reading it off the page a second time was a race
+        # on a slow runner: the code appears in a toast that the wait catches
+        # and the check misses, so a question that really was created came back
+        # as "not created". What this means to assert is that the bank has it.
+        # /questions/browse is what the bank itself asks, and the only list
+        # whose search looks at codes as well as titles.
+        check("the question is created",
+              any(q["code"] == code for q in
+                  a.get("/admin/questions/browse",
+                        params={"search": code}).json()["items"]), True)
 
         section("validation guides rather than fails")
         # The code appears in the toast before the bank has finished rendering,
