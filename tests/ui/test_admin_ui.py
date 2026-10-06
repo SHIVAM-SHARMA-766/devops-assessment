@@ -171,6 +171,39 @@ def main():
         check("the panel does not sit on top of the table", after["overlap"], False)
         drv.shot(d, "admin-exam-rows")
 
+        section("picking a question means clicking the question")
+        # It used to mean clicking a 16px square with a plus in it. The title,
+        # the code, the tags — everything a person actually aims at — did
+        # nothing, so building a paper felt broken rather than fiddly. This
+        # clicks where somebody clicks: the middle of the row, whatever element
+        # happens to be on top there.
+        picked_before = a.get(f"/admin/exams/{layout_exam}/rows").json()["rows"][0]["picked"]
+        d.execute_script("""
+            const li = [...document.querySelectorAll('aside li')]
+                .find(e => e.innerText && e.innerText.includes('b-lin'));
+            li && li.scrollIntoView({block: 'center'});
+        """)
+        time.sleep(0.6)
+        # elementFromPoint only sees the viewport, hence the scroll above.
+        hit = d.execute_script("""
+            const li = [...document.querySelectorAll('aside li')]
+                .find(e => e.innerText && e.innerText.includes('b-lin'));
+            if (!li) return 'no match in the picker';
+            const r = li.getBoundingClientRect();
+            const el = document.elementFromPoint(r.left + r.width * 0.6, r.top + r.height / 2);
+            if (!el) return 'nothing at that point';
+            const inside = !!el.closest('button');
+            el.click();
+            return inside ? 'added' : 'dead space';
+        """)
+        check("the middle of a match is a live control", hit, "added")
+        time.sleep(2)
+        picked_after = a.get(f"/admin/exams/{layout_exam}/rows").json()["rows"][0]["picked"]
+        check("and the question really joined the row", picked_after, picked_before + 1)
+        check("the shortlist says so on screen",
+              f"{picked_after} of 2 picked" in d.page_source, True)
+        drv.shot(d, "admin-exam-picker")
+
         section("question bank")
         d.get(f"{drv.BASE}/admin/questions")
         drv.wait_text(d, "Question bank")

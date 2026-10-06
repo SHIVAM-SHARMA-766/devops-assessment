@@ -480,6 +480,13 @@ function RowPicker({ examId, row, onChanged }: {
             </p>
           )}
 
+          {full && data.matches.length > 0 && (
+            <p className="border-b border-line bg-raised px-5 py-2 text-xs text-ink-muted">
+              This row already has its {row.pick_count}. Raise <strong className="font-medium">Pick</strong>{" "}
+              to shortlist more, or remove one above.
+            </p>
+          )}
+
           <ul className="max-h-[46vh] divide-y divide-line overflow-y-auto">
             {data.matches.length === 0 && (
               <li className="px-5 py-4 text-sm text-ink-muted">
@@ -490,28 +497,39 @@ function RowPicker({ examId, row, onChanged }: {
                     : "Nothing in the bank matches these tags at this level."}
               </li>
             )}
+            {/* The whole row adds the question. It used to be a 16px square
+                with a plus in it, and everything else — the title, the code,
+                the tags, all the surface a person actually aims at — did
+                nothing at all, so picking questions felt broken rather than
+                fiddly. */}
             {data.matches.map((m: any) => (
-              <li key={m.id} className="flex items-start gap-2.5 px-5 py-2.5">
-                <button disabled={full || busy}
+              <li key={m.id}>
+                <button disabled={full || busy} type="button"
+                        title={full ? "This row is full" : `Add ${m.code} to this row`}
                         onClick={() => act(() => api.post(
                           `/admin/exams/${examId}/rows/${row.id}/questions/${m.id}`))}
-                        className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border
-                                   border-line-strong text-ink-faint transition hover:border-accent
-                                   hover:text-accent disabled:opacity-40">
-                  <Icon name="plus" className="h-3 w-3" />
-                </button>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] text-ink">{m.title}</p>
-                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
-                    <span className="font-mono">{m.code}</span>
-                    <span className="capitalize">{m.level}</span>
-                    {(m.tags ?? []).slice(0, 3).map((t: string) => <span key={t}>· {t}</span>)}
-                    <span className={m.used ? "text-ink-muted" : "text-ok"}>
-                      {m.used ? `used ${m.used}×` : "never used"}
+                        className="group flex w-full items-start gap-2.5 px-5 py-2.5 text-left
+                                   transition hover:bg-accent-soft disabled:cursor-not-allowed
+                                   disabled:opacity-40 disabled:hover:bg-transparent">
+                  <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded border
+                                   border-line-strong text-ink-faint transition
+                                   group-hover:border-accent group-hover:bg-accent
+                                   group-hover:text-ink-inverse">
+                    <Icon name="plus" className="h-3 w-3" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] text-ink">{m.title}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
+                      <span className="font-mono">{m.code}</span>
+                      <span className="capitalize">{m.level}</span>
+                      {(m.tags ?? []).slice(0, 3).map((t: string) => <span key={t}>· {t}</span>)}
+                      <span className={m.used ? "text-ink-muted" : "text-ok"}>
+                        {m.used ? `used ${m.used}×` : "never used"}
+                      </span>
+                      {m.held_back && <Badge tone="amber">held back</Badge>}
                     </span>
-                    {m.held_back && <Badge tone="amber">held back</Badge>}
-                  </p>
-                </div>
+                  </span>
+                </button>
               </li>
             ))}
           </ul>
