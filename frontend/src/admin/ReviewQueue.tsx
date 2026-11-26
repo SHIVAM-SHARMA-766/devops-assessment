@@ -93,6 +93,23 @@ export function ReviewQueue() {
       .filter((g: Group) => decisions[`${q.question_id}:${g.key}`] === only)
       .flatMap((g: Group) => g.answers.map((a) => a.answer_id)));
 
+  // Accept awards full marks, and the queue shows several questions at once —
+  // each worth a different number. So accepted answers are bucketed by their
+  // own question's max_score; one bulk call per distinct score, never a single
+  // score borrowed from whichever question happened to be first.
+  const acceptGroups = (): { score: number; ids: number[] }[] => {
+    const byScore = new Map<number, number[]>();
+    for (const q of questions) {
+      for (const g of q.groups as Group[]) {
+        if (decisions[`${q.question_id}:${g.key}`] !== "accept") continue;
+        const ids = byScore.get(q.max_score) ?? [];
+        for (const a of g.answers) ids.push(a.answer_id);
+        byScore.set(q.max_score, ids);
+      }
+    }
+    return [...byScore.entries()].map(([score, ids]) => ({ score, ids }));
+  };
+
   return (
     <>
       <PageHeader
@@ -195,8 +212,7 @@ export function ReviewQueue() {
             <div className="ml-auto flex gap-2">
               <Button variant="ghost" size="sm" onClick={() => setDecisions({})}>Clear</Button>
               <Button size="sm" onClick={() => setApplying({
-                accept: answersFor("accept"), reject: answersFor("reject"),
-                maxScore: questions[0]?.max_score ?? 0,
+                accept: acceptGroups(), reject: answersFor("reject"),
               })}>
                 Apply {countOf(questions, decisions, "accept") + countOf(questions, decisions, "reject")} decisions
               </Button>
@@ -225,21 +241,26 @@ function countOf(questions: any[], decisions: Record<string, string>, only: stri
 }
 
 function ApplyDialog({ batch, onClose, onDone }: {
-  batch: { accept: number[]; reject: number[]; maxScore: number };
+  batch: { accept: { score: number; ids: number[] }[]; reject: number[] };
   onClose: () => void; onDone: () => void;
 }) {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const toast = useToast();
-  const total = batch.accept.length + batch.reject.length;
+  const acceptCount = batch.accept.reduce((n, g) => n + g.ids.length, 0);
+  const total = acceptCount + batch.reject.length;
 
   const apply = async () => {
     if (!comment.trim()) { setError("A reason is required — this is an audit record."); return; }
     setBusy(true); setError("");
     try {
       let updated = 0;
-      for (const [ids, score] of [[batch.accept, batch.maxScore], [batch.reject, 0]] as const) {
+      const calls: { ids: number[]; score: number }[] = [
+        ...batch.accept.map((g) => ({ ids: g.ids, score: g.score })),
+        { ids: batch.reject, score: 0 },
+      ];
+      for (const { ids, score } of calls) {
         if (!ids.length) continue;
         const params = new URLSearchParams({
           updated_score: String(score), comment: comment.trim(),
@@ -259,10 +280,10 @@ function ApplyDialog({ batch, onClose, onDone }: {
                      <Button onClick={apply} loading={busy}>Apply</Button></>}>
       <div className="space-y-4">
         <ul className="space-y-1 text-sm">
-          {batch.accept.length > 0 && (
+          {acceptCount > 0 && (
             <li className="flex items-center gap-2 text-ok">
               <Icon name="check" className="h-4 w-4" />
-              {batch.accept.length} answer{batch.accept.length === 1 ? "" : "s"} to full marks
+              {acceptCount} answer{acceptCount === 1 ? "" : "s"} to full marks
             </li>
           )}
           {batch.reject.length > 0 && (
