@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://assessment:assessment@db:5432/assessment"
     redis_url: str = "redis://cache:6379/0"
 
+    # If set, /metrics requires this as a bearer token, so the scrape endpoint
+    # is not readable by anyone who reaches the edge. Empty leaves it open,
+    # which is fine when only an internal Prometheus on the app network scrapes
+    # the api service directly.
+    metrics_token: str = ""
+
     secret_key: str = "dev-only-not-for-production"
     # Separate from secret_key: rotating session keys should not invalidate
     # every already-planted practical flag.

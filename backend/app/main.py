@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import websockets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -17,6 +17,7 @@ from app.api import (admin_analytics, admin_bank, admin_exams, admin_forms,
                      admin_results, admin_rows, admin_settings, admin_subjects,
                      auth, candidate, execution, images, proctor, public)
 from app.config import settings
+from app.core import metrics
 from app.core.observability import (actor, new_request_id, request_id,
                                     setup as setup_logging)
 from app.core.security import decode_access_token, hash_password
@@ -100,8 +101,9 @@ async def observed(request: Request, call_next):
         return response
     finally:
         took = int((time.perf_counter() - started) * 1000)
-        # Health checks every few seconds would otherwise be most of the log.
-        if request.url.path != f"{API}/health":
+        # Health and metrics are polled every few seconds; logging each one
+        # would drown the log in traffic nobody reads.
+        if request.url.path not in (f"{API}/health", f"{API}/metrics"):
             log.info("%s %s %s", request.method, request.url.path, status_code,
                      extra={"method": request.method, "path": request.url.path,
                             "status": status_code, "duration_ms": took,
@@ -153,6 +155,26 @@ app.include_router(images.router, prefix=API)
 app.include_router(proctor.router, prefix=API)
 app.include_router(candidate.router, prefix=API)
 app.include_router(execution.router, prefix=API)
+
+
+@app.get(f"{API}/metrics")
+def metrics_endpoint(request: Request):
+    """Prometheus scrape target. Reads shared state, holds no counters of its own.
+
+    Protected by a bearer token when one is set, so reaching the edge is not
+    enough to read it; a missing or wrong token gets a 404 rather than a 401, so
+    the endpoint does not announce that it exists.
+    """
+    if settings.metrics_token:
+        if request.headers.get("authorization", "") != f"Bearer {settings.metrics_token}":
+            return PlainTextResponse("Not found", status_code=404)
+    db = SessionLocal()
+    try:
+        return PlainTextResponse(
+            metrics.render(db),
+            media_type="text/plain; version=0.0.4; charset=utf-8")
+    finally:
+        db.close()
 
 
 @app.get(f"{API}/health")

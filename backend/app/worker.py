@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.core.languages import RUNTIMES as LANGUAGES
-from app.core import observability
+from app.core import metrics, observability
 from app.core.security import derive_flag
 from app.db import SessionLocal
 from app.models import (
@@ -453,6 +453,9 @@ def sweep() -> None:
         removed = sandbox.reap_idle(active_names)
         if removed:
             log.info("reaped %s sandbox container(s)", removed)
+        # Only this process can see Docker, so it leaves the live lab count
+        # where the API can read it for /metrics.
+        metrics.publish_sandbox_active(sandbox.active_sandbox_count())
     except Exception:
         log.exception("sweep failed")
     finally:
