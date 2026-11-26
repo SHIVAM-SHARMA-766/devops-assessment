@@ -87,10 +87,36 @@ services:
     depends_on: [api]
     networks: [app-net]
 
+  # TLS edge for going online. Off by default so local `docker compose up` is
+  # exactly as it was (reach the app on :3000). Bring it up with
+  #   docker compose --profile edge up
+  # Locally that serves plain HTTP on :80. In production set SITE_ADDRESS to the
+  # domain and Caddy fetches and auto-renews a free Let's Encrypt certificate —
+  # no cert to buy or rotate. This is also what unlocks the camera, microphone
+  # and screen capture for invigilation, which the browser only grants over
+  # HTTPS. Remember to set COOKIE_SECURE=true once TLS is terminating here.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["edge"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [web]
+    networks: [app-net]
+
 volumes:
   db-data:
   cache-data:
   uploads:
+  caddy-data:
+  caddy-config:
 
 networks:
   app-net:
