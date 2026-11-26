@@ -299,6 +299,25 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
     session = db.get(SandboxSession, job.payload["session_id"])
     if session is None:
         raise RuntimeError("sandbox session vanished")
+
+    # Backpressure. A full host should hold the next candidate in a queue, not
+    # start another container until it OOMs. Only a fresh start counts against
+    # the cap — a reset reuses a machine that is already running and already
+    # counted. The session shows "queued"; the job goes to the back of the lane
+    # and tries again once the reaper frees a slot.
+    cap = settings.sandbox_max_concurrent
+    if (cap and job.kind is JobKind.SANDBOX_START
+            and sandbox.active_sandbox_count() >= cap):
+        if session.state != "queued":
+            session.state, session.error = "queued", None
+            db.commit()
+            log.info("sandbox start queued: at capacity %s", cap,
+                     extra={"session": session.id, "cap": cap})
+        # A breath so a lane full of waiting starts does not spin a core.
+        time.sleep(1)
+        queue.enqueue(job.id, lane="sandbox")
+        return
+
     question = db.get(Question, job.question_id)
     env = question.environment
 

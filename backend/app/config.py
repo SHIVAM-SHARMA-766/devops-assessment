@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     sandbox_mem_mb: int = 256
     sandbox_cpus: float = 0.5
     sandbox_pids: int = 128
+    # The most lab containers allowed to run at once. A full host queues the
+    # next candidate's machine instead of piling another container on until it
+    # OOMs — the candidate waits rather than the host falling over. 0 disables
+    # the cap. This is the capacity knob: raise it when the host is bigger, or
+    # when lab starts are spread across more than one worker node.
+    sandbox_max_concurrent: int = 50
 
     run_timeout_seconds: int = 10
     run_max_output_bytes: int = 64_000

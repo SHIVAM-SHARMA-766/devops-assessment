@@ -474,6 +474,21 @@ def ensure_image(image: str) -> bool:
         return False
 
 
+def active_sandbox_count() -> int:
+    """How many lab containers are alive right now.
+
+    Counts running sandbox terminals only — the long-lived, resource-hungry
+    ones the concurrency cap exists for — and not the short-lived exec runs
+    (labelled ``assessment=run``), which come and go in seconds.
+    """
+    try:
+        return len(get_client().containers.list(filters={"label": "assessment=sandbox"}))
+    except APIError:
+        # If Docker cannot be reached the cap cannot be enforced; better to let
+        # the start attempt proceed and fail loudly than to wedge every lab.
+        return 0
+
+
 def reap_idle(active_names: set[str]) -> int:
     """Remove sandbox containers whose attempt is finished."""
     client = get_client()

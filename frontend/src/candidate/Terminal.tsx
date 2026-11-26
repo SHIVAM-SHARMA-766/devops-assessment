@@ -11,7 +11,7 @@ const CLIENT_INPUT = "0";
 const CLIENT_RESIZE = "1";
 const SERVER_OUTPUT = "0";
 
-type State = "idle" | "starting" | "ready" | "failed";
+type State = "idle" | "starting" | "queued" | "ready" | "failed";
 
 export function LabTerminal({ attemptId, questionId }: { attemptId: number; questionId: number }) {
   const host = useRef<HTMLDivElement | null>(null);
@@ -32,7 +32,7 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
       // A machine that is ready in a third of a second should not be announced
       // two seconds later. Ask often at first and back off, so the common case
       // feels immediate and a slow one does not hammer the API for two minutes.
-      const deadline = Date.now() + 120000;
+      let deadline = Date.now() + 120000;
       let wait = 250;
       while (Date.now() < deadline) {
         const s = await api.get<{ session_id?: number; state: string; error?: string }>(path);
@@ -42,6 +42,11 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
           setError(s.error || "The environment could not be started.");
           return;
         }
+        // Queued means the host is at capacity, not that anything is wrong:
+        // the machine starts the moment one frees up. Waiting in line must not
+        // count against the start deadline, so push it forward while queued.
+        if (s.state === "queued") { setState("queued"); deadline = Date.now() + 120000; }
+        else setState("starting");
         await new Promise((r) => setTimeout(r, wait));
         wait = Math.min(2000, Math.round(wait * 1.5));
       }
@@ -156,6 +161,19 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
         <Spinner className="h-6 w-6" />
         <p className="text-sm">Building your environment…</p>
         <p className="text-xs text-slate-400">This usually takes a few seconds.</p>
+      </div>
+    );
+  }
+
+  if (state === "queued") {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-amber-200 bg-amber-50 py-14 text-amber-700">
+        <Spinner className="h-6 w-6" />
+        <p className="text-sm font-medium">Waiting for a free machine…</p>
+        <p className="max-w-sm px-6 text-center text-xs text-amber-600">
+          A lot of machines are starting at once. You are in line and yours
+          will open on its own — no need to refresh or leave this question.
+        </p>
       </div>
     );
   }
