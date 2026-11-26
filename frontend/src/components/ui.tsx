@@ -232,6 +232,54 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
+/* --------------------------------------------------------- error boundary -- */
+/**
+ * A thrown render error without this is a blank white page — and mid-exam a
+ * blank page is indistinguishable from the exam being over. This catches it and
+ * offers the one recovery that always works: reload, which re-fetches the
+ * attempt and the answers autosave already persisted. `fullscreen` is for the
+ * candidate runner and the paper preview, which own the whole window; the admin
+ * console uses the inline card so the sidebar and the way out survive.
+ */
+export class ErrorBoundary extends React.Component<
+  { children: React.ReactNode; fullscreen?: boolean },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown, info: unknown) {
+    // Kept to the console on purpose: there is no error-reporting backend yet,
+    // and swallowing it silently would make this boundary itself a mystery.
+    console.error("Render error caught by ErrorBoundary", error, info);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+
+    const card = (
+      <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-xl border
+                      border-danger/30 bg-danger-soft px-6 py-12 text-center">
+        <Icon name="warning" className="h-6 w-6 text-danger" />
+        <p className="text-sm font-semibold text-danger">This page hit an unexpected error</p>
+        <p className="text-[13px] text-ink-muted">
+          Nothing you have saved is lost. Reloading rebuilds the page from the server.
+        </p>
+        <Button variant="secondary" size="sm" icon="refresh"
+                onClick={() => window.location.reload()}>Reload</Button>
+      </div>
+    );
+
+    if (this.props.fullscreen) {
+      return <div className="grid min-h-screen place-items-center bg-app px-4">{card}</div>;
+    }
+    return <div className="py-10">{card}</div>;
+  }
+}
+
 /* ----------------------------------------------------------------- modal -- */
 export function Modal({ open, onClose, title, subtitle, children, footer, wide }: {
   open: boolean; onClose: () => void; title: string; subtitle?: string;
