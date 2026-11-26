@@ -1,0 +1,19 @@
+# TLS edge for going online.
+#
+# Everything that matters — serving the SPA, proxying /api, the security
+# headers, the CSP, gzip, the WebSocket upgrade for the lab terminal and the
+# proctor signalling — is already done by the nginx inside the `web` image. So
+# this layer does exactly one thing: terminate TLS and hand the request
+# straight through. WebSockets pass through natively; no extra configuration.
+#
+#   Local / dev : SITE_ADDRESS defaults to ":80" -> plain HTTP, no certificates,
+#                 nothing to set up. Reach it at http://localhost.
+#   Production  : set SITE_ADDRESS to the real hostname (e.g. exam.example.com).
+#                 Caddy then fetches and auto-renews a free Let's Encrypt
+#                 certificate for it, and redirects http -> https on its own.
+#                 Owning the domain and pointing its A/AAAA record at this host
+#                 is all that is needed; there is no certificate to buy or
+#                 rotate by hand.
+{$SITE_ADDRESS::80} {
+	reverse_proxy web:80
+}
