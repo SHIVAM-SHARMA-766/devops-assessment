@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 frontend/dist/
+frontend/tsconfig.tsbuildinfo
 .venv/
 
 # Exported exam records: real candidate details, never in git.
