@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { Badge, Button, Card, Field, IconButton } from "../components/ui";
+import { Badge, Button, Card, Field, IconButton, useConfirm } from "../components/ui";
 import { PageHeader } from "../components/Layout";
 import { QuestionPreview } from "./QuestionPreview";
 import { toQuestionBody } from "./questionBody";
@@ -8,6 +8,7 @@ import { Markdown } from "../components/Markdown";
 import { TagInput } from "../components/TagInput";
 import { CodeQuestion, allowed, codeProblems } from "./CodeQuestion";
 import { useToast } from "../lib/toast";
+import { useUnsavedGuard } from "../lib/unsaved";
 
 export const TYPES = [
   { value: "mcq", label: "Multiple choice", short: "MCQ", blurb: "One correct option.",
@@ -415,7 +416,12 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   // and re-saved without leaving the page.
   const [savedId, setSavedId] = useState<number | undefined>(question?.id);
   const [error, setError] = useState("");
+  // True once the author has touched anything the save would persist, back to
+  // false the moment a save succeeds — it drives both the close confirm and the
+  // browser's own "leave?" prompt.
+  const [dirty, setDirty] = useState(false);
   const toast = useToast();
+  const confirm = useConfirm();
 
   // The server owns the numbering, so the placeholder shows the prefix and
   // leaves the count as hashes rather than guessing a number that may be taken.
@@ -445,7 +451,18 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
     return `${kind}-${prefixes.prefixes[first] || letters.slice(0, 4)}-####`;
   }, [form.tags, form.type, prefixes]);
 
-  const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
+  const set = (patch: any) => { setDirty(true); setForm((f: any) => ({ ...f, ...patch })); };
+  useUnsavedGuard(dirty);
+  // Up to the parent (which navigates away), but not over unsaved work without
+  // a word — Cancel, the header back-arrow and the footer button all route here.
+  const leave = async () => {
+    if (dirty && !(await confirm({
+      title: "Discard this question?",
+      body: "You have changes that haven't been saved yet. Leaving this page loses them.",
+      confirmLabel: "Discard", danger: true,
+    }))) return;
+    onClose();
+  };
   const titleRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
   const issues = useMemo(() => (form.type ? problems(form, languages) : []), [form, languages]);
@@ -544,6 +561,8 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
       const saved = isNew
         ? await api.post<any>("/admin/questions", body)
         : await api.put<any>(`/admin/questions/${question.id}`, body);
+      // Saved is saved: the guard stands down until the next edit.
+      setDirty(false);
       // Keep editing rather than leaving: a draft is saved to come back to, and
       // the reference solution can only be run against a question that exists.
       if (asDraft) {
@@ -585,7 +604,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
       <>
         <PageHeader title="What kind of question?"
                     subtitle="The type decides how the question is graded, so it is chosen first and only the fields that type needs are shown afterwards."
-                    actions={<Button variant="secondary" onClick={onClose}>Cancel</Button>} />
+                    actions={<Button variant="secondary" onClick={leave}>Cancel</Button>} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {TYPES.map((t) => {
             const soon = (t as any).soon;
@@ -650,7 +669,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
         actions={<>
           {isNew && !savedId &&
             <Button variant="ghost" onClick={() => set({ type: "" })}>← Change type</Button>}
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={leave}>Cancel</Button>
           <Button variant="secondary" onClick={() => save(true)} loading={busy}>
             Save draft
           </Button>
@@ -1144,7 +1163,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
           {issues.length > 0 && (
             <p className="mr-auto text-xs text-warn">{issues[0]}</p>
           )}
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={leave}>Cancel</Button>
           <Button variant="secondary" onClick={() => save(true)} loading={busy}>Save draft</Button>
           {isNew && (
             <Button variant="secondary" onClick={() => save(false, true)} loading={busy}

@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { PageHeader, useCrumb } from "../components/Layout";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Loading, Row, Table, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
+import { useUnsavedGuard } from "../lib/unsaved";
 import { useLive } from "../lib/live";
 import { when } from "../lib/format";
 import { FormFields } from "../components/FormFields";
@@ -85,6 +86,7 @@ export function FormBuilder() {
   const [usage, setUsage] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     if (isNew) return;
@@ -93,11 +95,12 @@ export function FormBuilder() {
   }, [formId]);
 
   useCrumb({ [formId ?? ""]: form?.name });
+  useUnsavedGuard(dirty);
 
   if (error && !form) return <ErrorState message={error} />;
   if (!form) return <Loading label="Loading the form" />;
 
-  const set = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
+  const set = (patch: any) => { setDirty(true); setForm((f: any) => ({ ...f, ...patch })); };
   const setField = (i: number, patch: any) =>
     set({ fields: form.fields.map((f: any, x: number) => (x === i ? { ...f, ...patch } : f)) });
   const move = (i: number, by: number) => {
@@ -116,10 +119,20 @@ export function FormBuilder() {
         ? await api.post<any>("/admin/forms", body)
         : await api.put<any>(`/admin/forms/${formId}`, body);
       toast.success(isNew ? "Form created" : "Form saved");
+      setDirty(false);
       nav(`/admin/forms/${saved.id}`);
       setForm(saved);
     } catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
+  };
+
+  const leave = async () => {
+    if (dirty && !(await confirm({
+      title: "Discard this form?",
+      body: "You have changes that haven't been saved yet. Leaving this page loses them.",
+      confirmLabel: "Discard", danger: true,
+    }))) return;
+    nav("/admin/forms");
   };
 
   const remove = async () => {
@@ -144,7 +157,7 @@ export function FormBuilder() {
                   actions={<>
                     {!isNew && <IconButton icon="trash" label="Delete form" onClick={remove}
                                            className="hover:bg-danger-soft hover:text-danger" />}
-                    <Button variant="secondary" onClick={() => nav("/admin/forms")}>Cancel</Button>
+                    <Button variant="secondary" onClick={leave}>Cancel</Button>
                     <Button onClick={save} loading={busy}>{isNew ? "Create form" : "Save form"}</Button>
                   </>} />
 
