@@ -6,7 +6,7 @@ import "./index.css";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { LoginPage, RegisterPage } from "./auth/AuthPages";
 import { Layout } from "./components/Layout";
-import { ConfirmProvider, Loading, ThemeProvider } from "./components/ui";
+import { ConfirmProvider, ErrorBoundary, Loading, ThemeProvider } from "./components/ui";
 import { ToastProvider } from "./lib/toast";
 import { LiveProvider } from "./lib/live";
 
@@ -54,13 +54,14 @@ function App() {
       <Route path="/register" element={<RegisterPage />} />
 
       {/* The exam runner is full-screen: no app chrome to distract or click away. */}
-      <Route path="/attempts/:attemptId" element={<Guard role="candidate"><ExamRunner /></Guard>} />
+      <Route path="/attempts/:attemptId"
+             element={<Guard role="candidate"><ErrorBoundary fullscreen><ExamRunner /></ErrorBoundary></Guard>} />
 
       {/* The paper preview takes the window for the same reason, and sits
           outside the console for a second one: a console merely covered is
           still read by a screen reader and still walked by the tab key. */}
       <Route path="/admin/exams/:examId/preview"
-             element={<Guard role="admin"><ExamPreview /></Guard>} />
+             element={<Guard role="admin"><ErrorBoundary fullscreen><ExamPreview /></ErrorBoundary></Guard>} />
 
       <Route element={<Guard><Layout /></Guard>}>
         <Route path="/exams" element={<Guard role="candidate"><CandidateHome /></Guard>} />
@@ -106,7 +107,7 @@ createRoot(document.getElementById("root")!).render(
         <ToastProvider>
           <ConfirmProvider>
             <LiveProvider>
-              <AuthProvider><App /></AuthProvider>
+              <AuthProvider><ErrorBoundary fullscreen><App /></ErrorBoundary></AuthProvider>
             </LiveProvider>
           </ConfirmProvider>
         </ToastProvider>

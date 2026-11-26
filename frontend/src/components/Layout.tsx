@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
-import { Button, Icon, IconButton } from "./ui";
+import { Button, ErrorBoundary, Icon, IconButton } from "./ui";
 import { CommandPalette } from "./CommandPalette";
 import { ago, useLiveState } from "../lib/live";
 
@@ -79,7 +79,9 @@ export function Layout() {
             </div>
           </div>
         </header>
-        <main className="mx-auto max-w-5xl px-4 py-8"><Outlet /></main>
+        <main className="mx-auto max-w-5xl px-4 py-8">
+          <ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary>
+        </main>
       </div>
     );
   }
@@ -173,7 +175,9 @@ export function Layout() {
             thing. A dense table scrolls inside its own card; it does not get
             to move the page. */}
         <main className="mx-auto min-w-0 max-w-[1440px] overflow-x-clip px-4 py-6
-                         lg:px-8 2xl:max-w-[1800px]"><Outlet /></main>
+                         lg:px-8 2xl:max-w-[1800px]">
+          <ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary>
+        </main>
         </div>
       </div>
     </CrumbCtx.Provider>
