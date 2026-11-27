@@ -25,11 +25,14 @@ from app.models import (
     CandidateAnswer,
     Exam,
     ExamAttempt,
+    ExamQuestion,
+    ExamStatus,
     ExecutionJob,
     ExecutionResult,
     JobKind,
     JobStatus,
     Question,
+    QuestionEnvironment,
     SandboxSession,
     UploadedFile,
 )
@@ -300,24 +303,6 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
     if session is None:
         raise RuntimeError("sandbox session vanished")
 
-    # Backpressure. A full host should hold the next candidate in a queue, not
-    # start another container until it OOMs. Only a fresh start counts against
-    # the cap — a reset reuses a machine that is already running and already
-    # counted. The session shows "queued"; the job goes to the back of the lane
-    # and tries again once the reaper frees a slot.
-    cap = settings.sandbox_max_concurrent
-    if (cap and job.kind is JobKind.SANDBOX_START
-            and sandbox.active_sandbox_count() >= cap):
-        if session.state != "queued":
-            session.state, session.error = "queued", None
-            db.commit()
-            log.info("sandbox start queued: at capacity %s", cap,
-                     extra={"session": session.id, "cap": cap})
-        # A breath so a lane full of waiting starts does not spin a core.
-        time.sleep(1)
-        queue.enqueue(job.id, lane="sandbox")
-        return
-
     question = db.get(Question, job.question_id)
     env = question.environment
 
@@ -331,16 +316,63 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
         return
 
     flag = derive_flag(job.attempt_id, job.question_id)
+
+    # A warm container of this image, if the pool holds one, is handed over
+    # rather than booted. Claiming is net-zero on the container count — a warm
+    # machine was already counted against the cap when it was warmed — so it
+    # needs no backpressure and skips the cold-start wait entirely. Only a fresh
+    # start claims from the pool; a reset reuses the candidate's own machine.
+    # (One sandbox-lane consumer serialises these claims today; a second worker
+    # node would need a lock on the warm name before the exec below.)
+    claimed = False
+    if settings.sandbox_warm_pool and job.kind is JobKind.SANDBOX_START:
+        profile = sandbox.warm_profile(
+            image=env.image, memory_mb=env.memory_mb, cpus=env.cpu_limit,
+            network_enabled=env.network_enabled)
+        for warm in sandbox.list_warm(profile):
+            if sandbox.claim_warm(warm.name, live_name=session.container_name,
+                                  flag=flag, setup=env.setup_script):
+                session.container_id = warm.id
+                claimed = True
+                log.info("sandbox start served from warm pool",
+                         extra={"session": session.id, "image": env.image})
+                break
+
+    if not claimed:
+        # Cold start. This one adds a container, so the cap applies: a full host
+        # holds the next candidate in a queue, showing "queued", rather than
+        # starting another and risking an OOM. The job goes to the back of the
+        # lane and tries again once the reaper or a finished attempt frees room.
+        cap = settings.sandbox_max_concurrent
+        if (cap and job.kind is JobKind.SANDBOX_START
+                and sandbox.active_sandbox_count() >= cap):
+            if session.state != "queued":
+                session.state, session.error = "queued", None
+                db.commit()
+                log.info("sandbox start queued: at capacity %s", cap,
+                         extra={"session": session.id, "cap": cap})
+            # A breath so a lane full of waiting starts does not spin a core.
+            time.sleep(1)
+            queue.enqueue(job.id, lane="sandbox")
+            return
+        try:
+            session.container_id = sandbox.start_terminal(
+                name=session.container_name, image=env.image, flag=flag,
+                memory_mb=env.memory_mb, cpus=env.cpu_limit,
+                network_enabled=env.network_enabled,
+                setup=env.setup_script,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface any docker failure
+            session.state, session.error = "failed", str(exc)[:500]
+            db.commit()
+            return
+
+    session.internal_host = session.container_name
     try:
-        container_id = sandbox.start_terminal(
-            name=session.container_name, image=env.image, flag=flag,
-            memory_mb=env.memory_mb, cpus=env.cpu_limit,
-            network_enabled=env.network_enabled,
-            setup=env.setup_script,
-        )
-        session.container_id = container_id
-        session.internal_host = session.container_name
-        # Ready means "a candidate can use it", not "docker accepted the run".
+        # Ready means "a candidate can use it", not "docker accepted the run":
+        # the entrypoint still plants the flag and runs setup before ttyd. For a
+        # warm claim that work starts the moment the claim lands, so the wait is
+        # only what remains of it.
         if not sandbox.wait_ready(session.container_name, env.boot_timeout_seconds):
             session.state, session.error = "failed", "the machine did not finish starting"
             db.commit()
@@ -428,6 +460,64 @@ def sweep_uploads(db) -> None:
         log.info("removed %s orphaned upload file(s)", orphans)
 
 
+def manage_warm_pool(db) -> None:
+    """Keep a few lab containers booted ahead of demand, and only the right ones.
+
+    "Right" means the image and limits a live exam actually uses: warming a pool
+    for an image no exam is running would just burn memory. When the pool is off
+    (sandbox_warm_pool = 0) or no live exam uses labs, the desired set is empty
+    and every warm container is pruned — so turning it off cleans up after
+    itself.
+
+    Warming yields to real work on two fronts: it never pushes warm + live past
+    the capacity cap (so the pool cannot cause the OOM the cap exists to prevent),
+    and it creates only a few per sweep (so a cold start never waits behind a
+    burst of pool warming).
+    """
+    target = settings.sandbox_warm_pool
+    desired: dict[str, tuple] = {}
+    if target > 0:
+        rows = db.execute(
+            select(QuestionEnvironment.image, QuestionEnvironment.memory_mb,
+                   QuestionEnvironment.cpu_limit, QuestionEnvironment.network_enabled)
+            .join(Question, Question.environment_id == QuestionEnvironment.id)
+            .join(ExamQuestion, ExamQuestion.question_id == Question.id)
+            .join(Exam, Exam.id == ExamQuestion.exam_id)
+            .where(Exam.status == ExamStatus.LIVE)
+            .distinct()
+        ).all()
+        for image, mem, cpu, net in rows:
+            key = sandbox.warm_profile(image=image, memory_mb=mem, cpus=cpu,
+                                       network_enabled=net)
+            desired[key] = (image, mem, cpu, net)
+
+    by_profile: dict[str, list] = {}
+    for c in sandbox.list_warm():
+        by_profile.setdefault(c.labels.get("lab_profile", ""), []).append(c)
+
+    # Prune: drop warm containers for a profile no live exam wants, and any
+    # beyond the target for a profile it does.
+    for profile, containers in by_profile.items():
+        keep = target if profile in desired else 0
+        for c in containers[keep:]:
+            sandbox.destroy(c.name)
+
+    # Top up toward the target, within the cap's headroom and a per-sweep budget.
+    created, budget = 0, 5
+    cap = settings.sandbox_max_concurrent
+    for profile, (image, mem, cpu, net) in desired.items():
+        have = min(len(by_profile.get(profile, [])), target)
+        if not sandbox.ensure_image(image):
+            continue
+        while have < target and created < budget:
+            if cap and sandbox.active_sandbox_count() >= cap:
+                return  # host is full; live work has it
+            sandbox.start_warm(image=image, memory_mb=mem, cpus=cpu,
+                               network_enabled=net)
+            have += 1
+            created += 1
+
+
 def sweep() -> None:
     """Expire overdue attempts and remove sandboxes for finished attempts."""
     db = SessionLocal()
@@ -453,9 +543,20 @@ def sweep() -> None:
         removed = sandbox.reap_idle(active_names)
         if removed:
             log.info("reaped %s sandbox container(s)", removed)
-        # Only this process can see Docker, so it leaves the live lab count
-        # where the API can read it for /metrics.
+
+        # Keep the warm pool topped up and trimmed to what live exams need.
+        try:
+            manage_warm_pool(db)
+        except Exception:  # noqa: BLE001 - the pool is an optimisation, never load-bearing
+            log.exception("warm pool management failed")
+            db.rollback()
+
+        # Only this process can see Docker, so it leaves the counts the API
+        # cannot — live labs, and spares waiting in the pool — where /metrics
+        # can read them. "Active" counts warm + live; the warm count is reported
+        # on its own so the dashboard can show the pool apart from real load.
         metrics.publish_sandbox_active(sandbox.active_sandbox_count())
+        metrics.publish_sandbox_warm(len(sandbox.list_warm()))
     except Exception:
         log.exception("sweep failed")
     finally:

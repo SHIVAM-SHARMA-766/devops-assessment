@@ -66,10 +66,15 @@ def main():
     # "Ready" has to mean usable. docker run returns before the entrypoint has
     # planted the flag and run the question's setup, and reporting ready at
     # that moment handed candidates a machine whose task did not exist yet.
-    name = subprocess.run(
+    #
+    # Warm-pool spares wear the same assessment=sandbox label, so skip those:
+    # an unclaimed one has run no setup and serves no shell by design, and it is
+    # not the machine this candidate was handed.
+    names = subprocess.run(
         ["docker", "ps", "--filter", "label=assessment=sandbox",
          "--format", "{{.Names}}"], capture_output=True, text=True
-    ).stdout.split()[0]
+    ).stdout.split()
+    name = next(n for n in names if not n.startswith("assessment-warm-"))
     check("ready means the setup has already run",
           sh(name, "test -f /srv/app/releases/2026-09/config/.env.bak && echo yes"), "yes")
     check("and the shell is already serving",

@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     # the cap. This is the capacity knob: raise it when the host is bigger, or
     # when lab starts are spread across more than one worker node.
     sandbox_max_concurrent: int = 50
+    # Warm pool. How many spare lab containers to keep booted and waiting PER
+    # image a live exam is using, so a candidate opening a lab is handed a
+    # machine that is already up instead of waiting for one to start. 0 is off
+    # (the default — no behaviour change). Warm containers count against
+    # sandbox_max_concurrent like any other, so the pool never pushes total
+    # containers past the cap; size it with the cap and the host's memory in
+    # mind (each warm container holds sandbox_mem_mb).
+    sandbox_warm_pool: int = 0
 
     run_timeout_seconds: int = 10
     run_max_output_bytes: int = 64_000

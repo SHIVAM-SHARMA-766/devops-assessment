@@ -55,6 +55,28 @@ def _read_sandbox_active() -> int | None:
         return None
 
 
+# Spare lab containers booted ahead of demand, waiting to be claimed. Same
+# publish-from-the-worker, read-from-the-API shape as the active count, and the
+# same TTL so a dead worker's last number does not linger.
+SANDBOX_WARM_KEY = "assessment:metrics:sandbox_warm"
+SANDBOX_WARM_TTL = 30
+
+
+def publish_sandbox_warm(count: int) -> None:
+    try:
+        queue.client().set(SANDBOX_WARM_KEY, int(count), ex=SANDBOX_WARM_TTL)
+    except Exception:
+        pass
+
+
+def _read_sandbox_warm() -> int | None:
+    try:
+        raw = queue.client().get(SANDBOX_WARM_KEY)
+        return int(raw) if raw is not None else None
+    except Exception:
+        return None
+
+
 def incr_client_errors(n: int = 1) -> None:
     """Called by the client-error endpoint when a browser reports one."""
     try:
@@ -107,8 +129,14 @@ def render(db: Session) -> str:
     active = _read_sandbox_active()
     if active is not None:
         metric("assessment_sandbox_active", "gauge",
-               "Lab containers running now, as last reported by the worker.",
+               "Lab containers alive now (live + warm), as last reported by the worker.",
                [(None, active)])
+
+    warm = _read_sandbox_warm()
+    if warm is not None:
+        metric("assessment_sandbox_warm", "gauge",
+               "Spare lab containers booted and waiting in the pool.",
+               [(None, warm)])
 
     # Unfinished jobs only. Finished rows accumulate and would make a gauge
     # climb forever; what matters live is the backlog that has not cleared.
