@@ -782,6 +782,10 @@ class SandboxSession(Base, TimestampMixin):
     container_id: Mapped[str | None] = mapped_column(String(80))
     container_name: Mapped[str] = mapped_column(String(120), nullable=False)
     internal_host: Mapped[str | None] = mapped_column(String(120))
+    # Which worker node holds this lab's container. The terminal is reachable
+    # only from that node, so the proxy routes by it. "local" is the single-node
+    # world; see docs/adr-0001.
+    node_id: Mapped[str] = mapped_column(String(64), default="local", nullable=False)
     state: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     error: Mapped[str | None] = mapped_column(Text)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

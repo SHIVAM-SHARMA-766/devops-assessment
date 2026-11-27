@@ -228,6 +228,24 @@ def health():
         db.close()
 
 
+def terminal_upstream(node_id: str, internal_host: str) -> str | None:
+    """Where this node connects to reach a lab's ttyd.
+
+    For a container on this node, straight to it over the sandbox bridge, as it
+    always has been. For one another node created, to that node's terminal
+    forwarder — contract {edge}/ws/{internal_host} — so "which host holds this
+    lab" is followed, not assumed. None when no edge is configured for that node,
+    which the caller turns into a clear close rather than a silent hang. With one
+    node (node_id "local") only the first branch is ever taken. See docs/adr-0001.
+    """
+    if node_id == settings.node_id:
+        return f"ws://{internal_host}:{TERMINAL_PORT}/ws"
+    edge = settings.node_terminal_edges.get(node_id)
+    if not edge:
+        return None
+    return f"{edge.rstrip('/')}/ws/{internal_host}"
+
+
 @app.websocket(f"{API}/terminal/{{session_id}}")
 async def terminal(ws: WebSocket, session_id: int):
     """Authenticated proxy between the candidate's browser and ttyd.
@@ -254,7 +272,15 @@ async def terminal(ws: WebSocket, session_id: int):
         if attempt.status.value != "in_progress" or attempt_svc.is_expired(attempt):
             await ws.close(code=status.WS_1008_POLICY_VIOLATION)
             return
-        upstream_url = f"ws://{session.internal_host}:{TERMINAL_PORT}/ws"
+        upstream_url = terminal_upstream(session.node_id, session.internal_host)
+        if upstream_url is None:
+            # The lab is on a node this one has no route to. Better a clear error
+            # than a browser spinning on a connection that can never land.
+            log.error("terminal: no edge configured for node %s",
+                      session.node_id, extra={"session": session_id,
+                                              "node": session.node_id})
+            await ws.close(code=status.WS_1011_INTERNAL_ERROR)
+            return
     finally:
         db.close()
 
