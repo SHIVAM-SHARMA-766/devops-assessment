@@ -21,6 +21,7 @@ import base64
 import secrets
 import shlex
 import time
+import uuid
 from dataclasses import dataclass, field
 
 import docker
@@ -29,6 +30,28 @@ from docker.errors import APIError, ImageNotFound, NotFound
 from app.config import settings
 
 TERMINAL_PORT = 7681
+
+# A warm (pre-booted, not-yet-claimed) lab container carries the same
+# ``assessment=sandbox`` label as a live one — so the same bookkeeping sees it —
+# and is told apart only by this name prefix. Claiming one renames it, dropping
+# the prefix, at which point it is a live lab in every respect. Name, not label,
+# because a running container's labels cannot be changed but its name can.
+WARM_PREFIX = "assessment-warm-"
+
+
+def _is_warm(name: str) -> bool:
+    return name.startswith(WARM_PREFIX)
+
+
+def warm_profile(*, image: str, memory_mb: int, cpus: float,
+                 network_enabled: bool) -> str:
+    """The exact shape a warm container must have to stand in for a lab.
+
+    Keyed on everything a claim cannot change after the fact — the image and the
+    resource limits baked in at create time — so a candidate is never handed a
+    warm machine with the wrong image or less memory than the question asked for.
+    """
+    return f"{image}|{memory_mb}|{cpus}|{int(network_enabled)}"
 
 
 @dataclass
@@ -375,27 +398,14 @@ def _lab_env(flag: str, setup: str | None) -> dict[str, str]:
     return env
 
 
-def start_terminal(
-    *,
-    name: str,
-    image: str,
-    flag: str,
-    memory_mb: int,
-    cpus: float,
-    network_enabled: bool = False,
-    setup: str | None = None,
-) -> str:
-    """Start a long-lived shell container serving ttyd on the sandbox network."""
-    client = get_client()
-    destroy(name)
+def _terminal_run_kwargs(*, memory_mb: int, cpus: float, network_enabled: bool) -> dict:
+    """The hardening every lab terminal shares, warm or live.
 
-    network = settings.sandbox_network if not network_enabled else None
-
-    container = client.containers.run(
-        image=image,
-        name=name,
+    Kept in one place so a warm container is confined exactly like the live one
+    it becomes — a warm pool that quietly relaxed a limit would be a hole.
+    """
+    return dict(
         detach=True,
-        environment=_lab_env(flag, setup),
         mem_limit=f"{memory_mb}m",
         memswap_limit=f"{memory_mb}m",
         nano_cpus=int(cpus * 1_000_000_000),
@@ -413,11 +423,125 @@ def start_terminal(
             "/srv": "rw,nosuid,size=64m",
             "/var/tmp": "rw,nosuid,size=16m",
         },
-        network=network,
-        labels={"assessment": "sandbox"},
+        network=settings.sandbox_network if not network_enabled else None,
         restart_policy={"Name": "unless-stopped"},
     )
+
+
+def start_terminal(
+    *,
+    name: str,
+    image: str,
+    flag: str,
+    memory_mb: int,
+    cpus: float,
+    network_enabled: bool = False,
+    setup: str | None = None,
+) -> str:
+    """Start a long-lived shell container serving ttyd on the sandbox network."""
+    client = get_client()
+    destroy(name)
+
+    container = client.containers.run(
+        image=image,
+        name=name,
+        environment=_lab_env(flag, setup),
+        labels={"assessment": "sandbox"},
+        **_terminal_run_kwargs(memory_mb=memory_mb, cpus=cpus,
+                               network_enabled=network_enabled),
+    )
     return container.id
+
+
+def start_warm(
+    *,
+    image: str,
+    memory_mb: int,
+    cpus: float,
+    network_enabled: bool = False,
+) -> str:
+    """Boot a spare lab container that holds no flag and runs no shell yet.
+
+    It waits, as root, for a claim written into its tmpfs; until then there is
+    nothing in it a candidate could reach. Returns the warm container's name.
+    """
+    client = get_client()
+    name = f"{WARM_PREFIX}{uuid.uuid4().hex[:12]}"
+    profile = warm_profile(image=image, memory_mb=memory_mb, cpus=cpus,
+                           network_enabled=network_enabled)
+    client.containers.run(
+        image=image,
+        name=name,
+        environment={"LAB_WARM": "1"},
+        # The profile is recorded so the pool hands a waiting candidate a warm
+        # container with the same image and limits the question asked for.
+        labels={"assessment": "sandbox", "lab_warm": "1",
+                "lab_image": image, "lab_profile": profile},
+        **_terminal_run_kwargs(memory_mb=memory_mb, cpus=cpus,
+                               network_enabled=network_enabled),
+    )
+    return name
+
+
+def claim_warm(warm_name: str, *, live_name: str, flag: str,
+               setup: str | None = None) -> bool:
+    """Hand a warm container to a specific candidate.
+
+    The flag and the question's setup are written into the container's root-only
+    tmpfs over `docker exec`, the flag first and a `ready` marker last so the
+    entrypoint never reads a half-written claim. Only on success is the container
+    renamed to its live name — so a claim that fails leaves it warm rather than
+    stranding a half-provisioned machine under a candidate's session.
+    """
+    client = get_client()
+    try:
+        container = client.containers.get(warm_name)
+    except (NotFound, APIError):
+        return False
+
+    setup_b64 = ""
+    if (setup or "").strip():
+        setup_b64 = base64.b64encode(setup.encode()).decode()
+
+    script = (
+        "set -e; mkdir -p /run/claim; "
+        'printf %s "$CLAIM_FLAG" > /run/claim/flag; '
+        'if [ -n "$CLAIM_SETUP_B64" ]; then printf %s "$CLAIM_SETUP_B64" > /run/claim/setup_b64; fi; '
+        ": > /run/claim/ready"
+    )
+    try:
+        # Values go through the environment, never interpolated into the script,
+        # so nothing in a flag or a setup payload can break out of it.
+        result = container.exec_run(
+            ["bash", "-c", script], user="root",
+            environment={"CLAIM_FLAG": flag, "CLAIM_SETUP_B64": setup_b64})
+        if result.exit_code != 0:
+            return False
+        container.rename(live_name)
+    except (NotFound, APIError):
+        return False
+    return True
+
+
+def list_warm(profile: str | None = None) -> list:
+    """Warm containers still waiting to be claimed, optionally of one profile.
+
+    Membership is by name prefix, not by the ``lab_warm`` label: a claimed
+    container keeps that label (labels are immutable) but loses the prefix when
+    it is renamed, so the prefix is what says "still in the pool".
+    """
+    client = get_client()
+    out = []
+    try:
+        for c in client.containers.list(filters={"label": "lab_warm=1"}):
+            if not _is_warm(c.name):
+                continue
+            if profile is not None and c.labels.get("lab_profile") != profile:
+                continue
+            out.append(c)
+    except APIError:
+        pass
+    return out
 
 
 def destroy(name: str) -> None:
@@ -480,6 +604,10 @@ def active_sandbox_count() -> int:
     Counts running sandbox terminals only — the long-lived, resource-hungry
     ones the concurrency cap exists for — and not the short-lived exec runs
     (labelled ``assessment=run``), which come and go in seconds.
+
+    Warm, unclaimed containers are included: they hold the same memory a live
+    lab does, so the cap — which exists to protect the host — has to see them.
+    The pool manager leans on that, keeping warm + live within the cap.
     """
     try:
         return len(get_client().containers.list(filters={"label": "assessment=sandbox"}))
@@ -490,11 +618,19 @@ def active_sandbox_count() -> int:
 
 
 def reap_idle(active_names: set[str]) -> int:
-    """Remove sandbox containers whose attempt is finished."""
+    """Remove live sandbox containers whose attempt is finished.
+
+    Warm containers are left alone: they belong to no attempt, so they are never
+    in ``active_names``, and the warm pool — not this reaper — owns their
+    lifecycle. They are told apart by name prefix, which a claim removes, so a
+    claimed container reaps here exactly like any other live lab.
+    """
     client = get_client()
     removed = 0
     try:
         for container in client.containers.list(all=True, filters={"label": "assessment=sandbox"}):
+            if _is_warm(container.name):
+                continue
             if container.name not in active_names:
                 try:
                     container.remove(force=True)

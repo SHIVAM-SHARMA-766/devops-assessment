@@ -48,7 +48,7 @@
       },
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
       "targets": [
-        { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_active" }
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_active - (assessment_sandbox_warm or on() vector(0))" }
       ]
     },
     {
@@ -96,7 +96,8 @@
       },
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
       "targets": [
-        { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_active", "legendFormat": "running" },
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_active - (assessment_sandbox_warm or on() vector(0))", "legendFormat": "running" },
+        { "refId": "D", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_warm", "legendFormat": "warm pool" },
         { "refId": "B", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_queued", "legendFormat": "waiting" },
         { "refId": "C", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_sandbox_capacity", "legendFormat": "capacity" }
       ]
