@@ -30,6 +30,13 @@ from app.services import queue
 SANDBOX_ACTIVE_KEY = "assessment:metrics:sandbox_active"
 SANDBOX_ACTIVE_TTL = 30
 
+# Front-end errors a browser reported. A running total in Valkey rather than a
+# per-process counter, so it is the same whichever API worker answers the scrape
+# and the number a browser just bumped is the number Prometheus reads. No TTL:
+# it is a cumulative counter, and a Valkey flush resetting it to zero is a
+# counter reset Prometheus already understands.
+CLIENT_ERRORS_KEY = "assessment:metrics:client_errors_total"
+
 
 def publish_sandbox_active(count: int) -> None:
     """Called by the worker (the only process that can see Docker) each sweep."""
@@ -46,6 +53,23 @@ def _read_sandbox_active() -> int | None:
         return int(raw) if raw is not None else None
     except Exception:
         return None
+
+
+def incr_client_errors(n: int = 1) -> None:
+    """Called by the client-error endpoint when a browser reports one."""
+    try:
+        queue.client().incrby(CLIENT_ERRORS_KEY, n)
+    except Exception:
+        # A dropped count must never turn one browser error into two.
+        pass
+
+
+def _read_client_errors() -> int:
+    try:
+        raw = queue.client().get(CLIENT_ERRORS_KEY)
+        return int(raw) if raw is not None else 0
+    except Exception:
+        return 0
 
 
 def render(db: Session) -> str:
@@ -111,6 +135,13 @@ def render(db: Session) -> str:
     metric("assessment_exams_live", "gauge",
            "Exams currently open.",
            [(None, live)])
+
+    # Front-end errors. A gentle slope is the background rate of odd browsers;
+    # a step is a release that broke a page for everyone on it. rate() on this
+    # is what the dashboard watches.
+    metric("assessment_client_errors_total", "counter",
+           "Front-end errors reported by browsers since the counter last reset.",
+           [(None, _read_client_errors())])
 
     metric("assessment_up", "gauge", "1 while the API is answering scrapes.",
            [(None, 1)])
