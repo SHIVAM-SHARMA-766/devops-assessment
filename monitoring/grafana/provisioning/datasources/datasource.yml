@@ -1,0 +1,12 @@
+# Wire Grafana to Prometheus automatically, with a fixed uid so the bundled
+# dashboard can reference it without anyone clicking through a setup screen.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
