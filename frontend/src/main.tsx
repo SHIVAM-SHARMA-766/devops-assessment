@@ -1,4 +1,4 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import "./index.css";
@@ -11,22 +11,38 @@ import { ToastProvider } from "./lib/toast";
 import { LiveProvider } from "./lib/live";
 import { installErrorReporting } from "./lib/report";
 
-import { AdminDashboard, AuditLog, Results } from "./admin/Results";
-import { MailSettings } from "./admin/MailSettings";
-import { ExamBuilder, ExamList } from "./admin/Exams";
-import { ExamWizard } from "./admin/ExamWizard";
-import { ExamPreview } from "./admin/ExamPreview";
-import { Monitor } from "./admin/Monitor";
-import { QuestionBank } from "./admin/QuestionBank";
-import { QuestionAnalytics } from "./admin/QuestionAnalytics";
-import { QuestionPage } from "./admin/QuestionPage";
-import { FormBuilder, FormList } from "./admin/Forms";
-import { CandidateDetail } from "./admin/CandidateDetail";
-import { AttemptReview } from "./admin/Review";
-import { ReviewQueue } from "./admin/ReviewQueue";
-import { CandidateHome, CandidateResult } from "./candidate/CandidatePages";
-import { Instructions } from "./candidate/Instructions";
-import { ExamRunner } from "./candidate/ExamRunner";
+// Everything past login is loaded on demand. The shell — login, the session
+// check, the app chrome — stays eager so the first paint is instant and the
+// code that first paint needs is small. Then an admin pulls only the admin
+// pages and a candidate only theirs, over a role boundary they never cross: a
+// candidate sitting an exam never ships the whole console down a hall's wifi,
+// and the heavy editor and terminal (already their own chunks) arrive only when
+// a lab question is opened. `named` keeps the one-liners honest — these modules
+// export by name, and lazy() wants a default.
+const named = <T,>(load: () => Promise<Record<string, unknown>>, key: string) =>
+  lazy(() => load().then((m) => ({ default: m[key] as React.ComponentType<T> })));
+
+const AdminDashboard = named(() => import("./admin/Results"), "AdminDashboard");
+const AuditLog = named(() => import("./admin/Results"), "AuditLog");
+const Results = named(() => import("./admin/Results"), "Results");
+const MailSettings = named(() => import("./admin/MailSettings"), "MailSettings");
+const ExamBuilder = named(() => import("./admin/Exams"), "ExamBuilder");
+const ExamList = named(() => import("./admin/Exams"), "ExamList");
+const ExamWizard = named(() => import("./admin/ExamWizard"), "ExamWizard");
+const ExamPreview = named(() => import("./admin/ExamPreview"), "ExamPreview");
+const Monitor = named(() => import("./admin/Monitor"), "Monitor");
+const QuestionBank = named(() => import("./admin/QuestionBank"), "QuestionBank");
+const QuestionAnalytics = named(() => import("./admin/QuestionAnalytics"), "QuestionAnalytics");
+const QuestionPage = named(() => import("./admin/QuestionPage"), "QuestionPage");
+const FormBuilder = named(() => import("./admin/Forms"), "FormBuilder");
+const FormList = named(() => import("./admin/Forms"), "FormList");
+const CandidateDetail = named(() => import("./admin/CandidateDetail"), "CandidateDetail");
+const AttemptReview = named(() => import("./admin/Review"), "AttemptReview");
+const ReviewQueue = named(() => import("./admin/ReviewQueue"), "ReviewQueue");
+const CandidateHome = named(() => import("./candidate/CandidatePages"), "CandidateHome");
+const CandidateResult = named(() => import("./candidate/CandidatePages"), "CandidateResult");
+const Instructions = named(() => import("./candidate/Instructions"), "Instructions");
+const ExamRunner = named(() => import("./candidate/ExamRunner"), "ExamRunner");
 
 function Guard({ role, children }: { role?: "admin" | "candidate"; children: React.ReactNode }) {
   const { user, ready } = useAuth();
@@ -49,6 +65,7 @@ function Home() {
 
 function App() {
   return (
+    <Suspense fallback={<Loading label="Loading" />}>
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<LoginPage />} />
@@ -98,6 +115,7 @@ function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }
 
