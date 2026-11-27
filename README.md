@@ -356,7 +356,7 @@ score is never overwritten, so you can always see what the machine decided.
 
 ## Verified
 
-1,259 checks across thirty-one suites, run against the live stack on every push:
+1,276 checks across thirty-three suites, run against the live stack on every push:
 
 | Suite | Checks | Covers |
 |---|---|---|
@@ -370,6 +370,8 @@ score is never overwritten, so you can always see what the machine decided.
 | `test_language_choice` | 25 | one question answered in any language, the whole statement reaching the candidate, and the restriction enforced server-side |
 | `test_review_queue` | 25 | only free-text answers queue; bulk decisions and audit |
 | `test_practical` | 24 | sandbox isolation, per-candidate flags, the terminal proxy, network lockdown |
+| `test_warm_pool` | 11 | a pre-warmed lab gives nothing away until it is claimed, then plants the right flag and hides it |
+| `test_node_seam` | 6 | a lab names the node that holds it, and the terminal routes to it — local direct, another node via its edge, no edge refused |
 | `test_admin_ops` | 76 | monitoring, review, manual override, audit trail, results, and a candidates CSV that counts who did not sit it |
 | `test_forms` | 46 | registration forms, hostile uploads, the documents an interviewer reads, the spreadsheet export |
 | `test_authoring_help` | 30 | similar questions found while writing, subject defaults, and pictures that only this installation serves |
@@ -408,6 +410,30 @@ The containment checks are adversarial: they run code that tries to read
 reach the database, and assert that each one fails. The lockout suite asserts the
 question is not reachable behind the overlay, not merely that an overlay exists.
 
+## Running it in production
+
+The defaults are a developer's laptop; a few profiles and knobs take it online
+without changing how it behaves until you ask.
+
+- **HTTPS at the edge** — `docker compose --profile edge up` runs Caddy with a
+  free, auto-renewing Let's Encrypt certificate for your domain. This is also
+  what lets the browser hand over the camera, microphone and screen for
+  invigilation, which it only does over HTTPS.
+- **A capacity knob with backpressure** — `SANDBOX_MAX_CONCURRENT` caps the lab
+  containers a host runs at once; a full host queues the next candidate rather
+  than falling over.
+- **Instant labs** — `SANDBOX_WARM_POOL` keeps spare lab machines booted ahead of
+  demand, so opening one is immediate instead of a wait, without ever exceeding
+  the cap or weakening the flag isolation.
+- **Monitoring** — a Prometheus `/metrics` endpoint, and
+  `docker compose --profile monitoring up` for Prometheus plus a Grafana
+  dashboard that shows who is sitting, labs running, the queue, and front-end
+  errors.
+- **Built to grow** — a lab records the node that holds it and the terminal
+  routes by it, so a second worker host is a deployment step rather than a
+  rewrite. See [docs/roadmap.md](docs/roadmap.md) and
+  [docs/adr-0001](docs/adr-0001-horizontal-sandbox-workers.md).
+
 ## Stack
 
 | Layer | Choice | Licence |
@@ -444,3 +470,5 @@ same way twice.
 
 - **[SETUP.md](SETUP.md)** — installing, running, seeding, troubleshooting
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the parts fit, the data model, the isolation model
+- [docs/roadmap.md](docs/roadmap.md) — the productization arc: what is done, what is deferred, and the known limitations
+- [docs/adr-0001](docs/adr-0001-horizontal-sandbox-workers.md) — the decision record for scaling the sandbox workers across nodes
