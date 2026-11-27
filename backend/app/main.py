@@ -9,10 +9,12 @@ import websockets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import client_ip
+from app.core import rate_limit
 from app.api import (admin_analytics, admin_bank, admin_exams, admin_forms,
                      admin_results, admin_rows, admin_settings, admin_subjects,
                      auth, candidate, execution, images, proctor, public)
@@ -175,6 +177,41 @@ def metrics_endpoint(request: Request):
             media_type="text/plain; version=0.0.4; charset=utf-8")
     finally:
         db.close()
+
+
+class ClientError(BaseModel):
+    """What a browser is allowed to tell us about an error it hit. Every field
+    is length-capped: this is a sink for a signal, not a store for blobs, and it
+    ends up in a log line that must stay one line."""
+    message: str = Field(default="", max_length=500)
+    source: str = Field(default="", max_length=120)
+    url: str = Field(default="", max_length=300)
+    stack: str = Field(default="", max_length=2000)
+
+
+@app.post(f"{API}/client-error", status_code=204)
+def client_error(err: ClientError, request: Request):
+    """Browsers post render and runtime errors here.
+
+    Deliberately unauthenticated: the usual reason a page blew up is that its
+    session went bad, and an error reporter that needs a good session would go
+    silent exactly when it is needed. So it takes no cookie and no CSRF token,
+    and in exchange it does only two cheap, bounded things — write one
+    structured log line (already carrying this request's id) and bump a counter
+    — behind a hard per-IP rate limit so it can never become a way to flood the
+    log. Over the limit, it still answers 204 and simply records nothing, rather
+    than announcing the limit to whoever is leaning on it.
+    """
+    if not rate_limit.hit(f"client-error:{client_ip(request)}", "60/60"):
+        return
+    message = (err.message or "").strip() or "unknown front-end error"
+    log.warning("client error: %s", message, extra={
+        "event": "client_error",
+        "err_source": err.source,
+        "page_url": err.url,
+        "stack": err.stack,
+    })
+    metrics.incr_client_errors()
 
 
 @app.get(f"{API}/health")

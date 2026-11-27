@@ -9,6 +9,7 @@ import { Layout } from "./components/Layout";
 import { ConfirmProvider, ErrorBoundary, Loading, ThemeProvider } from "./components/ui";
 import { ToastProvider } from "./lib/toast";
 import { LiveProvider } from "./lib/live";
+import { installErrorReporting } from "./lib/report";
 
 import { AdminDashboard, AuditLog, Results } from "./admin/Results";
 import { MailSettings } from "./admin/MailSettings";
@@ -99,6 +100,8 @@ function App() {
     </Routes>
   );
 }
+
+installErrorReporting();
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

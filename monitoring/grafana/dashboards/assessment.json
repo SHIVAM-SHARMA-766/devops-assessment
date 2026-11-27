@@ -111,6 +111,25 @@
       "targets": [
         { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "assessment_jobs", "legendFormat": "{{status}}" }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Front-end errors / min",
+      "description": "Browser render and runtime errors reported to the API. A step up is usually a release that broke a page for everyone on it.",
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 20, "showPoints": "never" },
+          "color": { "mode": "fixed", "fixedColor": "red" },
+          "unit": "cpm"
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "rate(assessment_client_errors_total[5m]) * 60", "legendFormat": "errors/min" }
+      ]
     }
   ]
 }

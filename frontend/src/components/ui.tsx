@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 
+import { reportClientError } from "../lib/report";
+
 /* ------------------------------------------------------------------ icons -- */
 /** Inline strokes rather than an icon package: a dozen glyphs is not a
  *  dependency, and these all share one stroke weight so they sit together. */
@@ -252,9 +254,15 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: unknown, info: unknown) {
-    // Kept to the console on purpose: there is no error-reporting backend yet,
-    // and swallowing it silently would make this boundary itself a mystery.
+    // Still to the console, where a developer with the tab open sees it first.
     console.error("Render error caught by ErrorBoundary", error, info);
+    // And to the backend, so an error on a candidate's screen we never see
+    // becomes a log line and a counter tick rather than a silent reload.
+    const err = error as { message?: string; stack?: string } | undefined;
+    reportClientError(err?.message || "render error", {
+      source: "error-boundary",
+      stack: err?.stack,
+    });
   }
 
   render() {
