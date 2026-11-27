@@ -111,12 +111,48 @@ services:
     depends_on: [web]
     networks: [app-net]
 
+  # Monitoring. Off by default (profile: monitoring) so it costs nothing on a
+  # small host until you want it. Bring it up with
+  #   docker compose --profile monitoring up
+  # Prometheus scrapes the api's /metrics on the internal network; Grafana opens
+  # on :3001 with the platform dashboard already loaded.
+  prometheus:
+    image: prom/prometheus:v3.15.0
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [app-net]
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+    networks: [app-net]
+
 volumes:
   db-data:
   cache-data:
   uploads:
   caddy-data:
   caddy-config:
+  prometheus-data:
+  grafana-data:
 
 networks:
   app-net:
