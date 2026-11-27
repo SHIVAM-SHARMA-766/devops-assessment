@@ -51,6 +51,20 @@ class Settings(BaseSettings):
     # mind (each warm container holds sandbox_mem_mb).
     sandbox_warm_pool: int = 0
 
+    # Which worker node this process is, and how to reach the others' terminals.
+    # See docs/adr-0001. A lab is reachable only from the node that created it;
+    # the worker stamps that node's id on the session, and the terminal proxy
+    # routes to it. One node (the default "local") means every lab is local and
+    # this is exactly today's behaviour — the remote branch is never taken.
+    #
+    # node_terminal_edges maps another node's id to the ws base URL of its
+    # terminal forwarder, which proxies on to ttyd for a container on that node.
+    # The contract is {base}/ws/{internal_host}. Empty until a second node
+    # exists; a session on a node with no edge here is closed with a clear error
+    # rather than left hanging.
+    node_id: str = "local"
+    node_terminal_edges: dict[str, str] = {}
+
     run_timeout_seconds: int = 10
     run_max_output_bytes: int = 64_000
 

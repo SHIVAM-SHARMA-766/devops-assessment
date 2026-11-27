@@ -368,6 +368,10 @@ def handle_sandbox(db, job: ExecutionJob) -> None:
             return
 
     session.internal_host = session.container_name
+    # Stamp the node that holds this container, so the terminal proxy knows where
+    # to reach it. This worker made it, so it is this worker's node. See
+    # docs/adr-0001; "local" is the single-node default.
+    session.node_id = settings.node_id
     try:
         # Ready means "a candidate can use it", not "docker accepted the run":
         # the entrypoint still plants the flag and runs setup before ttyd. For a
