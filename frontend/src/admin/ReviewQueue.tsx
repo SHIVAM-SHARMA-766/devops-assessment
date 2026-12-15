@@ -275,7 +275,7 @@ function ApplyDialog({ batch, onClose, onDone }: {
   };
 
   return (
-    <Modal open onClose={onClose} title={`Apply ${total} decision${total === 1 ? "" : "s"}`}
+    <Modal open onClose={onClose} persistent title={`Apply ${total} decision${total === 1 ? "" : "s"}`}
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={apply} loading={busy}>Apply</Button></>}>
       <div className="space-y-4">

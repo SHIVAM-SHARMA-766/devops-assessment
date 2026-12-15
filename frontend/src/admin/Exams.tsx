@@ -862,7 +862,7 @@ function QuestionPicker({ examId, existing, onClose, onAdded }: {
                      .reduce((sum, r) => sum + r.marks, 0);
 
   return (
-    <Modal open onClose={onClose} wide title="Add questions from the bank"
+    <Modal open onClose={onClose} wide persistent title="Add questions from the bank"
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={add} loading={busy} disabled={!picked.length}>
                        Add {picked.length || ""} question{picked.length === 1 ? "" : "s"}</Button></>}>
@@ -970,7 +970,7 @@ function CandidatePicker({ examId, existing, onClose, onAdded }: {
   const available = (rows ?? []).filter((r) => !existing.includes(r.id));
 
   return (
-    <Modal open onClose={onClose} title="Assign candidates"
+    <Modal open onClose={onClose} persistent title="Assign candidates"
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={add} loading={busy} disabled={!picked.length}>
                        Assign {picked.length || ""}</Button></>}>

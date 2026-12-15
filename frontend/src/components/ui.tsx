@@ -289,9 +289,14 @@ export class ErrorBoundary extends React.Component<
 }
 
 /* ----------------------------------------------------------------- modal -- */
-export function Modal({ open, onClose, title, subtitle, children, footer, wide }: {
+export function Modal({ open, onClose, title, subtitle, children, footer, wide, persistent }: {
   open: boolean; onClose: () => void; title: string; subtitle?: string;
   children: React.ReactNode; footer?: React.ReactNode; wide?: boolean;
+  // A dialog that holds typed-in work, or an action that cannot be taken back,
+  // should not vanish on a stray click outside it. `persistent` keeps the
+  // explicit Close button and Escape — the deliberate ways out — but ignores
+  // the backdrop, which is the one that loses a half-filled form by accident.
+  persistent?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -305,7 +310,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide }
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto
                     bg-slate-950/50 p-4 pt-[6vh] backdrop-blur-sm"
-         onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+         onMouseDown={(e) => { if (!persistent && e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true"
            className={`w-full animate-pop rounded-xl border border-line bg-surface shadow-pop
                        ${wide ? "max-w-4xl" : "max-w-lg"}`}>

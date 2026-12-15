@@ -183,7 +183,7 @@ function ReviewDialog({ answer, onClose, onSaved }: { answer: any; onClose: () =
   };
 
   return (
-    <Modal open onClose={onClose} title="Re-evaluate answer"
+    <Modal open onClose={onClose} persistent title="Re-evaluate answer"
            footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
                      <Button onClick={save} loading={busy}>Save override</Button></>}>
       <div className="space-y-4">
