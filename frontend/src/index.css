@@ -6,9 +6,11 @@
    Design tokens.
 
    Every colour the admin console uses is named for its job, not its hue, and
-   defined once here for light and once for dark. Components reference the
-   token, so a theme change is a change to this file rather than a search for
-   every place "slate-200" was typed.
+   defined once here. The product is light only, on purpose: a candidate under
+   time pressure should meet one known surface, not whatever their phone's dark
+   mode makes of it. Components reference the token, so a palette change is a
+   change to this file rather than a search for every place "slate-200" was
+   typed.
    -------------------------------------------------------------------------- */
 @layer base {
   :root {

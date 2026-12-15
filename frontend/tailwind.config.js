@@ -2,7 +2,9 @@
 const token = (name) => `rgb(var(--${name}) / <alpha-value>)`;
 
 export default {
-  darkMode: ["selector", '[data-theme="dark"]'],
+  // Light only, on purpose (see src/index.css). No dark: variants exist, so no
+  // darkMode selector is declared — the two used to disagree and imply a dark
+  // theme that was never built.
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
