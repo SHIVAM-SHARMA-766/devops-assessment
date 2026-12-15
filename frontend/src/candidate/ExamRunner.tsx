@@ -155,6 +155,10 @@ export function ExamRunner() {
   // the exact payload tried so they replay the moment the connection is back —
   // instead of being lost until the candidate happens to edit the question again.
   const unsaved = useRef<Map<number, { payload: any; state?: string }>>(new Map());
+  // Edits whose debounced save has been scheduled but has not fired yet. Flushed
+  // on submit, so a paper handed in within the debounce window of the last
+  // keystroke still carries it.
+  const pendingSaves = useRef<Set<number>>(new Set());
 
   // ---------------------------------------------------------------- load ---
   const load = useCallback(async () => {
@@ -530,8 +534,22 @@ export function ExamRunner() {
     });
     window.clearTimeout(saveTimer.current[questionId]);
     // Debounced so typing does not fire a request per keystroke; choices save at once.
-    saveTimer.current[questionId] = window.setTimeout(
-      () => persist(questionId, payload), immediate ? 0 : 700);
+    pendingSaves.current.add(questionId);
+    saveTimer.current[questionId] = window.setTimeout(() => {
+      pendingSaves.current.delete(questionId);
+      persist(questionId, payload);
+    }, immediate ? 0 : 700);
+  }, [persist]);
+
+  // Fire every save still waiting on its debounce, right now. Used by submit so
+  // the last few hundred milliseconds of typing are never left behind.
+  const flushPending = useCallback(async () => {
+    const ids = Array.from(pendingSaves.current);
+    pendingSaves.current.clear();
+    await Promise.all(ids.map((qid) => {
+      window.clearTimeout(saveTimer.current[qid]);
+      return persist(qid, answers.current[qid] ?? {});
+    }));
   }, [persist]);
 
   const current = data?.questions[index];
@@ -623,9 +641,11 @@ export function ExamRunner() {
   const submit = async () => {
     setSubmitting(true);
     try {
-      // A paper is never handed in with an answer still stuck. Land everything
-      // held first; if the network still will not take it, keep the dialog open
-      // and say so, rather than finalising an attempt that is missing answers.
+      // A paper is never handed in with an answer still stuck. Fire anything
+      // still waiting on its debounce, then land everything held; if the network
+      // still will not take it, keep the dialog open and say so, rather than
+      // finalising an attempt that is missing answers.
+      await flushPending();
       if (unsaved.current.size > 0 && (await saveAll()) > 0) {
         toast.error("Some answers haven't saved yet. They'll save on their own when "
                     + "your connection is back — then submit.");
