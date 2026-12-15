@@ -134,6 +134,10 @@ export function ExamRunner() {
   const noticeTimer = useRef<number>();
   const [notice, setNotice] = useState<string | null>(null);
   const [devtools, setDevtools] = useState(false);
+  // The clock has reached zero and the exam is being handed in. Covers the
+  // screen so nobody keeps typing into a paper the server has already closed.
+  const [timeUp, setTimeUp] = useState(false);
+  const finalizing = useRef(false);
   // Whether full screen is missing right now, as opposed to whether an event
   // said it was lost. See the effect below for why the difference matters.
   const [windowed, setWindowed] = useState(false);
@@ -206,6 +210,37 @@ export function ExamRunner() {
       }
     }
   }, [remaining]);
+
+  // Zero on the clock, handled the instant it happens rather than whenever the
+  // next 15-second sync lands. The local timer can run a second or two ahead of
+  // the server, so the server is asked: if it still has time, the display was
+  // early and stands down; if it has expired the attempt, the paper is handed
+  // in and the candidate is taken to their result. Until that returns, the
+  // screen is covered so no answer is typed into a paper that is already closed.
+  useEffect(() => {
+    if (remaining > 0 || !data || data.attempt.status !== "in_progress") return;
+    if (finalizing.current) return;
+    finalizing.current = true;
+    setTimeUp(true);
+    (async () => {
+      try {
+        const t = await api.get<{ remaining_seconds: number; status: string }>(
+          `/candidate/attempts/${id}/time`);
+        if (t.status === "in_progress" && t.remaining_seconds > 0) {
+          setRemaining(t.remaining_seconds);   // the display was ahead; carry on
+          setTimeUp(false);
+          finalizing.current = false;
+          return;
+        }
+      } catch {
+        // Offline at the buzzer: leave the cover up and let the 15s sync, which
+        // navigates on an expired status, finish the job once the network is back.
+        return;
+      }
+      await leaveFullscreen();
+      nav(`/attempts/${id}/result`, { replace: true });
+    })();
+  }, [remaining, data?.attempt.status, id, nav, leaveFullscreen]);
 
   // ------------------------------------------------------ anti-cheat -------
   const violations = data?.attempt.violation_count ?? 0;
@@ -587,6 +622,20 @@ export function ExamRunner() {
 
   return (
     <div className="flex min-h-screen flex-col bg-app">
+      {timeUp && (
+        <div className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950 p-6"
+             role="alertdialog" aria-modal="true" aria-live="assertive"
+             aria-label="Time is up">
+          <div className="w-full max-w-md text-center">
+            <Spinner className="mx-auto h-7 w-7 text-white" />
+            <h2 className="mt-4 text-2xl font-semibold text-white">Time's up</h2>
+            <p className="mt-3 text-sm text-slate-400">
+              Handing in your exam. Everything you answered is saved — this takes a moment.
+            </p>
+          </div>
+        </div>
+      )}
+
       {devtools && (
         <div className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950 p-6"
              role="alertdialog" aria-modal="true" aria-label="Developer tools are open">
