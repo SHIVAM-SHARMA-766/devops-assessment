@@ -521,6 +521,15 @@ function Rules({ form, set, live }: { form: any; set: (p: any) => void; live: bo
                 "Every display they have, shared whole — a window is not accepted.")}
         {toggle("require_mic", "Microphone",
                 "The room's sound, for the invigilator to listen to or to talk over.")}
+        {!window.isSecureContext &&
+         (form.require_camera || form.require_screen || form.require_mic) && (
+          <p role="alert" className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+            This server is not on HTTPS, and a browser only shares a camera, screen or microphone
+            over a secure connection. With any of these on, every candidate will be stopped at the
+            door with nothing they can do about it. Put the exam behind HTTPS first, or leave
+            invigilation off for this sitting.
+          </p>
+        )}
       </Group>
 
       <Group title="After submitting">
