@@ -24,6 +24,10 @@ export function ProctorGate({ proctor }: { proctor: ReturnType<typeof useProctor
   const wanted = phrase(state.need);
   const screens = state.displays;
   const waiting = !!state.request;
+  // On plain http the browser disables media capture outright, so "Allow and
+  // start" can only fail. There is nothing the candidate can do from here —
+  // the one way forward is the invigilator, so lead them straight to it.
+  const insecure = typeof window !== "undefined" && !window.isSecureContext;
 
   return (
     /* Above the full-screen lockout on purpose. Permission comes first: an
@@ -79,7 +83,14 @@ export function ProctorGate({ proctor }: { proctor: ReturnType<typeof useProctor
               </p>
             )}
 
-            {state.missing.length > 0 && tried && (
+            {insecure ? (
+              <p role="alert" className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+                This page is not on a secure (https) connection, so your browser
+                will not let it use {wanted}. You cannot fix this from here — tell
+                the invigilator below, and they can let you sit without it or send
+                you a secure link.
+              </p>
+            ) : state.missing.length > 0 && tried && (
               <p role="alert" className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
                 {state.error || `Still needed: ${state.missing.join(", ")}.`}
                 {" "}You cannot start until this is allowed. If you refused by
@@ -87,18 +98,27 @@ export function ProctorGate({ proctor }: { proctor: ReturnType<typeof useProctor
               </p>
             )}
 
-            <Button className="mt-5 w-full" size="lg"
-                    onClick={() => { setTried(true); ask(); }}>
-              {tried ? "Try again" : "Allow and start"}
-            </Button>
+            {/* Over http the "allow" button can only fail, so it is not offered;
+                the candidate is sent straight to the one way out, a person. */}
+            {!insecure && (
+              <Button className="mt-5 w-full" size="lg"
+                      onClick={() => { setTried(true); ask(); }}>
+                {tried ? "Try again" : "Allow and start"}
+              </Button>
+            )}
 
             {/* Hardware fails, and an exam that turns somebody away over a dead
                 webcam has not protected anybody. The way out is a person, not a
-                checkbox the candidate can tick for themselves. */}
-            {tried && !asking && (
+                checkbox the candidate can tick for themselves. Over http that is
+                the only way, so it is offered straight away rather than after a
+                failed attempt. */}
+            {(insecure || tried) && !asking && (
               <button onClick={() => setAsking(true)}
-                      className="mt-3 w-full text-center text-sm text-ink-muted underline underline-offset-2">
-                I cannot share {wanted.replace("your ", "my ")} on this machine
+                      className={`w-full text-center text-sm underline underline-offset-2 ${
+                        insecure ? "mt-5 text-ink" : "mt-3 text-ink-muted"}`}>
+                {insecure
+                  ? `Tell the invigilator you cannot share ${wanted.replace("your ", "my ")}`
+                  : `I cannot share ${wanted.replace("your ", "my ")} on this machine`}
               </button>
             )}
 
