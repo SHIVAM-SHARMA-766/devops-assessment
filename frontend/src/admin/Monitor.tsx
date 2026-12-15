@@ -51,6 +51,16 @@ export function Monitor() {
   // an invigilator and has far fewer ways to fail mid-exam. Pausing lives in
   // the topbar, with every other page's.
   useLive(load, 5000);
+
+  // Escape closes the message panel, the one way out that is not a click on a
+  // specific button — the backdrop used to do this and would swallow an unsent
+  // message with it.
+  useEffect(() => {
+    if (!talking) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setTalking(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [talking]);
   useCrumb({ [examId!]: data?.exam?.title });
 
   /**
@@ -189,24 +199,26 @@ export function Monitor() {
         ))}
       </div>
 
+      {/* A side panel, not a dimmed-backdrop dialog: an invigilator typing a
+          message to one candidate still needs the room in view, and a stray
+          click outside must not close the panel and throw away what they were
+          halfway through typing. It stays until Close or Escape. */}
       {talking && (
-        <div className="fixed inset-0 z-[90] flex justify-end bg-black/30"
-             onClick={() => setTalking(null)}>
-          <aside className="flex h-full w-full max-w-md flex-col border-l border-line bg-surface"
-                 onClick={(e) => e.stopPropagation()}>
-            <header className="flex items-center gap-3 border-b border-line px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-ink">{talking.name}</p>
-                <p className="text-xs text-ink-muted">
-                  They see this without leaving the paper.
-                </p>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => setTalking(null)}>Close</Button>
-            </header>
-            <ProctorTalk attemptId={talking.id} name={talking.name} asked={asked}
-                         onChanged={load} />
-          </aside>
-        </div>
+        <aside aria-label={`Messages with ${talking.name}`}
+               className="fixed right-0 top-0 bottom-0 z-[90] flex w-full max-w-md flex-col
+                          border-l border-line bg-surface shadow-2xl">
+          <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-ink">{talking.name}</p>
+              <p className="text-xs text-ink-muted">
+                They see this without leaving the paper.
+              </p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setTalking(null)}>Close</Button>
+          </header>
+          <ProctorTalk attemptId={talking.id} name={talking.name} asked={asked}
+                       onChanged={load} />
+        </aside>
       )}
 
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
