@@ -29,10 +29,29 @@ export function ProctorPanel({ attemptId, name, asked, onClose }: {
   const pc = useRef<RTCPeerConnection | null>(null);
   const labels = useRef<Record<string, string>>({});
   const ice = useRef<RTCIceServer[]>([]);
+  const root = useRef<HTMLDivElement | null>(null);
+  // The monitor polls behind this, so `onClose` is a fresh function every few
+  // seconds; the Escape listener reads the latest through a ref rather than
+  // re-subscribing (and never re-runs the focus below, which would yank focus
+  // back to "Back" while the invigilator was on another control).
+  const close = useRef(onClose);
+  close.current = onClose;
 
   const send = useCallback((payload: any) => {
     const ws = socket.current;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+  }, []);
+
+  useEffect(() => {
+    // Escape leaves the live view, like every other overlay in the product; the
+    // socket and peer are torn down by the panel's own cleanup. The view is
+    // cheap to reopen and the candidate is not told either way.
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
+    window.addEventListener("keydown", onKey);
+    // A keyboard user arriving at a full-screen takeover should land on its way
+    // out, not nowhere.
+    root.current?.querySelector("button")?.focus();
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   useEffect(() => {
@@ -107,7 +126,8 @@ export function ProctorPanel({ attemptId, name, asked, onClose }: {
   const shown = big ? tiles.filter((t) => t.id === big) : tiles;
 
   return (
-    <div className="fixed inset-0 z-[95] flex flex-col bg-app">
+    <div ref={root} aria-label={`Live view of ${name}`}
+         className="fixed inset-0 z-[95] flex flex-col bg-app">
       <header className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
         <Button size="sm" variant="ghost" icon="back" onClick={onClose}>Back to the monitor</Button>
         <div className="min-w-0">
