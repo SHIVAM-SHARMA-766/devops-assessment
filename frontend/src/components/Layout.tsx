@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Button, ErrorBoundary, Icon, IconButton } from "./ui";
-import { CommandPalette } from "./CommandPalette";
 import { ago, useLiveState } from "../lib/live";
 
 const NAV = [
@@ -89,8 +88,6 @@ export function Layout() {
   return (
     <CrumbCtx.Provider value={crumbApi}>
       <div className="min-h-screen bg-app">
-        <CommandPalette />
-
         {/* ----------------------------------------------------- sidebar -- */}
         <aside className={`fixed inset-y-0 left-0 z-40 flex w-[236px] flex-col border-r border-line
                            bg-surface transition-transform lg:translate-x-0
@@ -148,7 +145,7 @@ export function Layout() {
             </button>
 
             {/* Up to the parent, not back through history: you may have arrived
-                here from the command palette, where "back" is not a place. */}
+                here from a deep link, where "back" is not a place. */}
             {parent && (
               <IconButton icon="back" label={`Back to ${parent.label}`}
                           onClick={() => nav(parent.to)} />
@@ -158,15 +155,6 @@ export function Layout() {
 
             <div className="ml-auto flex items-center gap-2">
               <LiveChip />
-              <button
-                onClick={() => window.dispatchEvent(new KeyboardEvent("keydown",
-                  { key: "k", ctrlKey: true, bubbles: true }))}
-                className="hidden items-center gap-2 rounded-lg border border-line bg-surface px-2.5
-                           py-1.5 text-[13px] text-ink-faint transition hover:bg-hover sm:flex">
-                <Icon name="search" className="h-3.5 w-3.5" />
-                Search
-                <span className="kbd ml-2">&#8984;K</span>
-              </button>
             </div>
           </header>
 

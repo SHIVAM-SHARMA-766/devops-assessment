@@ -120,7 +120,7 @@ export function QuestionBank() {
   }, []);
   useEffect(() => { refreshFacets(); }, [refreshFacets]);
 
-  // Deep link from the command palette: ?open=<id> goes to that question.
+  // Deep link: ?open=<id> goes straight to that question (shareable URL).
   useEffect(() => {
     const openId = params.get("open");
     if (!openId) return;
