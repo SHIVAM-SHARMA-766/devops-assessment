@@ -11,13 +11,16 @@ const CLIENT_INPUT = "0";
 const CLIENT_RESIZE = "1";
 const SERVER_OUTPUT = "0";
 
-type State = "idle" | "starting" | "queued" | "ready" | "failed";
+type State = "idle" | "starting" | "queued" | "ready" | "reconnecting" | "disconnected" | "failed";
 
 export function LabTerminal({ attemptId, questionId }: { attemptId: number; questionId: number }) {
   const host = useRef<HTMLDivElement | null>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const socket = useRef<WebSocket | null>(null);
+  // Set inside the socket effect so the "reconnect" button can reopen the pipe
+  // to the machine that is still running, without rebuilding it.
+  const reconnect = useRef<() => void>(() => {});
   const [state, setState] = useState<State>("idle");
   const [error, setError] = useState("");
   const [sessionId, setSessionId] = useState<number | null>(null);
@@ -70,42 +73,74 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
     fitAddon.fit();
     term.current = xterm; fit.current = fitAddon;
 
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/api/v1/terminal/${sessionId}`, ["tty"]);
-    ws.binaryType = "arraybuffer";
-    socket.current = ws;
+    let disposed = false;
+    let retries = 0;
+    let retryTimer: number | undefined;
 
-    ws.onopen = () => {
-      setState("ready");
-      ws.send(JSON.stringify({ AuthToken: "" }));
-      ws.send(CLIENT_RESIZE + JSON.stringify({ columns: xterm.cols, rows: xterm.rows }));
-      xterm.focus();
+    const send = (frame: string) => {
+      const ws = socket.current;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(frame);
     };
-    ws.onmessage = (event) => {
-      const bytes = new Uint8Array(event.data as ArrayBuffer);
-      if (bytes.length === 0) return;
-      if (String.fromCharCode(bytes[0]) === SERVER_OUTPUT) {
-        xterm.write(new TextDecoder().decode(bytes.slice(1)));
-      }
+
+    // Open (or re-open) the pipe to the same machine. The container outlives a
+    // dropped socket — a blip, a laptop lid, a server blink — so a close is met
+    // with another attempt, not a rebuild that would wipe the candidate's work.
+    const connect = () => {
+      if (disposed) return;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/api/v1/terminal/${sessionId}`, ["tty"]);
+      ws.binaryType = "arraybuffer";
+      socket.current = ws;
+
+      ws.onopen = () => {
+        retries = 0;
+        setState("ready");
+        ws.send(JSON.stringify({ AuthToken: "" }));
+        ws.send(CLIENT_RESIZE + JSON.stringify({ columns: xterm.cols, rows: xterm.rows }));
+        xterm.focus();
+      };
+      ws.onmessage = (event) => {
+        const bytes = new Uint8Array(event.data as ArrayBuffer);
+        if (bytes.length === 0) return;
+        if (String.fromCharCode(bytes[0]) === SERVER_OUTPUT) {
+          xterm.write(new TextDecoder().decode(bytes.slice(1)));
+        }
+      };
+      // Let onclose own the recovery: an error is always followed by a close.
+      ws.onerror = () => { /* handled in onclose */ };
+      ws.onclose = () => {
+        if (disposed) return;
+        socket.current = null;
+        if (retries < 5) {
+          retries += 1;
+          setState("reconnecting");
+          retryTimer = window.setTimeout(connect, Math.min(4000, 400 * 2 ** retries));
+        } else {
+          // Out of automatic tries. The machine is still there; let them ask
+          // for the pipe again by hand rather than forcing a destructive reset.
+          setState("disconnected");
+        }
+      };
     };
-    ws.onerror = () => { setState("failed"); setError("The connection to the environment dropped."); };
-    ws.onclose = () => { setState((s) => (s === "ready" ? "idle" : s)); };
 
-    xterm.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(CLIENT_INPUT + data);
-    });
-
+    // Registered once — re-registering per reconnect would stack a handler for
+    // every drop and send each keystroke many times.
+    reconnect.current = () => { retries = 0; connect(); };
+    xterm.onData((data) => send(CLIENT_INPUT + data));
     const onResize = () => {
       fitAddon.fit();
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(CLIENT_RESIZE + JSON.stringify({ columns: xterm.cols, rows: xterm.rows }));
-      }
+      send(CLIENT_RESIZE + JSON.stringify({ columns: xterm.cols, rows: xterm.rows }));
     };
     window.addEventListener("resize", onResize);
 
+    connect();
+
     return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
       window.removeEventListener("resize", onResize);
-      ws.close(); xterm.dispose();
+      socket.current?.close();
+      xterm.dispose();
       term.current = null; socket.current = null;
     };
   }, [sessionId]);
@@ -137,8 +172,21 @@ export function LabTerminal({ attemptId, questionId }: { attemptId: number; ques
         <div className="relative">
           <div ref={host} className="h-[420px] overflow-hidden rounded-b-lg border border-slate-700 bg-[#0b1120]" />
           {state !== "ready" && (
-            <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-b-lg bg-slate-900/70 text-sm text-slate-200">
-              <Spinner className="h-4 w-4" /> Connecting to your machine…
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-b-lg bg-slate-900/80 px-6 text-center text-sm text-slate-200">
+              {state === "disconnected" ? (
+                <>
+                  <p className="font-medium">The connection to your machine dropped.</p>
+                  <p className="text-xs text-slate-400">
+                    It is still running and your work is safe — reconnect to carry on.
+                  </p>
+                  <Button size="sm" onClick={() => reconnect.current()}>Reconnect</Button>
+                </>
+              ) : (
+                <span className="flex items-center gap-2">
+                  <Spinner className="h-4 w-4" />
+                  {state === "reconnecting" ? "Reconnecting to your machine…" : "Connecting to your machine…"}
+                </span>
+              )}
             </div>
           )}
         </div>
