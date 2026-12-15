@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { reportClientError } from "../lib/report";
 
@@ -298,12 +298,50 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide, 
   // the backdrop, which is the one that loses a half-filled form by accident.
   persistent?: boolean;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const subtitleId = useId();
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const panel = panelRef.current;
+    // Where focus was before the dialog took over, so it can go back there when
+    // the dialog closes instead of jumping to the top of the page.
+    const returnFocusTo = document.activeElement as HTMLElement | null;
+
+    const focusable = () =>
+      Array.from(
+        panel?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), ' +
+          'input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      ).filter((el) => el.offsetParent !== null);
+
+    // Land on the dialog itself: a screen reader reads its label, and the
+    // keyboard is now inside it rather than still on the page behind.
+    panel?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { onClose(); return; }
+      if (e.key !== "Tab") return;
+      // Trap Tab inside the dialog: a modal you can tab out of, into the page
+      // it is covering, is a modal a screen-reader user is lost behind.
+      const items = focusable();
+      if (!items.length) { e.preventDefault(); return; }
+      const active = document.activeElement as HTMLElement;
+      const i = items.indexOf(active);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); items[items.length - 1].focus(); }
+      else if (!e.shiftKey && i === items.length - 1) { e.preventDefault(); items[0].focus(); }
+      else if (i === -1) { e.preventDefault(); items[0].focus(); }
+    };
+
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = ""; };
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      returnFocusTo?.focus?.();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -311,13 +349,14 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide, 
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto
                     bg-slate-950/50 p-4 pt-[6vh] backdrop-blur-sm"
          onMouseDown={(e) => { if (!persistent && e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true"
+      <div ref={panelRef} role="dialog" aria-modal="true" tabIndex={-1}
+           aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined}
            className={`w-full animate-pop rounded-xl border border-line bg-surface shadow-pop
-                       ${wide ? "max-w-4xl" : "max-w-lg"}`}>
+                       outline-none ${wide ? "max-w-4xl" : "max-w-lg"}`}>
         <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
           <div>
-            <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
-            {subtitle && <p className="mt-0.5 text-[13px] text-ink-muted">{subtitle}</p>}
+            <h3 id={titleId} className="text-[15px] font-semibold text-ink">{title}</h3>
+            {subtitle && <p id={subtitleId} className="mt-0.5 text-[13px] text-ink-muted">{subtitle}</p>}
           </div>
           <IconButton icon="close" label="Close" onClick={onClose} />
         </header>
