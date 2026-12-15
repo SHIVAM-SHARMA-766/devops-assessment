@@ -636,6 +636,14 @@ export function ExamRunner() {
       await leaveFullscreen();
       nav(`/attempts/${id}/result`, { replace: true });
     } catch (e: any) {
+      // Already closed — the clock ran out, or an invigilator ended it, between
+      // opening this dialog and confirming. It is submitted; go to the result
+      // rather than leave the candidate on a dead paper pressing a dead button.
+      if (e.status === 409) {
+        await leaveFullscreen();
+        nav(`/attempts/${id}/result`, { replace: true });
+        return;
+      }
       toast.error(e.message || "Could not submit");
       setSubmitting(false);
       setShowSubmit(false);
