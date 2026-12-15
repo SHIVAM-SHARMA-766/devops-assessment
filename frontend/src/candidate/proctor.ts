@@ -161,6 +161,20 @@ export function useProctor(attemptId: number, asked: Need, enabled: boolean) {
   const ask = useCallback(async () => {
     setState((s) => ({ ...s, error: "" }));
     const want = need.current;
+    // The browser only exposes camera, microphone and screen capture on a
+    // secure origin. Over plain http `navigator.mediaDevices` is undefined, and
+    // reaching for `.getUserMedia` on it throws a TypeError the candidate cannot
+    // act on — and the gate would then tell them to fix it in the address bar,
+    // which it is not. Say the true thing instead: this is the page, not them.
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setState((s) => ({ ...s, error:
+        "This page is not on a secure (https) connection, so the browser will " +
+        "not let it use your camera, microphone or screen. You cannot fix this " +
+        "from here — tell the invigilator, who can let you sit without it or " +
+        "send you a secure link." }));
+      recount();
+      return;
+    }
     try {
       if ((want.camera || want.mic) && !capture.current.camera) {
         const stream = await navigator.mediaDevices.getUserMedia({
