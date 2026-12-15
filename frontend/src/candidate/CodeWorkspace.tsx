@@ -6,7 +6,7 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { javascript } from "@codemirror/legacy-modes/mode/javascript";
 import { java } from "@codemirror/legacy-modes/mode/clike";
 import { api } from "../lib/api";
-import { Badge, Button, Icon, Spinner } from "../components/ui";
+import { Badge, Button, Icon, Spinner, useConfirm } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { useToast } from "../lib/toast";
 
@@ -78,6 +78,7 @@ export function CodeWorkspace({
   const [split, setSplit] = useState(44);
   const dragging = useRef(false);
   const toast = useToast();
+  const confirm = useConfirm();
 
 
 
@@ -119,7 +120,19 @@ export function CodeWorkspace({
     } finally { setRunning(false); }
   };
 
-  const resetCode = () => {
+  const resetCode = async () => {
+    // One click used to wipe everything written for this language with no way
+    // back — a misclick mid-exam that cost a candidate their whole solution.
+    if (value.trim()) {
+      const ok = await confirm({
+        title: "Reset your code?",
+        body: "This clears what you've written for this language and puts the starter back. "
+            + "It can't be undone.",
+        confirmLabel: "Reset code",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const starter = languages.find((l) => l.key === language)?.starter ?? "";
     write(starter);
   };
