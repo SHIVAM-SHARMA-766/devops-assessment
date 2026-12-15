@@ -116,6 +116,7 @@ export function ExamRunner() {
   const [remaining, setRemaining] = useState(0);
   const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
   const [pending, setPending] = useState(0);
+  const [unsavedCount, setUnsavedCount] = useState(0);
   const [online, setOnline] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showNav, setShowNav] = useState(false);
@@ -150,6 +151,10 @@ export function ExamRunner() {
 
   const answers = useRef<Record<number, any>>({});
   const saveTimer = useRef<Record<number, number>>({});
+  // Saves the network would not take (a blip, not a closed attempt), held with
+  // the exact payload tried so they replay the moment the connection is back —
+  // instead of being lost until the candidate happens to edit the question again.
+  const unsaved = useRef<Map<number, { payload: any; state?: string }>>(new Map());
 
   // ---------------------------------------------------------------- load ---
   const load = useCallback(async () => {
@@ -463,6 +468,10 @@ export function ExamRunner() {
 
   // ------------------------------------------------------------- saving ----
   const persist = useCallback(async (questionId: number, payload: any, state?: string) => {
+    // Remember what is being sent before it is sent, so a failure leaves behind
+    // exactly what needs replaying. A newer save for the same question overwrites
+    // this, which is right: only the latest answer is worth keeping.
+    unsaved.current.set(questionId, { payload, state });
     setSaving("saving");
     setPending((n) => n + 1);
     try {
@@ -472,17 +481,47 @@ export function ExamRunner() {
         ...d,
         questions: d.questions.map((q) => q.question_id === questionId ? { ...q, state: r.state } : q),
       });
+      unsaved.current.delete(questionId);
+      setUnsavedCount(unsaved.current.size);
       setSaving("saved");
       setOnline(true);
       setTimeout(() => setSaving("idle"), 1500);
     } catch (e: any) {
       setSaving("idle");
-      if (e.status === 409) { toast.error(e.message); nav(`/attempts/${id}/result`, { replace: true }); }
-      else setOnline(false);
+      if (e.status === 409) {
+        // The attempt is closed — there is nothing to retry and nowhere to save.
+        unsaved.current.delete(questionId);
+        setUnsavedCount(unsaved.current.size);
+        toast.error(e.message); nav(`/attempts/${id}/result`, { replace: true });
+      } else {
+        // A network failure: keep it to replay, and show the candidate it is held.
+        setUnsavedCount(unsaved.current.size);
+        setOnline(false);
+      }
     } finally {
       setPending((n) => Math.max(0, n - 1));
     }
   }, [id, nav, toast]);
+
+  // Replay everything the network would not take, newest payload for each, and
+  // report how many are still held once the dust settles. Awaited by submit (so
+  // a paper is never handed in with an answer still stuck); fired and forgotten
+  // on reconnect, where there is nobody waiting on the result.
+  const saveAll = useCallback(async () => {
+    const entries = Array.from(unsaved.current.entries());
+    await Promise.all(entries.map(([qid, { payload, state }]) => persist(qid, payload, state)));
+    return unsaved.current.size;
+  }, [persist]);
+
+  useEffect(() => {
+    const onOnline = () => { void saveAll(); };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [saveAll]);
+
+  // The connection came back (a sync reached the server and flipped this true):
+  // replay whatever is still held. Harmless on mount, when nothing is held yet.
+  useEffect(() => { if (online) void saveAll(); }, [online, saveAll]);
 
   const answer = useCallback((questionId: number, payload: any, immediate = false) => {
     answers.current[questionId] = payload;
@@ -584,6 +623,15 @@ export function ExamRunner() {
   const submit = async () => {
     setSubmitting(true);
     try {
+      // A paper is never handed in with an answer still stuck. Land everything
+      // held first; if the network still will not take it, keep the dialog open
+      // and say so, rather than finalising an attempt that is missing answers.
+      if (unsaved.current.size > 0 && (await saveAll()) > 0) {
+        toast.error("Some answers haven't saved yet. They'll save on their own when "
+                    + "your connection is back — then submit.");
+        setSubmitting(false);
+        return;
+      }
       await api.post(`/candidate/attempts/${id}/submit`);
       await leaveFullscreen();
       nav(`/attempts/${id}/result`, { replace: true });
@@ -685,7 +733,7 @@ export function ExamRunner() {
             );
           })}
 
-          <SaveState saving={saving} online={online} pending={pending} />
+          <SaveState saving={saving} online={online} pending={pending} unsaved={unsavedCount} />
 
           <div className="ml-auto flex items-center gap-2">
             <span aria-live="off"
@@ -887,14 +935,18 @@ export function ExamRunner() {
  * submitted" is them saying they are done with it. Collapsing the two into one
  * green tick is what makes people submit the same answer four times.
  */
-function SaveState({ saving, online, pending }: {
-  saving: "idle" | "saving" | "saved"; online: boolean; pending: number;
+function SaveState({ saving, online, pending, unsaved }: {
+  saving: "idle" | "saving" | "saved"; online: boolean; pending: number; unsaved: number;
 }) {
   if (!online) {
+    // Held, not lost: the exact answers are kept and replayed the moment the
+    // connection returns. `pending` is a save still in flight, `unsaved` one the
+    // network already refused — either way there is work waiting.
+    const waiting = Math.max(pending, unsaved);
     return (
       <span className="flex items-center gap-1.5 rounded-lg bg-warn-soft px-2 py-1 text-xs text-warn">
         <Spinner className="h-3 w-3" />
-        Reconnecting…{pending > 0 && ` ${pending} answer${pending === 1 ? "" : "s"} waiting to save`}
+        Reconnecting…{waiting > 0 && ` ${waiting} answer${waiting === 1 ? "" : "s"} held, saved as soon as you're back`}
       </span>
     );
   }
