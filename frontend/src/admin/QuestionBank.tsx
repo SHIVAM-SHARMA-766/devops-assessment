@@ -614,7 +614,7 @@ function SubjectManager({ open, onClose, subjects }: {
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Subjects"
+    <Modal open={open} onClose={onClose} persistent title="Subjects"
            subtitle="The level above tags: which body of knowledge a question belongs to."
            footer={<Button onClick={onClose}>Done</Button>}>
       <div className="space-y-4">
@@ -695,7 +695,7 @@ function TagRename({ tag, onClose }: { tag: string | null; onClose: (changed: bo
   };
 
   return (
-    <Modal open={!!tag} onClose={() => onClose(false)} title={`Rename "${tag}"`}
+    <Modal open={!!tag} onClose={() => onClose(false)} persistent title={`Rename "${tag}"`}
            subtitle="Renaming onto a tag that already exists merges the two."
            footer={<>
              <Button variant="secondary" onClick={() => onClose(false)}>Cancel</Button>

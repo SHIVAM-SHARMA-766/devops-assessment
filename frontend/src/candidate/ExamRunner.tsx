@@ -1104,7 +1104,7 @@ function PartGate({ open, left, onClose, onGo }: {
   open: boolean; left: number; onClose: () => void; onGo: () => void;
 }) {
   return (
-    <Modal open={open} onClose={onClose} title="Move on to Part 2 · Practical?">
+    <Modal open={open} onClose={onClose} persistent title="Move on to Part 2 · Practical?">
       <p className="text-sm text-ink-muted">
         Part 2 is a Linux terminal and a code editor. It takes longer per question than
         the theory you have just done.
@@ -1131,7 +1131,7 @@ function SubmitDialog({ open, onClose, stats, remaining, busy, questions, onJump
 }) {
   const at = (q: Question) => questions.findIndex((x) => x.question_id === q.question_id);
   return (
-    <Modal open={open} onClose={onClose} title="Submit your exam?">
+    <Modal open={open} onClose={onClose} persistent title="Submit your exam?">
       <div className="grid grid-cols-3 gap-2">
         {[["answered", stats.answered.length], ["unanswered", stats.unanswered.length],
           ["marked", stats.marked.length]].map(([label, n]) => (
