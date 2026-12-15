@@ -15,8 +15,10 @@ from app.core.languages import catalogue, is_supported
 from app.db import get_db
 from app.services import blueprint, candidate_view, queue
 from app.models import (
+    AttemptStatus,
     Difficulty,
     Exam,
+    ExamAttempt,
     ExamQuestion,
     ExamStatus,
     ExecutionJob,
@@ -671,11 +673,59 @@ def question_candidate_view(question_id: int, db: Session = Depends(get_db),
     }
 
 
+def locking_exams(db: Session, question_id: int) -> list[str]:
+    """Titles of exams that currently forbid changing this question.
+
+    A question is frozen while it is part of an exam that is live, or that
+    still has a candidate sitting it. It is the same principle a live exam's
+    paper already follows — "two candidates sitting the same exam an hour apart
+    must have been asked the same thing" — carried back into the bank, so an
+    edit cannot reach someone halfway through, and so editing the bank copy
+    during an exam cannot change what that exam is serving.
+
+    Keyed on an in-progress attempt as well as on LIVE, because closing an exam
+    does not end the attempts already running inside it: a candidate keeps their
+    own clock until it expires. Editing becomes possible again once the exam is
+    stopped (moved out of Live) and everyone sitting it has finished — then it
+    can be set Live again.
+    """
+    return list(
+        db.scalars(
+            select(Exam.title)
+            .join(ExamQuestion, ExamQuestion.exam_id == Exam.id)
+            .where(ExamQuestion.question_id == question_id)
+            .where(
+                or_(
+                    Exam.status == ExamStatus.LIVE,
+                    Exam.id.in_(
+                        select(ExamAttempt.exam_id).where(
+                            ExamAttempt.status == AttemptStatus.IN_PROGRESS
+                        )
+                    ),
+                )
+            )
+            .distinct()
+        ).all()
+    )
+
+
+def _in_use_conflict(locked: list[str], verb: str) -> HTTPException:
+    names = ", ".join(f'"{t}"' for t in locked)
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        f"This question is part of {names}, which is live or still being sat, "
+        f"so it cannot be {verb} right now. Stop the exam — move it out of Live "
+        "and let anyone still sitting finish — then make your change and set it "
+        "Live again.",
+    )
+
+
 @router.get("/questions/{question_id}", response_model=QuestionAdminOut)
 def get_question(question_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
     question = db.get(Question, question_id)
     if not question:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    question.in_use = bool(locking_exams(db, question_id))
     return question
 
 
@@ -690,6 +740,9 @@ def update_question(
     question = db.get(Question, question_id)
     if not question:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    locked = locking_exams(db, question_id)
+    if locked:
+        raise _in_use_conflict(locked, "edited")
     _validate(body)
 
     # A blank code on update means "leave it as it is". The editor only sends a
@@ -768,6 +821,9 @@ def delete_question(
     question = db.get(Question, question_id)
     if not question:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    locked = locking_exams(db, question_id)
+    if locked:
+        raise _in_use_conflict(locked, "deleted")
     audit.record(db, actor_id=admin.id, action="question.delete", entity="question",
                  entity_id=question.id, payload={"code": question.code}, ip=client_ip(request))
     db.delete(question)

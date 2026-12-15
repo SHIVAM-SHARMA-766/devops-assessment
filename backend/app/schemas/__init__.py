@@ -223,6 +223,10 @@ class QuestionAdminOut(ORMModel):
     collapse_whitespace: bool = True
     is_draft: bool = False
     is_active: bool
+    # True while the question is in a live exam, or one still being sat, so the
+    # editor can warn before an edit the server will refuse. Only the single
+    # GET fills this in; it defaults false everywhere else.
+    in_use: bool = False
     options: list[OptionAdminOut] = []
     test_cases: list[TestCaseOut] = []
 

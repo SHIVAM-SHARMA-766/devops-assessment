@@ -466,6 +466,10 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   const titleRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
   const issues = useMemo(() => (form.type ? problems(form, languages) : []), [form, languages]);
+  // Frozen because a live exam (or one still being sat) is built on it. The
+  // server refuses the save either way; this is so the author sees it before
+  // they spend ten minutes on an edit that cannot land.
+  const locked = !isNew && !!question?.in_use;
 
   // Accepted answers are stored either as bare strings, which is what every
   // question written before patterns held, or as {value, kind}.
@@ -670,10 +674,10 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
           {isNew && !savedId &&
             <Button variant="ghost" onClick={() => set({ type: "" })}>← Change type</Button>}
           <Button variant="secondary" onClick={leave}>Cancel</Button>
-          <Button variant="secondary" onClick={() => save(true)} loading={busy}>
+          <Button variant="secondary" onClick={() => save(true)} loading={busy} disabled={locked}>
             Save draft
           </Button>
-          <Button onClick={() => save(false)} loading={busy} disabled={issues.length > 0}>
+          <Button onClick={() => save(false)} loading={busy} disabled={locked || issues.length > 0}>
             {isNew && !savedId ? "Add to bank" : "Save changes"}
           </Button>
         </>} />
@@ -710,6 +714,13 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
       </aside>
 
       <div className="space-y-6">
+        {locked && (
+          <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+            This question is in a live exam, or one candidates are still sitting. It is frozen so an
+            edit can't reach anyone mid-exam. Stop the exam — move it out of Live and let anyone still
+            sitting finish — then edit it and set it Live again.
+          </p>
+        )}
         {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
         {/* ------------------------------------------------- basics ------ */}
@@ -1164,7 +1175,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
             <p className="mr-auto text-xs text-warn">{issues[0]}</p>
           )}
           <Button variant="secondary" onClick={leave}>Cancel</Button>
-          <Button variant="secondary" onClick={() => save(true)} loading={busy}>Save draft</Button>
+          <Button variant="secondary" onClick={() => save(true)} loading={busy} disabled={locked}>Save draft</Button>
           {isNew && (
             <Button variant="secondary" onClick={() => save(false, true)} loading={busy}
                     disabled={issues.length > 0}
@@ -1172,7 +1183,7 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
               Save and write another
             </Button>
           )}
-          <Button onClick={() => save(false)} loading={busy} disabled={issues.length > 0}>
+          <Button onClick={() => save(false)} loading={busy} disabled={locked || issues.length > 0}>
             {isNew && !savedId ? "Add to bank" : "Save changes"}
           </Button>
         </div>
