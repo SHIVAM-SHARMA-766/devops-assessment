@@ -219,6 +219,38 @@ def main():
         check("and still does when there is less room", overflows(d), False)
         d.set_window_size(*DESKTOP)
 
+        section("a dialog names itself, keeps focus, and gives it back")
+        d.get(f"{drv.BASE}/admin/questions")
+        drv.wait_text(d, "Question bank", timeout=25)
+        trigger = d.find_element(
+            By.XPATH, "//p[contains(normalize-space(.),'Subjects')]/button[normalize-space()='manage']")
+        trigger.click()
+        drv.wait(d, "[role=dialog]")
+        in_dialog = ("return document.querySelector('[role=dialog]')"
+                     ".contains(document.activeElement)")
+        check("the dialog is announced by a non-empty title",
+              d.execute_script(
+                  "const d=document.querySelector('[role=dialog]');"
+                  "const e=d&&document.getElementById(d.getAttribute('aria-labelledby'));"
+                  "return !!(e&&e.textContent.trim())"), True)
+        check("focus moved into the dialog when it opened",
+              d.execute_script(in_dialog), True)
+        # Tab right round the dialog; focus must never land on the page behind.
+        escaped = False
+        for _ in range(25):
+            d.switch_to.active_element.send_keys(Keys.TAB)
+            if not d.execute_script(in_dialog):
+                escaped = True
+                break
+        check("Tab never leaves the dialog", escaped, False)
+        d.switch_to.active_element.send_keys(Keys.ESCAPE)
+        time.sleep(0.4)
+        check("Escape closes it", bool(d.find_elements(By.CSS_SELECTOR, "[role=dialog]")), False)
+        check("and focus returns to the page, not the top",
+              d.execute_script(
+                  "return !!document.activeElement "
+                  "&& document.activeElement.tagName.toLowerCase() !== 'body'"), True)
+
         section("nothing broken in the console")
         # Drain first: the 404 from the wrong exam code above is the server
         # answering correctly, and would otherwise be counted here as a fault.
