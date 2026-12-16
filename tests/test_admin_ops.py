@@ -124,6 +124,29 @@ def main():
     check("and is marked submitted", sat["status"], "Submitted")
     check("with a pass or a fail", sat["result"] in ("Pass", "Fail"), True)
 
+    section("the CSV says whose score is still waiting on a human")
+    # The column has to mean what its header says: a candidate with a free-text
+    # answer nobody has marked yet is *awaiting review*, so their Pass/Fail is
+    # provisional. It is the opposite of having *already* been reviewed — and it
+    # used to report that opposite, pointing a marker at the rows already done.
+    cp, cp_uid, cp_email = fx.make_candidate(a, exam_id)
+    patt = fx.start(cp, exam_id)
+    cp.put(f"/candidate/attempts/{patt}/answers/{ids['short']}",
+           json={"payload": {"text": "git chekout -b"}})  # a typo: auto-marked wrong, unreviewed
+    cp.post(f"/candidate/attempts/{patt}/submit")
+
+    rows = list(csv.DictReader(io.StringIO(
+        a.get(f"/admin/exams/{exam_id}/results.csv").text)))
+    pending = next(r for r in rows if r["email"] == cp_email)
+    check("an unmarked free-text answer leaves the row awaiting review",
+          pending["awaiting_review"], "Yes")
+    reviewed = next(r for r in rows if r["email"] == e1)
+    check("a row whose free-text answer was already marked is not awaiting review",
+          reviewed["awaiting_review"], "No")
+    check("but it is still recorded as manually reviewed in the results",
+          next(r for r in a.get(f"/admin/exams/{exam_id}/results").json()["results"]
+               if r["email"] == e1)["manually_reviewed"], True)
+
     section("an invigilator can give someone their exam back")
     # Laptops die, wifi drops, and a violation policy sometimes closes an
     # attempt it should not have. Until these existed the only admin actions on

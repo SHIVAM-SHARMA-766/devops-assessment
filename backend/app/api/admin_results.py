@@ -786,10 +786,23 @@ def export_results(exam_id: int, request: Request, db: Session = Depends(get_db)
         select(AttemptQuestion.attempt_id, func.count(AttemptQuestion.id))
         .group_by(AttemptQuestion.attempt_id)
     ).all())
-    pending_review = {
-        aid for (aid,) in db.execute(
-            select(CandidateAnswer.attempt_id).join(ManualReview).distinct()).all()
-    }
+    # Who still has a free-text answer a human has to judge. Until that is
+    # settled the score and pass/fail in this row are provisional, which is the
+    # one thing the column has to tell a reader — the opposite of whether the
+    # attempt has *already* been reviewed. Scoped to this exam, and read through
+    # the same _needs_review rule the attempt page and the queue use, so the
+    # three can never disagree.
+    awaiting_review = set()
+    for answer in db.scalars(
+        select(CandidateAnswer)
+        .join(ExamAttempt, CandidateAnswer.attempt_id == ExamAttempt.id)
+        .where(ExamAttempt.exam_id == exam_id,
+               ExamAttempt.status != AttemptStatus.IN_PROGRESS)
+        .options(selectinload(CandidateAnswer.question),
+                 selectinload(CandidateAnswer.reviews))
+    ).all():
+        if _needs_review(answer):
+            awaiting_review.add(answer.attempt_id)
 
     submissions = {
         s.user_id: s for s in db.scalars(
@@ -860,7 +873,7 @@ def export_results(exam_id: int, request: Request, db: Session = Depends(get_db)
                 answered.get(attempt.id, 0), served.get(attempt.id, 0),
                 "Yes" if attempt.flagged else "No",
                 attempt.violation_count,
-                "Yes" if attempt.id in pending_review else "No",
+                "Yes" if attempt.id in awaiting_review else "No",
             ]
         )
 
