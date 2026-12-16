@@ -894,7 +894,12 @@ def audit_log(limit: int = Query(200, le=1000), db: Session = Depends(get_db),
               _: User = Depends(require_admin)):
     rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
     return [
-        {"id": r.id, "actor_id": r.actor_id, "action": r.action, "entity": r.entity,
+        {"id": r.id, "actor_id": r.actor_id,
+         # Name the actor, not just their id: this is the one table whose whole
+         # job is to say who. A since-deleted admin leaves a record with no name.
+         "actor_name": r.actor.full_name if r.actor else None,
+         "actor_email": r.actor.email if r.actor else None,
+         "action": r.action, "entity": r.entity,
          "entity_id": r.entity_id, "payload": r.payload, "ip": r.ip, "created_at": r.created_at}
         for r in rows
     ]

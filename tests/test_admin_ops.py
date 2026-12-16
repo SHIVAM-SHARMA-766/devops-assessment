@@ -214,6 +214,12 @@ def main():
     check("score overrides are audited", "answer.review" in actions, True)
     check("submissions are audited", "attempt.submit" in actions, True)
     check("logins are audited", "auth.login" in actions, True)
+    # The log's whole job is to say who. An admin action must name the person,
+    # not leave a reader to look up an integer id.
+    admin_entry = next(e for e in log if e["action"] == "answer.review")
+    check("an admin action names the actor", bool(admin_entry["actor_name"]), True)
+    check("and carries their email", "@" in (admin_entry["actor_email"] or ""), True)
+    check("the actor id is still there for a machine", admin_entry["actor_id"] is not None, True)
 
     section("results authorization")
     check("a candidate cannot read the monitor",

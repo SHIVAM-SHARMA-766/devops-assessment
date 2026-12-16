@@ -947,3 +947,8 @@ class AuditLog(Base):
     payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     ip: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    # Who the actor_id points at, so the log can name the person rather than
+    # make a reader look up an integer. Nullable: the FK is SET NULL, so an
+    # action by a since-deleted admin keeps the record but loses the name.
+    actor: Mapped["User | None"] = relationship("User", lazy="joined")
