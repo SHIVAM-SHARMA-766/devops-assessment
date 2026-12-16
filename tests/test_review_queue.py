@@ -107,6 +107,25 @@ def main():
     actions = {e["action"] for e in a.get("/admin/audit").json()}
     check("bulk review is audited", "answer.bulk_review" in actions, True)
 
+    section("an override is bounded by the question, both ends")
+    # The ceiling was always enforced; the floor was not, so a typo or a crafted
+    # request could set a negative score and quietly drag the whole attempt's
+    # total below what the exam can award.
+    before = a.get(f"/admin/attempts/{att_t}").json()
+    short_before = next(x for x in before["answers"] if x["type"] == "short")["final_score"]
+    check("a negative single override is refused",
+          a.post(f"/admin/answers/{answer_id}/review",
+                 json={"updated_score": -1, "comment": "typo in the sign"}).status_code, 422)
+    check("an above-maximum single override is refused",
+          a.post(f"/admin/answers/{answer_id}/review",
+                 json={"updated_score": 999, "comment": "too generous"}).status_code, 422)
+    check("the refused overrides changed nothing",
+          next(x for x in a.get(f"/admin/attempts/{att_t}").json()["answers"]
+               if x["type"] == "short")["final_score"], short_before)
+    check("a negative bulk override is refused outright",
+          a.post("/admin/answers/bulk-review?updated_score=-1&comment=sign+typo",
+                 json=ids_to_fix).status_code, 422)
+
     section("authorization")
     check("a candidate cannot read the review queue",
           right.get(f"/admin/exams/{exam_id}/review-queue").status_code, 403)

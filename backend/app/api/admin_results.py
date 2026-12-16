@@ -390,6 +390,12 @@ def review_answer(
     answer = db.get(CandidateAnswer, answer_id)
     if not answer:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Answer not found")
+    # A manual override is bounded by the question: zero (a rejected answer) at
+    # the bottom, the question's own maximum at the top. The ceiling was already
+    # enforced; the floor was not, so a typo or a crafted request could push an
+    # answer below zero and quietly drag the whole attempt's total down with it.
+    if body.updated_score < 0:
+        raise HTTPException(422, "Score cannot be negative")
     if body.updated_score > answer.max_score:
         raise HTTPException(422, f"Score cannot exceed the question maximum of {answer.max_score}")
 
@@ -486,6 +492,12 @@ def bulk_review(
     """Apply one decision to several answers to the same question at once."""
     if not comment.strip():
         raise HTTPException(422, "A reason is required; this is an audit record")
+    # One score for the whole batch, so a negative is wrong for every answer in
+    # it rather than for some — fail the call outright instead of silently
+    # skipping each. (The per-answer ceiling stays a skip, since max_score can
+    # differ between the answers a batch touches.)
+    if updated_score < 0:
+        raise HTTPException(422, "Score cannot be negative")
 
     touched, attempts = 0, set()
     for answer_id in answer_ids:
