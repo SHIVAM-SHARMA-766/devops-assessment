@@ -317,7 +317,12 @@ export function AuditLog() {
               <tr key={r.id} className="hover:bg-hover">
                 <td className="td"><Badge tone={r.action.includes("failed") ? "red" : "slate"}>{r.action}</Badge></td>
                 <td className="td text-xs">{r.entity}{r.entity_id ? ` #${r.entity_id}` : ""}</td>
-                <td className="td text-xs">{r.actor_id ?? "—"}</td>
+                <td className="td text-xs">
+                  {r.actor_name
+                    ? <><span className="text-ink">{r.actor_name}</span>
+                        {r.actor_email && <span className="block text-ink-faint">{r.actor_email}</span>}</>
+                    : <span className="text-ink-faint" title="No signed-in actor, or an account since deleted">—</span>}
+                </td>
                 <td className="td max-w-xs truncate font-mono text-xs text-ink-muted">
                   {Object.keys(r.payload || {}).length ? JSON.stringify(r.payload) : "—"}
                 </td>
