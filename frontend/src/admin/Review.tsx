@@ -172,11 +172,15 @@ function ReviewDialog({ answer, onClose, onSaved }: { answer: any; onClose: () =
   const [error, setError] = useState("");
 
   const save = async () => {
+    const n = Number(score);
+    if (!Number.isFinite(n) || n < 0 || n > answer.max_score) {
+      setError(`Score must be between 0 and ${answer.max_score}.`); return;
+    }
     if (!comment.trim()) { setError("A reason is required — this is an audit record."); return; }
     setBusy(true); setError("");
     try {
       await api.post(`/admin/answers/${answer.answer_id}/review`,
-                     { updated_score: Number(score), comment: comment.trim() });
+                     { updated_score: n, comment: comment.trim() });
       onSaved();
     } catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
