@@ -110,6 +110,24 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
         ).all()
     )
 
+    # When each attempt last saw the candidate do something — the most recent of
+    # a question visited or an answer saved. Idleness is measured from this, not
+    # from the clock, so that giving someone more time does not make them look
+    # busy (see svc.seconds_since). started_at covers the case of someone who has
+    # done nothing at all yet.
+    visited_by_attempt = dict(
+        db.execute(
+            select(AttemptQuestion.attempt_id, func.max(AttemptQuestion.visited_at))
+            .group_by(AttemptQuestion.attempt_id)
+        ).all()
+    )
+    answered_at_by_attempt = dict(
+        db.execute(
+            select(CandidateAnswer.attempt_id, func.max(CandidateAnswer.updated_at))
+            .group_by(CandidateAnswer.attempt_id)
+        ).all()
+    )
+
     # Who is waiting to hear back. An invigilator watching thirty names needs
     # the one who cannot open their camera to stand out from the other
     # twenty-nine, without opening anything.
@@ -131,7 +149,8 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
             rows.append({
                 "user_id": link.user_id, "name": link.user.full_name, "email": link.user.email,
                 "status": "not_started", "progress": 0, "answered": 0, "total": 0,
-                "remaining_seconds": None, "violations": 0, "flagged": False,
+                "remaining_seconds": None, "idle_seconds": None,
+                "violations": 0, "flagged": False,
                 "attempt_id": None, "score": None,
                 "proctor_request": None, "proctor_waived": [], "unread": 0,
             })
@@ -139,20 +158,33 @@ def monitor(exam_id: int, db: Session = Depends(get_db), _: User = Depends(requi
 
         total = total_by_attempt.get(attempt.id, 0)
         answered = answered_by_attempt.get(attempt.id, 0)
-        if attempt.status is AttemptStatus.IN_PROGRESS:
+        in_progress = attempt.status is AttemptStatus.IN_PROGRESS
+        if in_progress:
             counts["in_progress"] += 1
         else:
             counts["completed"] += 1
         if attempt.flagged:
             counts["flagged"] += 1
 
+        # Seconds since the most recent sign of life. Only meaningful while the
+        # attempt is open; a submitted paper is not idle, it is finished.
+        idle_seconds = None
+        if in_progress:
+            idle_seconds = min(
+                s for s in (
+                    svc.seconds_since(attempt.started_at),
+                    svc.seconds_since(visited_by_attempt.get(attempt.id)),
+                    svc.seconds_since(answered_at_by_attempt.get(attempt.id)),
+                ) if s is not None
+            )
+
         rows.append({
             "user_id": link.user_id, "name": link.user.full_name, "email": link.user.email,
             "status": attempt.status.value,
             "progress": round((answered / total) * 100) if total else 0,
             "answered": answered, "total": total,
-            "remaining_seconds": svc.remaining_seconds(attempt)
-            if attempt.status is AttemptStatus.IN_PROGRESS else None,
+            "remaining_seconds": svc.remaining_seconds(attempt) if in_progress else None,
+            "idle_seconds": idle_seconds,
             "violations": attempt.violation_count, "flagged": attempt.flagged,
             "attempt_id": attempt.id,
             "score": attempt.final_score if attempt.status is not AttemptStatus.IN_PROGRESS else None,
