@@ -111,40 +111,48 @@ export function CandidateHome() {
   );
 }
 
-/** A second exam is joined the same way as the first: with a code. */
+/** A second exam is joined the same way as the first: a code and a password
+ *  chosen for that exam alone (each registration keeps its own). */
 function AddByCode({ onAdded }: { onAdded: () => void }) {
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const toast = useToast();
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
     if (!code.trim()) return;
+    // The same checks the server applies, so a mistake is caught before a round trip.
+    if (password.length < 8) { setError("Choose a password of at least 8 characters"); return; }
+    if (password !== confirm) { setError("The two passwords do not match"); return; }
     setBusy(true);
     try {
-      const exams = await api.get<any[]>("/candidate/open-exams");
-      const match = exams.find(() => true);
-      // The code is checked by the server; this only finds which exam it is for.
-      let joined = false;
-      for (const exam of exams) {
-        try {
-          await api.post(`/candidate/exams/${exam.id}/enrol`, { code: code.trim() });
-          joined = true;
-          break;
-        } catch { /* wrong exam for this code, try the next */ }
-      }
-      if (joined) { toast.success("Registered"); setCode(""); onAdded(); }
-      else toast.error("That exam code is not valid, or registration has closed");
-    } catch (err: any) { toast.error(err.message); }
-    finally { setBusy(false); }
+      await api.post("/candidate/enrol", { code: code.trim(), password });
+      toast.success("Registered — sign in with this code to sit it");
+      setCode(""); setPassword(""); setConfirm(""); onAdded();
+    } catch (err: any) {
+      setError(err.message || "Could not add that exam");
+    } finally { setBusy(false); }
   };
 
   return (
     <Card title="Have another exam code?"
-          subtitle="Enter it here to add that assessment to your list.">
-      <form onSubmit={submit} className="flex flex-wrap gap-2">
-        <input className="input max-w-xs font-mono uppercase" value={code}
-               onChange={(e) => setCode(e.target.value)} placeholder="DEVOPS-2026" />
+          subtitle="Add it to your list. Choose a password for it — each exam has its own.">
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <input className="input font-mono uppercase" value={code} aria-label="Exam code"
+                 onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="DEVOPS-2026" />
+          <input className="input" type="password" value={password} autoComplete="new-password"
+                 aria-label="Password for this exam" placeholder="Password (min 8)"
+                 onChange={(e) => setPassword(e.target.value)} />
+          <input className="input" type="password" value={confirm} autoComplete="new-password"
+                 aria-label="Confirm password" placeholder="Confirm password"
+                 onChange={(e) => setConfirm(e.target.value)} />
+        </div>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <Button type="submit" variant="secondary" loading={busy}>Add exam</Button>
       </form>
     </Card>
