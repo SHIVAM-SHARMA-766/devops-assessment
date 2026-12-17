@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { when } from "../lib/format";
 import { PageHeader, useCrumb } from "../components/Layout";
@@ -75,6 +75,7 @@ const BLANK = {
 export function ExamWizard() {
   const { examId } = useParams();
   const nav = useNavigate();
+  const location = useLocation();
   const toast = useToast();
   const isNew = !examId;
 
@@ -83,7 +84,10 @@ export function ExamWizard() {
   const [exam, setExam] = useState<any>(null);
   const [plan, setPlan] = useState<any>(null);
   const [forms, setForms] = useState<any[]>([]);
-  const [step, setStep] = useState<StepKey>("basics");
+  // Opening a step the creating navigation asked us to land on (see save).
+  // Creating the exam moves to a different route and remounts this component,
+  // so a plain "basics" default would snap the author back after the first Next.
+  const [step, setStep] = useState<StepKey>((location.state as any)?.step ?? "basics");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(isNew);
@@ -105,7 +109,7 @@ export function ExamWizard() {
 
   const live = exam?.status === "live";
 
-  const save = async (): Promise<number | null> => {
+  const save = async (landOn: StepKey = "basics"): Promise<number | null> => {
     setBusy(true); setError("");
     const body = { ...form, starts_at: toIso(form.starts_at), ends_at: toIso(form.ends_at) };
     try {
@@ -117,7 +121,10 @@ export function ExamWizard() {
         setId(saved.id);
         // The exam exists now, so the address should say which one. Otherwise
         // a refresh halfway through setting it up starts again from nothing.
-        nav(`/admin/exams/${saved.id}/setup`, { replace: true });
+        // That is a different route, so this component remounts and its step
+        // resets — carry the step we were heading to, so the fresh mount opens
+        // there rather than snapping back to Basics.
+        nav(`/admin/exams/${saved.id}/setup`, { replace: true, state: { step: landOn } });
       }
       return saved.id;
     } catch (e: any) { setError(e.message); return null; }
@@ -128,10 +135,10 @@ export function ExamWizard() {
     // Everything after Basics needs an exam to hang off, so the first Next is
     // what creates it.
     if (step === "basics") {
-      const savedId = await save();
+      const savedId = await save(next);
       if (!savedId) return;
     } else if (!live && (step === "rules" || step === "registration")) {
-      if (!(await save())) return;
+      if (!(await save(next))) return;
     }
     setStep(next);
     window.scrollTo({ top: 0 });
@@ -173,7 +180,7 @@ export function ExamWizard() {
         actions={<>
           {id && <Button variant="secondary" onClick={() => nav(`/admin/exams/${id}`)}>
             Open the exam</Button>}
-          {!live && <Button variant="secondary" onClick={save} loading={busy}>Save draft</Button>}
+          {!live && <Button variant="secondary" onClick={() => save()} loading={busy}>Save draft</Button>}
         </>} />
 
       {live && (

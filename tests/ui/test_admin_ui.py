@@ -25,6 +25,25 @@ def page_button(d, text):
     return found[-1]
 
 
+def leave_editor(d):
+    """Cancel the question editor, discarding if it asks first.
+
+    Picking a question type dirties the editor, so Cancel routes through a
+    "Discard this question?" confirm (the unsaved-work guard). A clean editor
+    closes straight away, so the confirm is handled only when it appears.
+    """
+    page_button(d, "Cancel").click()
+    deadline = time.time() + 6
+    while time.time() < deadline:
+        btns = d.find_elements(
+            By.XPATH, "//*[@role='dialog' or @role='alertdialog']"
+                      "//button[contains(., 'Discard')]")
+        if btns:
+            d.execute_script("arguments[0].click()", btns[0])
+            return
+        time.sleep(0.3)
+
+
 def main():
     """Admin console: question builder and review queue"""
     a = admin()
@@ -459,7 +478,7 @@ def main():
               "Pattern (regex)" in d.page_source, True)
         check("and they can try one before anyone sits it",
               "Try an answer" in d.page_source, True)
-        page_button(d, "Cancel").click()
+        leave_editor(d)
         drv.wait_text(d, "Question bank", timeout=20)
 
         section("programming questions are language-neutral by default")
@@ -502,7 +521,7 @@ def main():
               d.find_element(By.TAG_NAME, "main").text, True)
 
         drv.shot(d, "admin-question-programming")
-        page_button(d, "Cancel").click()
+        leave_editor(d)
         drv.wait_text(d, "Question bank", timeout=20)
 
         section("review queue is scoped to free text")
