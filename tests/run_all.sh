@@ -77,6 +77,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
                  tests/ui/test_monitor_empty.py \
                  tests/ui/test_monitor_idle.py \
                  tests/ui/test_candidate_add_exam.py \
+                 tests/ui/test_registration_card.py \
                  tests/ui/test_review_override_bounds.py \
                  tests/ui/test_review_bulk_partial.py \
                  tests/ui/test_results_filter_stats.py \

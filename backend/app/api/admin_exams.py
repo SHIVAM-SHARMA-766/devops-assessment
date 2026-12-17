@@ -745,6 +745,13 @@ def set_registration(
     if open and not exam.exam_questions:
         raise HTTPException(422, "Add questions before opening registration")
 
+    # A code is how a candidate reaches this exam at all — to register and then
+    # to sign in. Clearing it would strand everyone who has it, so an explicit
+    # empty one is refused rather than quietly setting it to nothing. (Leaving
+    # `code` out entirely still means "do not touch the code".)
+    if code is not None and not code.strip():
+        raise HTTPException(422, "The exam code cannot be empty")
+
     # Codes are unique across all exams, so a clash is caught here as well as by
     # the database constraint.
     wanted = normalise_code(code if code is not None else exam.registration_code)
@@ -759,7 +766,10 @@ def set_registration(
 
     exam.registration_open = open
     if code is not None:
-        exam.registration_code = code.strip() or None
+        # Store it the one way it is ever compared. A code saved as typed —
+        # "devops-2026" — could never be matched against a sign-in normalised to
+        # "DEVOPS-2026", so the candidate would be told their own code is wrong.
+        exam.registration_code = normalise_code(code) or None
     db.commit()
     db.refresh(exam)
 
