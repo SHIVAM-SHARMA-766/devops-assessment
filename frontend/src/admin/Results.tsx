@@ -20,13 +20,14 @@ export function Results() {
   const nav = useNavigate();
   const toast = useToast();
 
-  const load = () => {
-    const params = new URLSearchParams();
-    if (filter.outcome) params.set("passed", filter.outcome);
-    if (filter.flagged) params.set("flagged", filter.flagged);
-    api.get<any>(`/admin/exams/${examId}/results?${params}`).then(setData).catch((e) => setError(e.message));
-  };
-  useEffect(() => { load(); }, [examId, filter.outcome, filter.flagged]);
+  // Fetch the whole set and filter the table in the browser. The summary cards
+  // below describe the exam, not the current filter: asking the server for
+  // "passed only" would leave the page computing "Not passed: 0" and an average
+  // of the passers and calling it the exam average. Filtering is instant too,
+  // with no refetch between outcomes.
+  const load = () => api.get<any>(`/admin/exams/${examId}/results`)
+    .then(setData).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, [examId]);
   useLive(load, 15000);
   useCrumb({ [examId!]: data?.exam?.title });
 
@@ -53,6 +54,11 @@ export function Results() {
   const passed = rows.filter((r: any) => r.passed).length;
   const avg = rows.length
     ? rows.reduce((s: number, r: any) => s + r.percentage, 0) / rows.length : 0;
+
+  // What the table shows: the filters narrow the list, never the stats above.
+  const shown = rows.filter((r: any) =>
+    (filter.outcome === "" || String(r.passed) === filter.outcome) &&
+    (filter.flagged === "" || String(r.flagged) === filter.flagged));
 
   return (
     <div className="space-y-5">
@@ -100,12 +106,15 @@ export function Results() {
         {rows.length === 0 ? (
           <div className="p-6"><EmptyState title="No submissions yet"
             body="Results appear here as candidates submit or their time runs out." /></div>
+        ) : shown.length === 0 ? (
+          <div className="p-6"><EmptyState title="Nothing matches this filter"
+            body="No submission here fits the outcome and flag you picked. Clear a filter to see more." /></div>
         ) : (
           <Table head={<tr><th className="th">Candidate</th><th className="th">Score</th>
                           <th className="th">Percentage</th><th className="th">Outcome</th>
                           <th className="th">Time taken</th><th className="th">Flags</th>
                           <th className="th">Submitted</th><th className="th" aria-label="Review" /></tr>}>
-            {rows.map((r: any) => (
+            {shown.map((r: any) => (
               <tr key={r.attempt_id} className={r.flagged ? "bg-danger-soft/40" : "hover:bg-hover"}>
                 <td className="td"><p className="font-medium text-ink">{r.candidate}</p>
                     <p className="text-xs text-ink-muted">{r.email}</p></td>
