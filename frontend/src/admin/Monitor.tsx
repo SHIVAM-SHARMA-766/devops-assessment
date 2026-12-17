@@ -104,6 +104,10 @@ export function Monitor() {
     (c: any) => c.status === "in_progress" && (c.proctor_request?.length || c.unread > 0));
 
   const s = data.summary;
+  // An exam nobody has been registered for yet. The numbers are all zero and
+  // the table has no rows, which on its own reads like a page that failed to
+  // load rather than one with nothing to show.
+  const noCandidates = data.candidates.length === 0;
   const closes = data.candidates.reduce(
     (max: number, c: any) => Math.max(max, c.remaining_seconds ?? 0), 0);
 
@@ -231,7 +235,11 @@ export function Monitor() {
         <Card title="Needs attention"
               subtitle={attention.length === 0 ? "Nobody, right now." : undefined}
               padded={false}>
-          {attention.length === 0 ? (
+          {noCandidates ? (
+            <p className="px-5 pb-5 text-sm text-ink-muted">
+              No one is registered for this exam yet.
+            </p>
+          ) : attention.length === 0 ? (
             <p className="px-5 pb-5 text-sm text-ink-muted">
               {s.in_progress} candidate{s.in_progress === 1 ? "" : "s"} sitting the exam with
               nothing out of the ordinary.
@@ -256,6 +264,17 @@ export function Monitor() {
         </Card>
 
         <Card padded={false}>
+          {noCandidates ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+              <Icon name="users" className="h-8 w-8 text-ink-faint" />
+              <p className="text-sm font-medium text-ink">No candidates yet</p>
+              <p className="max-w-sm text-sm text-ink-muted">
+                As soon as someone is registered for this exam, they will appear here —
+                live, as they sit it.
+              </p>
+            </div>
+          ) : (
+          <>
           <Table head={<tr><th className="th">Candidate</th><th className="th">Status</th>
                           <th className="th w-56">Progress</th><th className="th">Left</th>
                           <th className="th">Violations</th>
@@ -359,6 +378,8 @@ export function Monitor() {
               one more thing to dismiss while somebody's clock runs. */}
           {rescue && <Rescue rescue={rescue} onDone={() => { setRescue(null); load(); }}
                              onCancel={() => setRescue(null)} />}
+          </>
+          )}
         </Card>
       </div>
     </div>
