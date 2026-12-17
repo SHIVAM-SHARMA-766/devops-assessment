@@ -90,6 +90,21 @@ def is_expired(attempt: ExamAttempt, at: datetime | None = None) -> bool:
     return remaining_seconds(attempt, at) <= 0
 
 
+def seconds_since(ts: datetime | None, at: datetime | None = None) -> int | None:
+    """How long ago `ts` was, in whole seconds, or None if it never happened.
+
+    Used for idleness on the monitor, which is why it is measured from a real
+    timestamp rather than from the clock: time added to an attempt moves
+    `expires_at`, not when the candidate last did anything, so an idle count
+    built on the remaining time would reset every time an invigilator gave
+    somebody more of it.
+    """
+    if ts is None:
+        return None
+    at = at or now()
+    return max(0, int((at - _aware(ts)).total_seconds()))
+
+
 def pool_shortfall(db: Session, exam: Exam) -> dict[str, tuple[int, int]]:
     """Types where the exam holds fewer questions than it promises to serve.
 

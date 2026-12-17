@@ -17,6 +17,12 @@ const STATUS: Record<string, { tone: any; label: string }> = {
   terminated: { tone: "red", label: "Terminated" },
 };
 
+// No sign of life for this long — a question visited or an answer saved —
+// while there is still work left is worth a walk over: a laptop that quietly
+// froze, or a candidate who is stuck and not saying so. Short enough to catch
+// it, long enough that reading a hard question does not set it off.
+const IDLE_SECONDS = 5 * 60;
+
 /** Minutes, not a ticking clock: this is read at a glance, from a distance. */
 function short(seconds: number | null): string {
   if (seconds == null) return "—";
@@ -80,10 +86,10 @@ export function Monitor() {
       } else if (c.violations > 0 && c.status === "in_progress") {
         rows.push({ id: c.user_id, name: c.name, tone: "warn", attemptId: c.attempt_id,
                     why: `${c.violations} violation${c.violations === 1 ? "" : "s"}` });
-      } else if (c.status === "in_progress" && c.total > 0 && c.answered === 0
-                 && c.remaining_seconds != null && c.remaining_seconds < data.exam.duration_minutes * 60 - 300) {
+      } else if (c.status === "in_progress" && c.answered < c.total
+                 && c.idle_seconds != null && c.idle_seconds >= IDLE_SECONDS) {
         rows.push({ id: c.user_id, name: c.name, tone: "warn", attemptId: c.attempt_id,
-                    why: "started, nothing answered yet" });
+                    why: `no activity for ${Math.floor(c.idle_seconds / 60)} min` });
       }
     }
     return rows;
