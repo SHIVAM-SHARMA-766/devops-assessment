@@ -153,6 +153,16 @@ export function ExamWizard() {
   const index = STEPS.findIndex((s) => s.key === step);
 
   const publish = async () => {
+    // The review screen reads what is in this form, but the step rail jumps
+    // between steps without saving (only a Next button does). So an edit made
+    // on Basics or Rules and then reviewed here may never have reached the
+    // server — publishing straight away would take the exam live with its older
+    // stored values while the author just signed off on the newer ones. Flush
+    // first, and let a validation error stop the publish.
+    if (!live) {
+      const savedId = await save();
+      if (!savedId) return;
+    }
     setBusy(true);
     try {
       await api.post(`/admin/exams/${id}/status?status_value=live`);
