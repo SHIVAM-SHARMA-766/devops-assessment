@@ -742,13 +742,19 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
   const toast = useToast();
   const confirm = useConfirm();
 
-  const apply = async (open: boolean) => {
-    if (open) {
+  // `withCode` decides whether this call changes the code at all. Closing
+  // registration leaves it out, so clicking Close never silently renames the
+  // code sitting in the edit box — closing is closing, not saving.
+  const apply = async (open: boolean, withCode: boolean) => {
+    if (withCode && !code.trim()) {
+      toast.error("The exam code cannot be empty"); return;
+    }
+    // Only a real open→... transition asks; re-saving the code while already
+    // open is not "opening" and must not pretend to be.
+    if (open && !exam.registration_open) {
       const ok = await confirm({
         title: "Open registration?",
-        body: code.trim()
-          ? `Candidates who have the code "${code.trim()}" will be able to register themselves.`
-          : "Anyone with an account will be able to register for this exam. Set a code to restrict it.",
+        body: `Candidates who have the code "${code.trim()}" will be able to register themselves.`,
         confirmLabel: "Open registration",
       });
       if (!ok) return;
@@ -756,9 +762,11 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
     setBusy(true);
     try {
       const params = new URLSearchParams({ open: String(open) });
-      params.set("code", code.trim());
+      if (withCode) params.set("code", code.trim());
       await api.post(`/admin/exams/${exam.id}/registration?${params}`);
-      toast.success(open ? "Registration is open" : "Registration is closed");
+      toast.success(!open ? "Registration is closed"
+        : exam.registration_open ? "Exam code updated"
+        : "Registration is open");
       onChanged();
     } catch (e: any) { toast.error(e.message); }
     finally { setBusy(false); }
@@ -798,11 +806,11 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
         <div className="flex gap-2">
           {exam.registration_open ? (
             <>
-              <Button variant="secondary" loading={busy} onClick={() => apply(true)}>Save code</Button>
-              <Button variant="danger" loading={busy} onClick={() => apply(false)}>Close registration</Button>
+              <Button variant="secondary" loading={busy} onClick={() => apply(true, true)}>Save code</Button>
+              <Button variant="danger" loading={busy} onClick={() => apply(false, false)}>Close registration</Button>
             </>
           ) : (
-            <Button variant="success" loading={busy} onClick={() => apply(true)}>Open registration</Button>
+            <Button variant="success" loading={busy} onClick={() => apply(true, true)}>Open registration</Button>
           )}
         </div>
       </div>
