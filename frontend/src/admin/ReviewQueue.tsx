@@ -254,24 +254,40 @@ function ApplyDialog({ batch, onClose, onDone }: {
   const apply = async () => {
     if (!comment.trim()) { setError("A reason is required — this is an audit record."); return; }
     setBusy(true); setError("");
+    const calls = [
+      ...batch.accept.map((g) => ({ ids: g.ids, score: g.score })),
+      { ids: batch.reject, score: 0 },
+    ].filter((c) => c.ids.length);
+
+    let updated = 0, started = false;
     try {
-      let updated = 0;
-      const calls: { ids: number[]; score: number }[] = [
-        ...batch.accept.map((g) => ({ ids: g.ids, score: g.score })),
-        { ids: batch.reject, score: 0 },
-      ];
       for (const { ids, score } of calls) {
-        if (!ids.length) continue;
         const params = new URLSearchParams({
           updated_score: String(score), comment: comment.trim(),
         });
+        started = true;
         const r = await api.post<{ updated: number }>(`/admin/answers/bulk-review?${params}`, ids);
         updated += r.updated;
       }
       toast.success(`Updated ${updated} answer${updated === 1 ? "" : "s"}`);
       onDone();
-    } catch (e: any) { setError(e.message); }
-    finally { setBusy(false); }
+    } catch (e: any) {
+      // A bulk apply is several calls (accepts bucketed by their question's
+      // marks, plus the rejects), and each call appends to the audit trail. If
+      // one fails partway we cannot tell whether the server committed it, so
+      // re-sending on a retry could double-write. Rather than keep these
+      // decisions for a retry, re-read the queue from the server: anything that
+      // did apply now has a review and drops out, and only what is genuinely
+      // still unmarked comes back to be decided again.
+      if (started) {
+        toast.error("Something went wrong partway through. Reloading the queue — "
+                    + "anything that saved has dropped out; decide the rest again.");
+        onDone();
+      } else {
+        setError(e.message || "Could not apply the decisions");
+        setBusy(false);
+      }
+    }
   };
 
   return (
