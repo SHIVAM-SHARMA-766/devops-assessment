@@ -10,8 +10,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import client_ip, require_candidate
+from app.config import settings
 from app.core import audit, rate_limit
-from app.core.security import derive_flag
+from app.core.codes import normalise_code
+from app.core.security import derive_flag, hash_password
 from app.db import get_db
 from app.models import (
     AttemptQuestion,
@@ -27,7 +29,8 @@ from app.models import (
     QuestionState,
     User,
 )
-from app.schemas import AnswerIn, EventIn, FeedbackIn
+from app.schemas import AnswerIn, EnrolIn, EventIn, FeedbackIn
+from sqlalchemy.exc import IntegrityError
 from app.services import attempts as svc, candidate_view
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
@@ -126,6 +129,51 @@ def my_exams(db: Session = Depends(get_db), user: User = Depends(require_candida
             "violation_flag_at": exam.violation_flag_at,
         })
     return out
+
+
+@router.post("/enrol", status_code=status.HTTP_201_CREATED)
+def enrol(body: EnrolIn, request: Request,
+          db: Session = Depends(get_db), user: User = Depends(require_candidate)):
+    """Add another exam to a signed-in candidate's list, by its code.
+
+    The counterpart to public registration for someone who already has an
+    account: same opaque answer for a bad or closed code, a password chosen for
+    this exam alone (so two registrations stay independent), and a clear refusal
+    if they are already on it. The session stays scoped to whatever exam it was
+    for; the new one is sat by signing in again with its code.
+    """
+    ip = client_ip(request)
+    if not rate_limit.hit(f"enrol:{user.id}", settings.rate_limit_register_ip):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "Too many attempts, wait a moment")
+
+    exam = db.scalar(select(Exam).where(Exam.registration_code == normalise_code(body.code)))
+    # One message for a wrong code, a closed exam and an unpublished one: a
+    # signed-in candidate must not be able to probe which codes exist either.
+    if (exam is None
+            or not exam.registration_open
+            or exam.status not in (ExamStatus.SCHEDULED, ExamStatus.LIVE)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND,
+                            "That exam code is not valid, or registration has closed")
+
+    if db.scalar(select(ExamCandidate).where(ExamCandidate.exam_id == exam.id,
+                                             ExamCandidate.user_id == user.id)):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "You are already registered for this exam.")
+
+    db.add(ExamCandidate(exam_id=exam.id, user_id=user.id,
+                         password_hash=hash_password(body.password)))
+    try:
+        db.flush()
+    except IntegrityError:
+        # Two taps of the button racing each other; the first one already made it.
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "You are already registered for this exam.") from None
+    audit.record(db, actor_id=user.id, action="candidate.enrol", entity="exam",
+                 entity_id=exam.id, ip=ip)
+    db.commit()
+    return {"enrolled": True, "exam_id": exam.id, "title": exam.title}
 
 
 @router.get("/exams/{exam_id}/instructions")

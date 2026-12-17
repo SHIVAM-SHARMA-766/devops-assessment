@@ -505,7 +505,14 @@ class EnvironmentOut(ORMModel):
 
 
 class EnrolIn(BaseModel):
-    code: str | None = None
+    """An already signed-in candidate adding another exam by its code.
+
+    Mirrors public registration's existing-candidate path: a password chosen for
+    this exam alone, so a candidate sitting two exams keeps two independent
+    registrations.
+    """
+    code: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class FeedbackIn(BaseModel):
