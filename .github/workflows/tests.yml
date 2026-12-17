@@ -1,6 +1,6 @@
 name: Tests
 
-# Every suite, on every push and every pull request.
+# Every suite, on every pull request and on main.
 #
 # They were run by hand until now, which works exactly as long as somebody
 # remembers. There are no mocks anywhere in this project — the database is
@@ -8,11 +8,19 @@ name: Tests
 # real Chromium — so CI has to bring the whole thing up rather than import the
 # application and call functions. That is slower and it is the point: what is
 # checked here is what is deployed.
+#
+# The suite is ~12 minutes, so it runs once per change, not twice. A branch
+# push used to fire both `push` and (if it had a PR) `pull_request` for the
+# same commit; now `push` is scoped to main — the post-merge net — and the
+# per-change run is the `pull_request` one. Documentation-only changes skip it:
+# nothing under test is markdown.
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 # A second push while the first is still running should cancel it. Nobody reads
