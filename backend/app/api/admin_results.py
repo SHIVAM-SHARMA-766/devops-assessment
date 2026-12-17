@@ -594,9 +594,14 @@ def _full_export(exam_id: int, request: Request, db: Session, admin: User) -> di
         select(ExamCandidate).where(ExamCandidate.exam_id == exam_id)
         .options(selectinload(ExamCandidate.user))
     ).all()
+    # Oldest attempt first, so each candidate's attempts read chronologically
+    # and the last one is the retake that counts. Without an explicit order the
+    # row order is whatever the database hands back, which the summary sheet
+    # then reads as if it were meaningful.
     attempts = db.scalars(
         select(ExamAttempt).where(ExamAttempt.exam_id == exam_id)
         .options(selectinload(ExamAttempt.user))
+        .order_by(ExamAttempt.id)
     ).all()
     by_user: dict[int, list[ExamAttempt]] = {}
     for attempt in attempts:

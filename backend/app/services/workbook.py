@@ -96,7 +96,10 @@ def build(document: dict) -> bytes:
     rows = []
     for candidate in candidates:
         answers = {a["label"]: a for a in candidate.get("form", [])}
-        attempt = (candidate["attempts"] or [{}])[0].get("attempt", {})
+        # The latest attempt is the result: a retake replaces the earlier try,
+        # so the summary row must read the last one, not the first. (The Answers
+        # sheet below still lists every attempt.) attempts arrive oldest-first.
+        attempt = (candidate["attempts"] or [{}])[-1].get("attempt", {})
         started, submitted = attempt.get("started_at"), attempt.get("submitted_at")
         minutes = ""
         if started and submitted:
