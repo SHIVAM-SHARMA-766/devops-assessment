@@ -499,10 +499,20 @@ def bulk_review(
     if updated_score < 0:
         raise HTTPException(422, "Score cannot be negative")
 
-    touched, attempts = 0, set()
+    # Some answers in a batch can legitimately have a smaller maximum than the
+    # score being applied — one score, many questions — so an over-max answer is
+    # skipped rather than failing the whole call. But a skip must be reported,
+    # not swallowed: a caller that asked to change ten answers and sees nine
+    # changed needs to know the tenth was refused and why, the same way the
+    # single-answer endpoint says so with a 422.
+    touched, over_max, missing, attempts = 0, 0, 0, set()
     for answer_id in answer_ids:
         answer = db.get(CandidateAnswer, answer_id)
-        if answer is None or updated_score > answer.max_score:
+        if answer is None:
+            missing += 1
+            continue
+        if updated_score > answer.max_score:
+            over_max += 1
             continue
         db.add(ManualReview(
             answer_id=answer.id, reviewer_id=admin.id,
@@ -521,10 +531,11 @@ def bulk_review(
 
     audit.record(db, actor_id=admin.id, action="answer.bulk_review", entity="answer",
                  entity_id=",".join(str(i) for i in answer_ids[:20]),
-                 payload={"count": touched, "score": updated_score, "comment": comment},
+                 payload={"count": touched, "score": updated_score, "comment": comment,
+                          "skipped_over_max": over_max, "skipped_missing": missing},
                  ip=client_ip(request) if request else None)
     db.commit()
-    return {"updated": touched}
+    return {"updated": touched, "skipped_over_max": over_max, "skipped_missing": missing}
 
 
 @router.get("/exams/{exam_id}/results")

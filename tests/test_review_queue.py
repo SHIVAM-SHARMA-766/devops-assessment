@@ -98,12 +98,15 @@ def main():
     r = a.post("/admin/answers/bulk-review?updated_score=2&comment=Same+spelling+slip",
                json=ids_to_fix)
     check("one decision applies to all of them", r.json()["updated"], 3)
+    check("with nothing skipped when every score is in range", r.json()["skipped_over_max"], 0)
     check("the queue empties", a.get(f"/admin/exams/{exam_id}/review-queue").json()["pending"], 0)
 
     section("bulk review is audited and bounded")
     over = a.post("/admin/answers/bulk-review?updated_score=999&comment=too+much",
                   json=ids_to_fix)
     check("a score above the maximum is skipped", over.json()["updated"], 0)
+    check("and the skip is reported, not swallowed",
+          over.json()["skipped_over_max"], len(ids_to_fix))
     actions = {e["action"] for e in a.get("/admin/audit").json()}
     check("bulk review is audited", "answer.bulk_review" in actions, True)
 
