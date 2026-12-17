@@ -1122,7 +1122,7 @@ function AnswerBox({ label, placeholder, value, hint, mono, submitted, maxLength
   const [dirty, setDirty] = useState(false);
 
   const submit = async () => {
-    if (!value.trim()) return;
+    if (busy || !value.trim()) return;
     setBusy(true);
     try { await onSubmit(); setAt(stamp()); setDirty(false); }
     finally { setBusy(false); }
@@ -1142,7 +1142,16 @@ function AnswerBox({ label, placeholder, value, hint, mono, submitted, maxLength
             answer silently scored zero for its length is the worst kind. */}
         <input className={`input max-w-xl ${mono ? "font-mono" : ""}`} placeholder={placeholder}
                maxLength={maxLength} value={value} onChange={(e) => change(e.target.value)}
-               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} />
+               onKeyDown={(e) => {
+                 // Enter also commits an IME composition — picking a candidate
+                 // word while typing a non-Latin script. Submitting on that one
+                 // would hand in a half-typed answer and eat the keystroke that
+                 // was meant to finish the word, so let the composition end.
+                 if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                   e.preventDefault();
+                   submit();
+                 }
+               }} />
         <Button onClick={submit} loading={busy} disabled={!value.trim()}>
           {at && dirty ? "Resubmit" : "Submit answer"}
         </Button>
