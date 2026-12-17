@@ -71,6 +71,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
                  tests/ui/test_proctor_refuse_copy.py \
                  tests/ui/test_monitor_message_panel.py \
                  tests/ui/test_monitor_watch_escape.py \
+                 tests/ui/test_monitor_wall_attention.py \
                  tests/ui/test_review_override_bounds.py \
                  tests/ui/test_review_bulk_partial.py \
                  tests/ui/test_results_filter_stats.py \

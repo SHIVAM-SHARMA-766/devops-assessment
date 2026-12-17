@@ -136,7 +136,13 @@ export function Monitor() {
           <p className="text-lg text-slate-300">
             {attention.length === 0
               ? "Nothing needs attention."
-              : `Latest: ${attention[0].name} · ${attention[0].why}`}
+              // Not "Latest": this list is in no time order, so the word was a
+              // claim the data could not back. Say how many need a walk over and
+              // name the most serious one (a flag before a warning), which is
+              // the one to deal with first.
+              : `${attention.length} need${attention.length === 1 ? "s" : ""} attention`
+                + ` · ${(attention.find((r) => r.tone === "danger") ?? attention[0]).name}`
+                + ` · ${(attention.find((r) => r.tone === "danger") ?? attention[0]).why}`}
           </p>
         </div>
 
