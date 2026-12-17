@@ -299,8 +299,16 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide, 
   persistent?: boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const subtitleId = useId();
+
+  // Whether the body is scrolled away from its top/bottom edge. A dialog whose
+  // content is taller than the viewport scrolls, but with the footer pinned
+  // below it there was nothing to say so — the content simply stopped at a hard
+  // edge and looked complete. These drive a fade (and, at the bottom, a hint)
+  // that appears only while there is more in that direction.
+  const [more, setMore] = useState({ up: false, down: false });
 
   useEffect(() => {
     if (!open) return;
@@ -344,6 +352,31 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide, 
     };
   }, [open, onClose]);
 
+  // Keep the overflow hints in step with where the body is scrolled. Measured
+  // on open, on scroll, and on resize; a ResizeObserver also catches the body
+  // or its content changing height while open (a form that grows an error row).
+  useEffect(() => {
+    if (!open) return;
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => setMore({
+      up: el.scrollTop > 1,
+      down: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+    });
+    measure();
+    const raf = requestAnimationFrame(measure);     // after first layout settles
+    el.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+      ro.disconnect();
+    };
+  }, [open, children]);
+
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto
@@ -360,7 +393,24 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide, 
           </div>
           <IconButton icon="close" label="Close" onClick={onClose} />
         </header>
-        <div className="max-h-[68vh] overflow-y-auto px-5 py-4">{children}</div>
+        <div className="relative">
+          {/* A soft fade at an edge the content runs past, so a scrollable
+              dialog does not look like it ends at the cut-off. Decorative and
+              click-through — they never sit between a tap and a control. */}
+          {more.up && (
+            <div aria-hidden data-scroll-shadow="up"
+                 className="pointer-events-none absolute inset-x-0 top-0 z-10 h-5
+                            rounded-t-xl bg-gradient-to-b from-surface to-transparent" />
+          )}
+          <div ref={bodyRef} className="max-h-[68vh] overflow-y-auto px-5 py-4">{children}</div>
+          {more.down && (
+            <div aria-hidden data-scroll-shadow="down"
+                 className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex h-9
+                            items-end justify-center bg-gradient-to-t from-surface to-transparent">
+              <Icon name="chevron" className="mb-1.5 h-4 w-4 rotate-90 text-ink-faint" />
+            </div>
+          )}
+        </div>
         {footer && (
           <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
             {footer}

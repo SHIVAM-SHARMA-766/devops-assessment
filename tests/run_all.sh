@@ -67,6 +67,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
                  tests/ui/test_admin_ui.py tests/ui/test_lockout.py \
                  tests/ui/test_timeup.py tests/ui/test_offline_save.py \
                  tests/ui/test_short_answer_enter.py \
+                 tests/ui/test_modal_scroll_hint.py \
                  tests/ui/test_terminal_reconnect.py tests/ui/test_code_reset.py \
                  tests/ui/test_proctor_ui.py tests/ui/test_proctor_insecure.py \
                  tests/ui/test_proctor_refuse_copy.py \
