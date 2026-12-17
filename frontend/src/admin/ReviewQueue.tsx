@@ -259,17 +259,23 @@ function ApplyDialog({ batch, onClose, onDone }: {
       { ids: batch.reject, score: 0 },
     ].filter((c) => c.ids.length);
 
-    let updated = 0, started = false;
+    let updated = 0, skipped = 0, started = false;
     try {
       for (const { ids, score } of calls) {
         const params = new URLSearchParams({
           updated_score: String(score), comment: comment.trim(),
         });
         started = true;
-        const r = await api.post<{ updated: number }>(`/admin/answers/bulk-review?${params}`, ids);
+        const r = await api.post<{ updated: number; skipped_over_max?: number }>(
+          `/admin/answers/bulk-review?${params}`, ids);
         updated += r.updated;
+        skipped += r.skipped_over_max ?? 0;
       }
-      toast.success(`Updated ${updated} answer${updated === 1 ? "" : "s"}`);
+      // Skips should never happen from here — accepts award a question's own
+      // maximum — but if the server ever refuses one for exceeding it, say so
+      // rather than quietly reporting a smaller number than was asked for.
+      toast.success(`Updated ${updated} answer${updated === 1 ? "" : "s"}`
+                    + (skipped ? `; ${skipped} skipped for exceeding the question maximum` : ""));
       onDone();
     } catch (e: any) {
       // A bulk apply is several calls (accepts bucketed by their question's
