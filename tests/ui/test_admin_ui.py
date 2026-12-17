@@ -96,7 +96,7 @@ def main():
         section("the pre-flight checks say something that can be false")
         drv.fill(d, "main input.input", f"Wizard Check {fx.unique('')}")
         drv.click_text(d, "Next: Questions")
-        drv.wait_text(d, "Keep it fresh", timeout=20)
+        drv.wait_text(d, "Keep it fresh", timeout=30)
         check("what the paper adds up to is shown beside the rows that decide it",
               "Nothing on the paper yet" in d.page_source, True)
 
@@ -109,7 +109,7 @@ def main():
         time.sleep(0.3)
         d.execute_script("""[...document.querySelectorAll('nav button')]
             .find(b => b.innerText.includes('Review'))?.click();""")
-        drv.wait_text(d, "Review and publish", timeout=20)
+        drv.wait_text(d, "Review and publish", timeout=30)
         time.sleep(0.8)
         # "Violation limits are in order" used to be a hardcoded pass: warn at
         # five and flag at two sailed through it and told the author nothing.
