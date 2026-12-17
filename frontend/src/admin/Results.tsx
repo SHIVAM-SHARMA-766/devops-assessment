@@ -297,6 +297,36 @@ export function AdminDashboard() {
 // sat anything is a directory of people, not an operational view. Candidate
 // details live on the exam page they belong to.
 
+// The audit log's detail used to be the payload run through JSON.stringify and
+// then CSS-truncated, so the one thing a reviewer comes here to read — the
+// reason someone typed for an override, the minutes an attempt was extended —
+// was clipped to `{"from":0,"to":2,"comm…`. Render it as labelled key/value
+// pairs that wrap, so the reason is legible instead of hidden behind an
+// ellipsis. A long value is capped per-field, not by cutting off the whole
+// object after the first key.
+function auditValue(v: any): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "object") return JSON.stringify(v);
+  const s = String(v);
+  return s.length > 240 ? s.slice(0, 240) + "…" : s;
+}
+
+function AuditDetail({ payload }: { payload: Record<string, any> | null | undefined }) {
+  const entries = Object.entries(payload || {});
+  if (entries.length === 0) return <span className="text-ink-faint">—</span>;
+  return (
+    <dl className="flex flex-col gap-0.5">
+      {entries.map(([k, v]) => (
+        <div key={k} className="flex gap-1.5">
+          <dt className="shrink-0 text-ink-faint">{k.replace(/_/g, " ")}</dt>
+          <dd className="min-w-0 break-words text-ink-muted">{auditValue(v)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function AuditLog() {
   const [rows, setRows] = useState<any[] | null>(null);
   const load = () => api.get<any[]>("/admin/audit").then(setRows).catch(() => setRows([]));
@@ -323,8 +353,8 @@ export function AuditLog() {
                         {r.actor_email && <span className="block text-ink-faint">{r.actor_email}</span>}</>
                     : <span className="text-ink-faint" title="No signed-in actor, or an account since deleted">—</span>}
                 </td>
-                <td className="td max-w-xs truncate font-mono text-xs text-ink-muted">
-                  {Object.keys(r.payload || {}).length ? JSON.stringify(r.payload) : "—"}
+                <td className="td max-w-sm align-top text-xs">
+                  <AuditDetail payload={r.payload} />
                 </td>
                 <td className="td text-xs text-ink-muted">{r.ip ?? "—"}</td>
                 <td className="td text-xs text-ink-muted">{when(r.created_at)}</td>
