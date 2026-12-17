@@ -102,9 +102,17 @@ export function ProctorTalk({ attemptId, name, asked, onChanged, compact }: {
                                             request.map((k) => LABEL[k] ?? k).join(" and ")}.`)}>
               Let them sit without it
             </Button>
+            {/* No "use the address bar": over a plain-http connection the
+                browser never offers that permission at all, so it is advice the
+                candidate cannot act on (the same reason the gate itself stopped
+                saying it). The invigilator cannot know the candidate's browser
+                state from here, so point them at their own screen — which shows
+                the right next step for their situation — and keep the human
+                fallback open. */}
             <Button size="sm" variant="secondary" loading={busy}
                     onClick={() => decide(waived,
-                                          "You still need to share it. Try the browser's address bar to allow it again.")}>
+                                          "You still need to share it. Follow the instructions on your "
+                                          + "screen to allow it, and tell me here if it still will not work.")}>
               They must share it
             </Button>
           </div>
