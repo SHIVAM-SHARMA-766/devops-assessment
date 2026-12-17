@@ -72,6 +72,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
                  tests/ui/test_monitor_watch_escape.py \
                  tests/ui/test_review_override_bounds.py \
                  tests/ui/test_review_bulk_partial.py \
+                 tests/ui/test_results_filter_stats.py \
                  tests/ui/test_audit_detail.py tests/ui/test_ux.py; do
         python3 "$suite" || { fail=1; failed+=("$suite"); }
     done
