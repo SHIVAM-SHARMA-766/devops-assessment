@@ -5,7 +5,6 @@ import { when } from "../lib/format";
 import { PageHeader, useCrumb } from "../components/Layout";
 import { ExamRows } from "./ExamRows";
 import { useLive } from "../lib/live";
-import { TYPES } from "./QuestionEditor";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Loading, Modal, Row, Stat, Table, Tabs, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 
@@ -151,8 +150,6 @@ export function ExamBuilder() {
   const [tab, setTab] = useState("overview");
   const [pool, setPool] = useState<any>(null);
   const [deleting, setDeleting] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const [assigning, setAssigning] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
   const nav = useNavigate();
@@ -277,12 +274,6 @@ export function ExamBuilder() {
       {tab === "registration" && <RegistrationCard exam={exam} onChanged={load} />}
       {tab === "candidates" && <CandidatesCard examId={id} />}
 
-      {picker && <QuestionPicker examId={id} existing={questions.map((q) => q.question_id)}
-                                 onClose={() => setPicker(false)}
-                                 onAdded={() => { setPicker(false); load(); }} />}
-      {assigning && <CandidatePicker examId={id} existing={[]}
-                                     onClose={() => setAssigning(false)}
-                                     onAdded={() => { setAssigning(false); load(); }} />}
       <DeleteExamDialog open={deleting} exam={exam} onClose={() => setDeleting(false)}
                         onDeleted={() => nav("/admin/exams")} />
     </>
@@ -833,187 +824,5 @@ function RegistrationCard({ exam, onChanged }: { exam: any; onChanged: () => voi
         </p>
       )}
     </Card>
-  );
-}
-
-function QuestionPicker({ examId, existing, onClose, onAdded }: {
-  examId: number; existing: number[]; onClose: () => void; onAdded: () => void;
-}) {
-  const [rows, setRows] = useState<any[] | null>(null);
-  const [tags, setTags] = useState<{ tag: string; count: number }[]>([]);
-  const [picked, setPicked] = useState<number[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState({ search: "", tag: "", type: "", level: "" });
-  const toast = useToast();
-
-  useEffect(() => {
-    api.get<any[]>("/admin/questions?limit=500").then(setRows).catch(() => setRows([]));
-    api.get<any[]>("/admin/tags").then(setTags).catch(() => {});
-  }, []);
-
-  const add = async () => {
-    setBusy(true);
-    try {
-      for (const qid of picked) await api.post(`/admin/exams/${examId}/questions`, { question_id: qid });
-      toast.success(`Added ${picked.length} question${picked.length === 1 ? "" : "s"}`);
-      onAdded();
-    } catch (e: any) { toast.error(e.message); }
-    finally { setBusy(false); }
-  };
-
-  // Filtering happens here rather than by re-querying: the whole bank is
-  // already loaded, and a round trip per keystroke would make it feel slower
-  // than it is.
-  const available = (rows ?? []).filter((r) => !existing.includes(r.id));
-  const shown = available.filter((r) => {
-    if (filter.type && r.type !== filter.type) return false;
-    if (filter.level && r.difficulty !== filter.level) return false;
-    if (filter.tag && !(r.tags ?? []).includes(filter.tag)) return false;
-    if (filter.search) {
-      const needle = filter.search.toLowerCase();
-      if (!r.title.toLowerCase().includes(needle) &&
-          !r.code.toLowerCase().includes(needle)) return false;
-    }
-    return true;
-  });
-
-  const allShownPicked = shown.length > 0 && shown.every((r) => picked.includes(r.id));
-  const marks = shown.filter((r) => picked.includes(r.id))
-                     .reduce((sum, r) => sum + r.marks, 0);
-
-  return (
-    <Modal open onClose={onClose} wide persistent title="Add questions from the bank"
-           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
-                     <Button onClick={add} loading={busy} disabled={!picked.length}>
-                       Add {picked.length || ""} question{picked.length === 1 ? "" : "s"}</Button></>}>
-      {!rows ? <Loading /> : available.length === 0 ? (
-        <EmptyState title="Nothing left to add" body="Every question in the bank is already on this exam." />
-      ) : (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <input className="input max-w-[220px]" placeholder="Search title or code"
-                   value={filter.search} autoFocus
-                   onChange={(e) => setFilter({ ...filter, search: e.target.value })} />
-            <select className="input max-w-[170px]" value={filter.type}
-                    onChange={(e) => setFilter({ ...filter, type: e.target.value })}>
-              <option value="">All types</option>
-              {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </select>
-            <select className="input max-w-[140px]" value={filter.level}
-                    onChange={(e) => setFilter({ ...filter, level: e.target.value })}>
-              <option value="">All levels</option>
-              <option value="basic">Basic</option>
-              <option value="medium">Medium</option>
-              <option value="advanced">Advanced</option>
-            </select>
-            <select className="input max-w-[160px]" value={filter.tag}
-                    onChange={(e) => setFilter({ ...filter, tag: e.target.value })}>
-              <option value="">All tags</option>
-              {tags.map((t) => <option key={t.tag} value={t.tag}>{t.tag} ({t.count})</option>)}
-            </select>
-            {(filter.search || filter.type || filter.level || filter.tag) && (
-              <Button variant="ghost" size="sm"
-                      onClick={() => setFilter({ search: "", tag: "", type: "", level: "" })}>
-                Clear
-              </Button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-raised px-3 py-2 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 text-ink">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600"
-                     checked={allShownPicked}
-                     onChange={(e) => setPicked(e.target.checked
-                       ? Array.from(new Set([...picked, ...shown.map((r) => r.id)]))
-                       : picked.filter((id) => !shown.some((r) => r.id === id)))} />
-              Select all {shown.length} shown
-            </label>
-            <span className="text-ink-muted">
-              {picked.length} selected{marks > 0 && ` · ${marks} marks`}
-            </span>
-          </div>
-
-          {shown.length === 0 ? (
-            <p className="py-8 text-center text-sm text-ink-muted">
-              No questions match these filters.
-            </p>
-          ) : (
-            <div className="max-h-[46vh] space-y-1.5 overflow-y-auto pr-1">
-              {shown.map((q) => (
-                <label key={q.id}
-                       className="flex cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2.5 hover:bg-hover">
-                  <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-600"
-                         checked={picked.includes(q.id)}
-                         onChange={(e) => setPicked(e.target.checked
-                           ? [...picked, q.id] : picked.filter((x) => x !== q.id))} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{q.title}</p>
-                    <p className="text-xs text-ink-muted">
-                      <span className="font-mono">{q.code}</span> · {q.difficulty} · {q.marks} marks
-                      {(q.tags ?? []).length > 0 && ` · ${q.tags.join(", ")}`}
-                    </p>
-                  </div>
-                  <Badge tone="slate">{TYPES.find((t) => t.value === q.type)?.label ?? q.type}</Badge>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-function CandidatePicker({ examId, existing, onClose, onAdded }: {
-  examId: number; existing: number[]; onClose: () => void; onAdded: () => void;
-}) {
-  const [rows, setRows] = useState<any[] | null>(null);
-  const [picked, setPicked] = useState<number[]>([]);
-  const [search, setSearch] = useState("");
-  const [busy, setBusy] = useState(false);
-  const toast = useToast();
-
-  const load = () => api.get<any[]>(`/admin/candidates${search ? `?search=${encodeURIComponent(search)}` : ""}`)
-    .then(setRows).catch(() => setRows([]));
-  useEffect(() => { load(); }, []);
-
-  const add = async () => {
-    setBusy(true);
-    try {
-      const r = await api.post<{ added: number }>(`/admin/exams/${examId}/candidates`, picked);
-      toast.success(`Assigned ${r.added} candidate${r.added === 1 ? "" : "s"}`);
-      onAdded();
-    } catch (e: any) { toast.error(e.message); }
-    finally { setBusy(false); }
-  };
-
-  const available = (rows ?? []).filter((r) => !existing.includes(r.id));
-
-  return (
-    <Modal open onClose={onClose} persistent title="Assign candidates"
-           footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
-                     <Button onClick={add} loading={busy} disabled={!picked.length}>
-                       Assign {picked.length || ""}</Button></>}>
-      <div className="mb-3 flex gap-2">
-        <input className="input" placeholder="Search by name or email" value={search}
-               onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} />
-        <Button variant="secondary" onClick={load}>Search</Button>
-      </div>
-      {!rows ? <Loading /> : available.length === 0 ? (
-        <EmptyState title="No candidates to assign"
-                    body="Candidates appear here once they register, or after you create them." />
-      ) : (
-        <div className="space-y-1.5">
-          {available.map((c) => (
-            <label key={c.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2.5 hover:bg-hover">
-              <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={picked.includes(c.id)}
-                     onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
-              <div><p className="text-sm font-medium">{c.full_name}</p>
-                   <p className="text-xs text-ink-muted">{c.email}</p></div>
-            </label>
-          ))}
-        </div>
-      )}
-    </Modal>
   );
 }
