@@ -638,11 +638,22 @@ function CandidatesCard({ examId }: { examId: number }) {
   useEffect(() => { load(); }, [examId]);
 
   const removeCandidate = async (c: any) => {
+    // Pulling a candidate who is still writing deletes their live attempt — the
+    // next save or refresh on their side 404s and the exam ends for them mid-
+    // sentence. That is a heavier thing than clearing a finished record, so the
+    // prompt says so instead of hiding it behind the same generic line.
+    const body =
+      c.status === "in_progress"
+        ? `${c.name} is taking this exam right now. Removing the record deletes their `
+          + "attempt and every answer, and ends it for them the moment they next save or "
+          + "their page refreshes. Their account survives and they can register again."
+        : c.attempt_id
+          ? "Their registration and their attempt, including every answer, will be deleted. "
+            + "Their account survives and they can register again."
+          : "Their registration will be deleted. Their account survives and they can register again.";
     const ok = await confirm({
       title: `Remove ${c.name} from this exam?`,
-      body: c.attempt_id
-        ? "Their registration and their attempt, including every answer, will be deleted. Their account survives and they can register again."
-        : "Their registration will be deleted. Their account survives and they can register again.",
+      body,
       confirmLabel: "Remove record", danger: true,
     });
     if (!ok) return;
