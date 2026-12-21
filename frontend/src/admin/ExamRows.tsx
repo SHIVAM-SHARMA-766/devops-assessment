@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { Badge, Button, Card, Icon, IconButton, Loading, Spinner } from "../components/ui";
+import { Badge, Button, Card, Icon, IconButton, Loading, Spinner, useConfirm } from "../components/ui";
 import { useToast } from "../lib/toast";
 import { TagInput } from "../components/TagInput";
 
@@ -50,6 +50,7 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const toast = useToast();
+  const confirm = useConfirm();
 
   const load = useCallback(async () => {
     const d = await api.get<any>(`/admin/exams/${examId}/rows`);
@@ -114,7 +115,28 @@ export function ExamRows({ examId, onChanged }: { examId: number; onChanged: () 
     setDirty(true);
   };
   const addRow = (type: string) => { setRows([...rows, blank(type)]); setDirty(true); };
-  const drop = (i: number) => { setRows(rows.filter((_, x) => x !== i)); setDirty(true); };
+  const drop = async (i: number) => {
+    // Removing a row takes its shortlist with it — the backend deletes those
+    // links when the blueprint is saved. A row showing "4 / 4 picked" is four
+    // questions an admin chose by hand; losing them to a stray X with no word
+    // of warning, then a reflex Save, is the kind of thing you notice only when
+    // a candidate gets a thinner paper than you built. Ask first when a row
+    // actually holds picks; an empty or brand-new row goes quietly.
+    const r = rows[i];
+    const picked = r.picked ?? 0;
+    if (r.id != null && picked > 0) {
+      const ok = await confirm({
+        title: "Remove this row?",
+        body: `The ${picked} question${picked === 1 ? "" : "s"} shortlisted for it will come `
+            + "off the exam when you save the blueprint.",
+        confirmLabel: "Remove row",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setRows(rows.filter((_, x) => x !== i));
+    setDirty(true);
+  };
 
   const parts = [
     { key: "theory", label: "Theory", blurb: "Multiple choice · Multiple select · Short answer" },
