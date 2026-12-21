@@ -438,6 +438,10 @@ function DeleteExamDialog({ open, exam, onClose, onDeleted }: {
   }, [open, exam?.id]);
 
   const code = exam?.registration_code ?? "";
+  // The API refuses the delete outright while anyone is still sitting the exam
+  // (they would lose their work mid-answer). Surface that up front instead of
+  // letting the admin type the code and discover it only on the 409.
+  const sitting = impact?.in_progress ?? 0;
   const remove = async () => {
     setBusy(true); setRefused("");
     try {
@@ -465,7 +469,13 @@ function DeleteExamDialog({ open, exam, onClose, onDeleted }: {
         </p>
       )}
 
-      {refused ? (
+      {sitting > 0 ? (
+        <p className="mt-4 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-sm text-danger">
+          {sitting} candidate{sitting === 1 ? " is" : "s are"} sitting this exam right now.
+          You can't delete it until they finish — close the exam and wait, or remove their
+          records from the Candidates tab first.
+        </p>
+      ) : refused ? (
         <p className="mt-4 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-sm text-danger">
           {refused}
         </p>
@@ -480,7 +490,7 @@ function DeleteExamDialog({ open, exam, onClose, onDeleted }: {
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <Button variant="danger" loading={busy} onClick={remove}
-                disabled={!!refused || typed.trim().toUpperCase() !== code.toUpperCase()}>
+                disabled={sitting > 0 || !!refused || typed.trim().toUpperCase() !== code.toUpperCase()}>
           Delete exam
         </Button>
       </div>
