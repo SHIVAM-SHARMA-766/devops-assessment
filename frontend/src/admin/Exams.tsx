@@ -176,11 +176,23 @@ export function ExamBuilder() {
 
   const publish = async () => {
     const next = exam.status === "live" ? "closed" : "live";
+    // Closing stops new starts and registration, but it does NOT cut off a
+    // candidate who is already sitting — their attempt runs on the server clock
+    // until they submit or time out, and a save mid-close still lands. Promising
+    // "nobody can continue" was a lie that would make an invigilator think a
+    // click had pulled everyone out when it had not; say how many are still in
+    // and what actually happens to them.
+    const inProgress = overview?.summary?.in_progress ?? 0;
     const ok = await confirm({
       title: next === "live" ? "Publish this exam?" : "Close this exam?",
       body: next === "live"
         ? "Registered candidates will be able to start it inside its window."
-        : "Nobody will be able to start or continue after closing.",
+        : inProgress > 0
+          ? `No one new can start it and registration stops. The ${inProgress} candidate`
+            + `${inProgress === 1 ? "" : "s"} already in progress keep their attempt `
+            + "until they submit or run out of time — closing does not end it for them. "
+            + "Publish again to reopen."
+          : "No one will be able to start it and registration stops. Publish again to reopen.",
       confirmLabel: next === "live" ? "Publish" : "Close exam",
       danger: next === "closed",
     });
