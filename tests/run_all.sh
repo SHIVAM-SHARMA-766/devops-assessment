@@ -79,6 +79,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
                  tests/ui/test_candidate_add_exam.py \
                  tests/ui/test_registration_card.py \
                  tests/ui/test_wizard_publish_flush.py \
+                 tests/ui/test_wizard_review_checks.py \
                  tests/ui/test_close_confirm.py \
                  tests/ui/test_row_remove_guard.py \
                  tests/ui/test_remove_candidate_guard.py \

@@ -478,7 +478,7 @@ function Shape({ plan, duration }: { plan: any; duration: number }) {
         <span className={`ml-auto rounded-lg px-2.5 py-1 ${
           effort > duration ? "bg-danger-soft font-medium text-danger" : "text-ink-muted"}`}>
           {effort > duration
-            ? `About ${effort} minutes of work in a ${duration} minute exam.`
+            ? `About ${effort} minutes of work in a ${duration} minute exam — longer than the time allowed.`
             : `About ${effort} minutes of work in a ${duration} minute exam.`}
         </span>
       )}
@@ -488,12 +488,15 @@ function Shape({ plan, duration }: { plan: any; duration: number }) {
 
 /* -------------------------------------------------------------------- rules -- */
 function Rules({ form, set, live }: { form: any; set: (p: any) => void; live: boolean }) {
-  const toggle = (key: string, title: string, blurb: string, disabled = false) => (
+  // `also` lets one toggle keep a dependent one honest — turning results off
+  // clears "reveal answers" so the stored flags never contradict the UI.
+  const toggle = (key: string, title: string, blurb: string, disabled = false,
+                  also?: (checked: boolean) => Record<string, any>) => (
     <label key={key}
            className={`flex items-start gap-2.5 py-2 ${disabled ? "opacity-50" : "cursor-pointer"}`}>
       <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent"
              checked={!!form[key]} disabled={disabled || live}
-             onChange={(e) => set({ [key]: e.target.checked })} />
+             onChange={(e) => set({ [key]: e.target.checked, ...(also?.(e.target.checked) ?? {}) })} />
       <span>
         <span className="block text-sm text-ink">{title}</span>
         <span className="block text-xs text-ink-muted">{blurb}</span>
@@ -551,7 +554,8 @@ function Rules({ form, set, live }: { form: any; set: (p: any) => void; live: bo
 
       <Group title="After submitting">
         {toggle("show_results_to_candidate", "Show the result to candidates",
-                "Off: they see a receipt only.")}
+                "Off: they see a receipt only.", false,
+                (checked) => checked ? {} : { reveal_correct_answers: false })}
         {toggle("reveal_correct_answers", "Reveal correct answers",
                 "Only possible when results are shown.", !form.show_results_to_candidate)}
       </Group>
@@ -735,6 +739,16 @@ function Review({ exam, form, plan, done, onGo, onPublish, busy }: {
           + "refuse a camera or a screen share on an insecure page, so candidates will be "
           + "stopped at the permission screen.",
       fix: "rules" as StepKey,
+    }] : []),
+    // A window whose end is already past makes exam_is_open refuse every start,
+    // so publishing it produces an exam nobody can ever sit — the checklist used
+    // to say nothing about the window at all.
+    ...(form.ends_at ? [{
+      ok: new Date(form.ends_at).getTime() > Date.now(),
+      label: new Date(form.ends_at).getTime() > Date.now()
+        ? `Closes ${when(toIso(form.ends_at))}`
+        : "The closing time is already in the past — publish now and no one could start it.",
+      fix: "basics" as StepKey,
     }] : []),
     { ok: !!exam.registration_open, warn: !exam.registration_open,
       label: exam.registration_open
