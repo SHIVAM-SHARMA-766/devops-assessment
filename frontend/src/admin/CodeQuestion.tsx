@@ -102,7 +102,18 @@ export function CodeQuestion({ form, set, languages, questionId, saved }: {
     const next = on.includes(key) ? on.filter((k: string) => k !== key) : [...on, key];
     // An empty list means "every language, including ones added later", so the
     // full set is stored as empty rather than as today's names.
-    set({ allowed_languages: next.length === languages.length ? [] : next });
+    const stored = next.length === languages.length ? [] : next;
+    // Keep the reference solution's language inside the allowed set. The picker
+    // only lists allowed languages, so dropping the one the reference is written
+    // in would leave the select showing a different language than it holds, and
+    // the reference would still be verified — and the question saved — against a
+    // language no candidate is allowed to use. An empty `next` means every
+    // language is allowed again, so the reference is fine either way.
+    const effective = next.length ? next : languages.map((l) => l.key);
+    const patch: any = { allowed_languages: stored };
+    if (form.reference_language && !effective.includes(form.reference_language))
+      patch.reference_language = effective[0] ?? "";
+    set(patch);
   };
 
   const setMultiplier = (key: string, value: number) => {
