@@ -25,15 +25,18 @@ export function QuestionPage() {
   const [languages, setLanguages] = useState<any[]>([]);
   const [error, setError] = useState("");
 
+  // Fetch the one question, not a scan of the bank. Only the single-question
+  // endpoint computes `in_use`; loading the editor from the list left it unset,
+  // so the "frozen while a live exam is built on it" guard never fired — an
+  // author could open an in-use question with every Save enabled and no warning,
+  // and only meet the server's refusal after spending the time on the edit,
+  // which is exactly what that guard exists to prevent.
   const load = () => {
     if (isNew) return;
-    api.get<any[]>(`/admin/questions?limit=500`)
-      .then((rows) => {
-        const found = rows.find((r) => String(r.id) === questionId);
-        if (found) setQuestion(found);
-        else setError("That question no longer exists.");
-      })
-      .catch((e) => setError(e.message));
+    api.get<any>(`/admin/questions/${questionId}`)
+      .then(setQuestion)
+      .catch((e: any) =>
+        setError(e?.status === 404 ? "That question no longer exists." : e.message));
   };
 
   useEffect(() => { load(); }, [questionId]);
