@@ -529,8 +529,16 @@ export function QuestionEditor({ question, envs, tags = [], languages = [], onCl
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
+      // A frozen question has its Save buttons disabled; the shortcuts have to
+      // honour the same guard, or they slip past it to a server that refuses.
+      if (locked) return;
       if (e.key === "s") { e.preventDefault(); save(issues.length > 0); }
-      if (e.key === "Enter" && issues.length === 0) { e.preventDefault(); save(false, true); }
+      // "Save and write another" is a new-question flow — the button only
+      // renders when isNew. On a saved question it would blank the editor while
+      // the URL still points at it, and the next save would overwrite that one.
+      if (e.key === "Enter" && isNew && issues.length === 0) {
+        e.preventDefault(); save(false, true);
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
