@@ -85,6 +85,7 @@ if [ "${SKIP_UI:-0}" != "1" ]; then
                  tests/ui/test_remove_candidate_guard.py \
                  tests/ui/test_delete_exam_live_guard.py \
                  tests/ui/test_question_editor_lock.py \
+                 tests/ui/test_question_editor_shortcuts.py \
                  tests/ui/test_review_override_bounds.py \
                  tests/ui/test_review_bulk_partial.py \
                  tests/ui/test_results_filter_stats.py \
