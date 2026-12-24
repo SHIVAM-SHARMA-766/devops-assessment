@@ -207,6 +207,11 @@ def instructions(exam_id: int, db: Session = Depends(get_db),
             "require_fullscreen": exam.require_fullscreen,
             "negative_marking": exam.negative_marking,
             "violation_flag_at": exam.violation_flag_at,
+            # Both thresholds the rules page describes: without this the page
+            # could never warn that the attempt auto-submits after N exits,
+            # even when the exam is set to, and the candidate would learn it
+            # only when the exam was taken out of their hands mid-paper.
+            "violation_autosubmit_at": exam.violation_autosubmit_at,
             # Said before they agree to sit, not sprung on them at the gate.
             "require_camera": exam.require_camera,
             "require_screen": exam.require_screen,
